@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Optically centered minimalist white heart inside 66dp adaptive safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,79.5 C52.8,79.5 30.0,64.8 30.0,48.2 C30.0,39.8 36.5,33.5 44.2,33.5 C48.8,33.5 52.3,35.9 54.0,39.1 C55.7,35.9 59.2,33.5 63.8,33.5 C71.5,33.5 78.0,39.8 78.0,48.2 C78.0,64.8 55.2,79.5 54,79.5 Z" />
+    <!-- Sleek single minimalist pulse wave -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0F766E"
+        android:strokeWidth="3.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M35.5,54.5 L44.8,54.5 L49.0,44.2 L54.0,64.2 L58.8,49.5 L62.5,54.5 L72.5,54.5" />
+</vector>

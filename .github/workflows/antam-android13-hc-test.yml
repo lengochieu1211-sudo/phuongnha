@@ -1,0 +1,90 @@
+name: An Tam Android 13 HC Safe TEST
+on:
+  workflow_dispatch:
+  push:
+    branches: [antam/android13-hc-test-20261227]
+    paths: ['antam-android13-test/**', '.github/workflows/antam-android13-hc-test.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/antam/android13-hc-test-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: antam-android13-test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: antam-android13-test
+          sparse-checkout-cone-mode: true
+          fetch-depth: 1
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify official Gradle distribution
+        run: |
+          set -euo pipefail
+          curl -fLSs --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle-8.11.1-bin.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/gradle-8.11.1-bin.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle-8.11.1-bin.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+      - name: Set up Android SDK tools (pinned v4.0.4)
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - name: Install official Android SDK platform and build tools
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+          gradle --version
+      - name: Source regression
+        run: |
+          python3 test/LegacyHealthConnectSourceTests.py
+          python3 test/SqliteSchemaTests.py
+      - name: Resolve checksum baseline and build TEST
+        run: |
+          set -euo pipefail
+          if [[ ! -s gradle/verification-metadata.xml ]]; then
+            echo 'First-resolution TOFU: metadata will require human review before committing.'
+            gradle --no-daemon --console=plain --write-verification-metadata sha256 --write-locks assembleDebug testDebugUnitTest
+          else
+            gradle --no-daemon --console=plain --dependency-verification strict assembleDebug testDebugUnitTest
+          fi
+          test -s gradle/verification-metadata.xml
+          gradle --no-daemon --console=plain --dependency-verification strict --offline --rerun-tasks assembleDebug testDebugUnitTest
+      - name: Verify Safe TEST package and APK
+        run: |
+          set -euo pipefail
+          mkdir -p ci-evidence
+          mapfile -t apks < <(find build/outputs/apk/debug -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" | tee ci-evidence/signature.txt
+          "$bt/aapt" dump badging "$apk" > ci-evidence/badging.txt
+          grep -F "package: name='com.antam.seniorcare.safe.hcpublictest'" ci-evidence/badging.txt
+          if grep -E 'android.permission.(SEND_SMS|CALL_PHONE|READ_PHONE_STATE|READ_SMS|RECEIVE_SMS)' ci-evidence/badging.txt; then exit 1; fi
+          mkdir -p "$RUNNER_TEMP/antam-dex"
+          unzip -j "$apk" 'classes*.dex' -d "$RUNNER_TEMP/antam-dex"
+          for dex in "$RUNNER_TEMP"/antam-dex/classes*.dex; do
+            "$bt/dexdump" "$dex" > "$RUNNER_TEMP/dexdump.txt"
+            if grep -E 'Landroid/telephony/SmsManager;|Landroid/telecom/TelecomManager;|android.permission.(SEND_SMS|CALL_PHONE|READ_PHONE_STATE)|Landroid/service/notification/NotificationListenerService;|Landroid/accessibilityservice/AccessibilityService;' "$RUNNER_TEMP/dexdump.txt"; then exit 1; fi
+          done
+          cp "$apk" ci-evidence/AnTam-1.3.4-Android13-PUBLIC-TEST-SAFE.apk
+          cp gradle/verification-metadata.xml ci-evidence/
+          if [[ -f gradle.lockfile ]]; then cp gradle.lockfile ci-evidence/; fi
+          sha256sum ci-evidence/*.apk | tee ci-evidence/SHA256.txt
+      - name: Collect build artifact and verified metadata (no key)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: antam-public-safe-hc-test
+          path: |
+            antam-android13-test/ci-evidence/
+            antam-android13-test/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
+          retention-days: 7
