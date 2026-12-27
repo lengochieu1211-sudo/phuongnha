@@ -143,9 +143,10 @@ public final class HuaweiHealthKitActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int code, Intent data) {
         super.onActivityResult(request, code, data);
-        if (request != AUTH || destroyed) return;
+        if (request != AUTH || destroyed || !awaitingAuth) return;
         awaitingAuth = false; grants.clear();
-        if (code != RESULT_OK || data == null) {
+        // Official SDK parses its own result payload; no success is inferred from the generic Android result code.
+        if (data == null) {
             invalidateSession("Chưa cấp quyền hoặc đã hủy.");
             return;
         }
@@ -157,9 +158,7 @@ public final class HuaweiHealthKitActivity extends Activity {
                 for (Scope scope : result.getAuthAccount().getAuthorizedScopes()) {
                     if (scope == null) continue;
                     String uri = scope.getScopeUri();
-                    if (Scopes.HEALTHKIT_HEARTRATE_READ.equals(uri)
-                            || Scopes.HEALTHKIT_STEP_READ.equals(uri)
-                            || (BuildConfig.HUAWEI_SPO2 && Scopes.HEALTHKIT_OXYGEN_SATURATION_READ.equals(uri))) grants.add(uri);
+                    if (HuaweiReadPolicy.grantedReadScope(uri, BuildConfig.HUAWEI_SPO2)) grants.add(uri);
                 }
             }
             status.setText(grants.isEmpty() ? "Chưa có quyền đọc được xác nhận." :
@@ -226,10 +225,10 @@ public final class HuaweiHealthKitActivity extends Activity {
                     .addOnSuccessListener(this, reply -> {
                         if (!active(token)) return;
                         try {
-                            Metric latest = latest(reply, type, field, start, end, max);
-                            view.setText(latest == null ? name + ": chưa có mẫu hợp lệ trong 24 giờ" :
-                                    name + ": " + String.format(Locale.getDefault(), "%.1f", latest.value) + unit +
-                                    "\nMẫu trả về: " + formatTime(latest.time));
+                            HuaweiReadPolicy.Latest latest = latest(reply, type, field, start, end, max);
+                            view.setText(!latest.hasValue() ? name + ": chưa có mẫu hợp lệ trong 24 giờ" :
+                                    name + ": " + String.format(Locale.getDefault(), "%.1f", latest.value()) + unit +
+                                    "\nMẫu trả về: " + formatTime(latest.time()));
                         } catch (RuntimeException e) { view.setText(name + ": không xác minh được dữ liệu"); }
                         finished(token);
                     }).addOnFailureListener(this, err -> {
@@ -239,14 +238,9 @@ public final class HuaweiHealthKitActivity extends Activity {
                     });
         } catch (RuntimeException e) { if (active(token)) { view.setText(name + ": không đọc được"); finished(token); } }
     }
-    private static final class Metric {
-        long time; double value;
-        Metric(long time, double value) { this.time = time; this.value = value; }
-    }
-    private static Metric latest(ReadReply reply, DataType type, Field field, long start, long end, double max) {
-        if (reply == null || reply.getSampleSets() == null) return null;
-        Metric best = null;
-        boolean ambiguous = false;
+    private static HuaweiReadPolicy.Latest latest(ReadReply reply, DataType type, Field field, long start, long end, double max) {
+        HuaweiReadPolicy.Latest best = new HuaweiReadPolicy.Latest();
+        if (reply == null || reply.getSampleSets() == null) return best;
         for (SampleSet set : reply.getSampleSets()) {
             if (set == null || !type.equals(set.getDataType()) || set.getSamplePoints() == null) continue;
             for (SamplePoint point : set.getSamplePoints()) {
@@ -256,12 +250,10 @@ public final class HuaweiHealthKitActivity extends Activity {
                 long time = point.getSamplingTime(TimeUnit.MILLISECONDS);
                 if (time <= 0) time = point.getEndTime(TimeUnit.MILLISECONDS);
                 double v = value.asFloatValue();
-                if (!HuaweiReadPolicy.validPoint(time, start, end, v, max)) continue;
-                if (best == null || time > best.time) { best = new Metric(time, v); ambiguous = false; }
-                else if (time == best.time && v != best.value) ambiguous = true;
+                best.offer(time, start, end, v, max);
             }
         }
-        return ambiguous ? null : best;
+        return best;
     }
     private void readSteps(int token, long requestEnd) {
         Calendar midnight = Calendar.getInstance();
