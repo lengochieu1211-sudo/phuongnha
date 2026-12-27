@@ -4,6 +4,8 @@ plugins {
 }
 dependencyLocking { lockAllConfigurations() }
 val huaweiEnabled = providers.gradleProperty("huaweiHealthKit").orNull == "true"
+val auditParallel = providers.gradleProperty("auditParallel").orNull == "true"
+require(!(auditParallel && huaweiEnabled)) { "Parallel Safe and Huawei registered builds must stay separate." }
 val huaweiAppId = providers.environmentVariable("ANTAM_HUAWEI_APP_ID").orNull.orEmpty().trim()
 val huaweiRegistered = huaweiEnabled && huaweiAppId.isNotEmpty()
 val huaweiSpo2 = huaweiRegistered && providers.gradleProperty("huaweiSpo2Approved").orNull == "true"
@@ -18,6 +20,13 @@ android {
         targetSdk = 34
         versionCode = 9
         versionName = "1.3.4-hc-public-test"
+        manifestPlaceholders["antamAppLabel"] = "An Tâm PUBLIC TEST HC 9+"
+        if (auditParallel) {
+            applicationId = "com.antam.seniorcare.safe.hcpublictest.audit28"
+            versionCode = 10
+            versionName = "1.3.5-audit28-parallel-test"
+            manifestPlaceholders["antamAppLabel"] = "An Tâm AUDIT TEST 28"
+        }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
