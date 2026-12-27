@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data android:name="com.huawei.hms.client.appid" android:value="appid=${huaweiAppId}" />
+        <activity android:name=".watch.HuaweiHealthKitActivity" android:exported="false" />
+    </application>
+</manifest>
