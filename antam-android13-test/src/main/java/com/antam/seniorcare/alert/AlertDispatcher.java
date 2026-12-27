@@ -164,7 +164,8 @@ public class AlertDispatcher {
                 profile.autoSms && !DirectSmsHelper.isDirectTelephonyEnabled() ? report.allPhones : null, report.smsBody);
 
         // Automatic background activity launches are restricted; offer notification actions instead.
-        final boolean willPlaceCall = allowUiFallback && profile.autoCall && !report.primaryPhone.isEmpty();
+        final boolean willPlaceCall = allowUiFallback && DirectSmsHelper.isDirectTelephonyEnabled()
+                && profile.autoCall && !report.primaryPhone.isEmpty();
         if (profile.autoCall) {
             report.callStatus = report.primaryPhone.isEmpty() ? "Người thân chưa có số điện thoại" :
                     "Bấm Gọi trong thông báo hoặc ứng dụng.";

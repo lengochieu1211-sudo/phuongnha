@@ -38,15 +38,14 @@ public class NutritionAnalyzer {
     public static NutritionReport analyze(List<MealEntry> todayMeals, int waterMl,
                                           HealthReading latestVitals, UserProfile profile) {
         NutritionReport r = new NutritionReport();
+        waterMl = Math.max(0, waterMl);
         r.waterMl = waterMl;
+        if (profile == null) profile = new UserProfile();
 
         // Personalized targets for older adults
         int baseCal = Math.round(profile.weightKg * 26); // ~25-28 kcal/kg for seniors
         if (baseCal < 1300) baseCal = 1300;
         if (baseCal > 2100) baseCal = 2100;
-        if (latestVitals != null && latestVitals.steps > profile.stepGoal) {
-            baseCal += 150;
-        }
         r.calorieTarget = baseCal;
         r.sodiumLimitMg = (profile.hasHypertension || profile.hasHeartDisease) ? 1500 : 2000;
         r.sugarLimitG = profile.hasDiabetes ? 20.0 : 30.0;
@@ -54,10 +53,19 @@ public class NutritionAnalyzer {
 
         if (todayMeals != null) {
             for (MealEntry m : todayMeals) {
-                r.totalCalories += m.calories;
+                if (m == null || m.calories < 0 || m.sodiumMg < 0
+                        || !Double.isFinite(m.sugarG) || m.sugarG < 0
+                        || !Double.isFinite(m.proteinG) || m.proteinG < 0
+                        || !Double.isFinite(m.fiberG) || m.fiberG < 0
+                        || !Double.isFinite(m.carbsG) || m.carbsG < 0) {
+                    if (!r.warnings.contains("Có món chưa đủ dữ liệu hợp lệ; tổng chỉ tính phần đọc được."))
+                        r.warnings.add("Có món chưa đủ dữ liệu hợp lệ; tổng chỉ tính phần đọc được.");
+                    continue;
+                }
+                r.totalCalories = (int)Math.min(Integer.MAX_VALUE, (long)r.totalCalories + m.calories);
                 r.totalCarbsG += m.carbsG;
                 r.totalSugarG += m.sugarG;
-                r.totalSodiumMg += m.sodiumMg;
+                r.totalSodiumMg = (int)Math.min(Integer.MAX_VALUE, (long)r.totalSodiumMg + m.sodiumMg);
                 r.totalProteinG += m.proteinG;
                 r.totalFiberG += m.fiberG;
                 if (m.hasCaffeine) r.hadCaffeine = true;
@@ -68,7 +76,7 @@ public class NutritionAnalyzer {
         // 1. Sodium analysis (Hypertension & Heart Disease critical!)
         if (r.totalSodiumMg > r.sodiumLimitMg) {
             r.warnings.add("🔴 Lượng muối (Natri) hôm nay cao (" + r.totalSodiumMg + " mg / giới hạn " + r.sodiumLimitMg + " mg)." +
-                    (profile.hasHypertension ? " Rất dễ làm tăng huyết áp! Bữa tiếp theo hãy ăn món luộc/hấp, không chấm nước mắm mặn." :
+                    (profile.hasHypertension ? " Có thể ảnh hưởng huyết áp. Bữa tiếp theo hãy ăn món luộc/hấp, không chấm nước mắm mặn." :
                             " Nên hạn chế món kho mặn, mì gói, dưa cà muối."));
         } else if (r.totalSodiumMg > r.sodiumLimitMg * 0.75) {
             r.warnings.add("🟠 Muối đã đạt " + Math.round(r.totalSodiumMg * 100.0 / r.sodiumLimitMg) +
@@ -85,20 +93,10 @@ public class NutritionAnalyzer {
                             "Nên giảm chè ngọt, bánh kẹo, cà phê sữa."));
         }
 
-        // 3. Cross-check with LIVE WATCH VITALS!
+        // Stored daily snapshot has no persisted per-metric acquisition time. Do not
+        // interpret historic/missing measurements as current or make diet changes from them.
         if (latestVitals != null) {
-            if (r.hadCaffeine && (latestVitals.heartRate > 95 || profile.hasHypertension || profile.hasHeartDisease)) {
-                r.warnings.add("🟠 Đồng hồ ghi nhận nhịp tim " + latestVitals.heartRate +
-                        " bpm — hôm nay bác có uống trà đặc/cà phê chứa caffeine. Nên đổi sang nước ấm hoặc trà hoa cúc để tim đập êm và dễ ngủ.");
-            }
-            if (latestVitals.spo2 > 0 && latestVitals.spo2 < 94) {
-                r.warnings.add("🟠 SpO2 đang ở mức " + latestVitals.spo2 +
-                        "% — nên ăn bữa nhỏ, mềm, dễ tiêu (cháo cá, súp rau củ), tránh ăn quá no gây ép cơ hoành khó thở.");
-            }
-            if (latestVitals.steps < 2000 && r.totalCalories > r.calorieTarget * 0.9) {
-                r.warnings.add("🟡 Hôm nay vận động ít (" + latestVitals.steps + " bước) nhưng năng lượng nạp đã đạt " +
-                        r.totalCalories + " kcal. Nên giảm nửa chén cơm bữa tối và đi bộ nhẹ.");
-            }
+            r.positiveNotes.add("Chỉ số đồng hồ lưu trước đó không được dùng để suy ra tình trạng hiện tại.");
         }
 
         // 4. Fiber, Protein & Water
@@ -119,7 +117,7 @@ public class NutritionAnalyzer {
 
         if (waterMl < 1000) {
             r.warnings.add("💧 Mới uống " + waterMl + " ml nước (mục tiêu " + r.waterTargetMl +
-                    " ml). Người lớn tuổi ít cảm giác khát nhưng cần uống từng ngụm nước ấm đều đặn tránh cô đặc máu.");
+                    " ml). Người lớn tuổi ít cảm giác khát nhưng cần uống từng ngụm nước ấm đều đặn theo hướng dẫn của bác sĩ nếu có hạn chế dịch.");
         } else {
             r.positiveNotes.add("💧 Uống nước tốt (" + waterMl + "/" + r.waterTargetMl + " ml).");
         }
@@ -150,7 +148,7 @@ public class NutritionAnalyzer {
         if (todayMeals == null || todayMeals.isEmpty()) {
             r.summaryStatus = "Chưa ghi nhận bữa ăn hôm nay — hãy thêm món vừa ăn để phân tích!";
         } else if (r.warnings.isEmpty()) {
-            r.summaryStatus = "Chế độ ăn hôm nay rất cân bằng và phù hợp sức khỏe!";
+            r.summaryStatus = "Các món đã ghi chưa xuất hiện lưu ý theo tiêu chí tham khảo.";
         } else {
             r.summaryStatus = "Có " + r.warnings.size() + " điểm dinh dưỡng cần lưu ý hôm nay";
         }

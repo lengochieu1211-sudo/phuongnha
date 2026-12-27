@@ -102,13 +102,14 @@ jobs:
           sha256sum "${apks[0]}" > ci-evidence/huawei-compile-only-SHA256.txt
           cp gradle/verification-metadata.xml ci-evidence/huawei-verification-metadata.xml
           if [[ -f gradle.lockfile ]]; then cp gradle.lockfile ci-evidence/huawei-gradle.lockfile; fi
-          rm -f ci-evidence/*.apk
+          # Only the verified standard Safe APK is staged; the compile-only Huawei APK is not copied.
       - name: Collect checksums and compile-only test evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: success()
         with:
           name: antam-huawei-compile-evidence
           path: |
+            antam-android13-test/ci-evidence/*.apk
             antam-android13-test/ci-evidence/*.txt
             antam-android13-test/ci-evidence/*.xml
             antam-android13-test/ci-evidence/*.lockfile

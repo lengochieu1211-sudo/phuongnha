@@ -336,11 +336,12 @@ public class MainActivity extends Activity {
     public void syncHealthConnectNow() {
         Toast.makeText(this, "Đang đồng bộ dữ liệu từ Health Connect...", Toast.LENGTH_SHORT).show();
         HealthReading baseline = DatabaseHelper.getInstance(this).getLatestReading();
-        healthConnectReader.syncLatest(baseline, new HealthConnectReader.Callback() {
+        final HealthConnectReader sessionReader = healthConnectReader;
+        sessionReader.syncLatest(baseline, new HealthConnectReader.Callback() {
             @Override
             public void onSuccess(HealthReading reading, int recordsFound, String details) {
                 runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isFinishing() || isDestroyed() || wasPaused || sessionReader != healthConnectReader) return;
                     if (recordsFound > 0) {
                         new PrefsManager(MainActivity.this).setLastSyncTimestamp(System.currentTimeMillis());
                         if (!HealthConnectReader.sameSnapshot(baseline, reading)) {
@@ -361,7 +362,10 @@ public class MainActivity extends Activity {
 
             @Override
             public void onError(String message) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> {
+                    if (!wasPaused && sessionReader == healthConnectReader && !isFinishing() && !isDestroyed())
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                });
             }
         });
     }
@@ -829,6 +833,7 @@ public class MainActivity extends Activity {
             registerReceiver(dataUpdateReceiver, filter);
         }
         if (wasPaused) {
+            healthConnectReader = new HealthConnectReader(this);
             wasPaused = false;
             if (waitingCccdClipboard) {
                 waitingCccdClipboard = false;
@@ -848,6 +853,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         wasPaused = true;
+        if (healthConnectReader != null) healthConnectReader.shutdown();
         try { unregisterReceiver(dataUpdateReceiver); } catch (Exception ignored) {}
     }
 

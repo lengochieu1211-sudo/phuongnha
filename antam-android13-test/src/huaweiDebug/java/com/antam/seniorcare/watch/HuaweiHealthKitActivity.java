@@ -84,7 +84,7 @@ public final class HuaweiHealthKitActivity extends Activity {
         foreground = true;
         updateButtons();
     }
-    @Override protected void onStop() {
+    @Override protected void onPause() {
         foreground = false;
         // Preserve only the pending official authorization flow; never display old health values.
         if (!awaitingAuth) {
@@ -94,7 +94,7 @@ public final class HuaweiHealthKitActivity extends Activity {
             }
         }
         else resetValues();
-        super.onStop();
+        super.onPause();
     }
     @Override protected void onDestroy() {
         destroyed = true;

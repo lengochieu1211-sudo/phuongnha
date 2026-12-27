@@ -44,6 +44,10 @@ public class ReminderReceiver extends BroadcastReceiver {
             if (item.id == id && item.enabled) { next = item; break; }
         }
         if (next == null) return; // disabled/deleted alarms must never re-arm
+        if (intent.getIntExtra("hour", -1) != next.hour || intent.getIntExtra("minute", -1) != next.minute) {
+            ReminderScheduler.schedule(context, next);
+            return; // an old alarm must not notify using the newly saved schedule
+        }
         String title = next.title;
         String category = next.category;
         String message = next.message;
@@ -100,6 +104,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                 .setContentText(msg)
                 .setStyle(new Notification.BigTextStyle().bigText(msg))
                 .setPriority(Notification.PRIORITY_HIGH)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build();

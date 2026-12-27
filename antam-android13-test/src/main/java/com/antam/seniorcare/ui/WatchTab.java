@@ -202,7 +202,7 @@ public class WatchTab {
         LinearLayout hcCard = UiHelper.createCard(activity);
         boolean hcSupported = HealthConnectReader.isSupported();
         hcCard.addView(UiHelper.createCardHeader(activity,
-                "Huawei Watch Fit 3 / 4 / 4 Pro & Health Connect",
+                "Health Connect",
                 hcSupported ? (android.os.Build.VERSION.SDK_INT >= 34 ? "Android 14+" : "Android 9–13") : "Android " + android.os.Build.VERSION.RELEASE,
                 hcSupported ? UiHelper.COLOR_SUCCESS_SOFT : UiHelper.COLOR_SURFACE_SUB,
                 hcSupported ? UiHelper.COLOR_SUCCESS : UiHelper.COLOR_SUBTLE));
@@ -216,7 +216,8 @@ public class WatchTab {
                 "1. Ghép đôi đồng hồ với ứng dụng Huawei Health và bật đo Nhịp tim & SpO2 liên tục.\n" +
                 "2. Android 9+: kiểm tra ứng dụng đồng hồ có hỗ trợ Health Connect và cho phép chia sẻ các chỉ số mong muốn; chỉ đồng bộ được dữ liệu thực sự xuất hiện.\n" +
                 "3. Nếu đồng hồ có chế độ phát nhịp tim BLE, bật rồi quét và ưu tiên dòng 0x180D. Không thấy 0x180D không có nghĩa chắc chắn thiết bị không hỗ trợ.\n" +
-                "4. Nếu BLE không cung cấp số đo và Health Connect không có dữ liệu Huawei, cần tích hợp Huawei Health Kit (chưa có trong bản này, cần quyền người dùng).",
+                "4. Kết quả đồng bộ liệt kê từng chỉ số và ứng dụng nguồn. Huawei Health có thể chỉ ghi một số loại dữ liệu; không suy ra nhịp tim/SpO₂ từ số bước, giấc ngủ hoặc năng lượng.\n" +
+                "5. Nếu thiếu dữ liệu, xem mục Huawei Health Kit riêng phía trên.",
                 UiHelper.COLOR_BLUE_SOFT, UiHelper.COLOR_BLUE));
 
         Button grantHcBtn = UiHelper.createPrimaryButton(activity, hc.isProviderAvailable() ? "Cấp quyền Health Connect" : "Cài / cập nhật Health Connect", "#0F766E");
@@ -241,6 +242,7 @@ public class WatchTab {
                 try {
                     android.content.Intent launch = activity.getPackageManager().getLaunchIntentForPackage("com.huawei.health");
                     if (launch != null) activity.startActivity(launch);
+                    else Toast.makeText(activity, "Không tìm thấy màn hình mở Huawei Health.", Toast.LENGTH_LONG).show();
                 } catch (Exception ignored) { Toast.makeText(activity, "Không mở được Huawei Health.", Toast.LENGTH_LONG).show(); }
             });
             hcCard.addView(openHuaweiBtn);

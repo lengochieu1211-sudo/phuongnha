@@ -60,8 +60,8 @@ public class CoreLogicTests {
         NutritionAnalyzer.NutritionReport nr = NutritionAnalyzer.analyze(Collections.singletonList(saltyCoffee), 500, highHrReading, p);
         assertTrue("Nutrition flags excessive sodium for hypertension", nr.warnings.stream().anyMatch(s -> s.contains("Natri")));
         assertTrue("Nutrition flags sugar/GI for diabetes", nr.warnings.stream().anyMatch(s -> s.contains("Đường")));
-        assertTrue("Nutrition cross-flags caffeine with high HR", nr.warnings.stream().anyMatch(s -> s.contains("caffeine")));
-        assertTrue("Nutrition cross-flags low SpO2 meal advice", nr.warnings.stream().anyMatch(s -> s.contains("SpO2")));
+        assertTrue("Nutrition does not treat stored HR as live", nr.warnings.stream().noneMatch(s -> s.contains("caffeine")));
+        assertTrue("Nutrition does not infer current SpO2 from a stored snapshot", nr.warnings.stream().noneMatch(s -> s.contains("SpO2")));
 
         // 3. BLE GATT Heart Rate & Pulse Oximeter IEEE-11073 SFLOAT decoding tests
         int hr8 = BleWatchManager.parseHeartRateMeasurement(new byte[]{0x00, 78});

@@ -65,8 +65,17 @@ public final class HealthConnectDiagnostics {
                 }
             }
         }
-        if (packages().contains("com.huawei.health"))
-            out.append("\n\nCó bản ghi do Huawei Health ghi vào Health Connect; không xác nhận đồng hồ cụ thể.");
+        if (packages().contains("com.huawei.health")) {
+            out.append("\n\nHuawei Health có dữ liệu tại: ");
+            boolean first = true;
+            for (int i = 0; i < LABELS.length; i++) {
+                if (!done[i] || !success[i]) continue;
+                boolean huawei = false;
+                for (String pkg : details[i].split(",")) if ("com.huawei.health".equals(pkg.trim())) huawei = true;
+                if (huawei) { if (!first) out.append(", "); out.append(LABELS[i]); first = false; }
+            }
+            out.append(". Các nhóm khác có thể thiếu dữ liệu hoặc chưa cấp quyền. Không xác nhận đồng hồ cụ thể.");
+        }
         else out.append("\n\nChưa thấy bản ghi ghi bởi Huawei Health trong các chỉ số đọc được; nguồn không xác định hoặc ứng dụng cầu nối vẫn có thể chứa dữ liệu đồng hồ.");
         return out.toString();
     }

@@ -57,7 +57,7 @@ public class NutritionTab {
         LinearLayout sumCard = UiHelper.createCard(activity);
         sumCard.addView(UiHelper.createCardHeader(activity,
                 "Dinh dưỡng hôm nay",
-                hasWarn ? report.warnings.size() + " lưu ý" : "Cân đối",
+                hasWarn ? report.warnings.size() + " lưu ý" : "Chưa có lưu ý",
                 hasWarn ? UiHelper.COLOR_WARN_SOFT : UiHelper.COLOR_SUCCESS_SOFT,
                 hasWarn ? UiHelper.COLOR_WARN : UiHelper.COLOR_SUCCESS));
 
@@ -136,11 +136,13 @@ public class NutritionTab {
         // 3. Smart Diet + Watch Vitals Cross-Analysis Card
         LinearLayout analysisCard = UiHelper.createCard(activity);
         analysisCard.addView(UiHelper.createCardHeader(activity,
-                "Phân tích kết hợp chỉ số đồng hồ",
+                "Phân tích nhật ký dinh dưỡng",
                 "Cá nhân hóa",
                 UiHelper.COLOR_MINT_BG, UiHelper.COLOR_PRIMARY));
         analysisCard.addView(UiHelper.createBodyText(activity,
                 "Bệnh nền theo dõi: " + profile.getConditionsSummary(), 13, UiHelper.COLOR_SUBTLE));
+        analysisCard.addView(UiHelper.createBodyText(activity,
+                "Mục tiêu và thực đơn chỉ để tham khảo, không thay thế chế độ ăn do bác sĩ chỉ định.", 12, UiHelper.COLOR_MUTED));
 
         if (!report.warnings.isEmpty()) {
             StringBuilder wb = new StringBuilder();
@@ -223,7 +225,7 @@ public class NutritionTab {
                 info.addView(nameTv);
 
                 info.addView(UiHelper.createBodyText(activity,
-                        m.calories + " kcal • Muối " + m.sodiumMg + "mg • Đường " +
+                        m.calories + " kcal • Natri " + m.sodiumMg + "mg • Đường " +
                                 String.format(Locale.US, "%.1fg", m.sugarG) + " • Đạm " +
                                 String.format(Locale.US, "%.1fg", m.proteinG),
                         12, UiHelper.COLOR_SUBTLE));
@@ -323,7 +325,7 @@ public class NutritionTab {
                 t.setTypeface(null, Typeface.BOLD);
                 row.addView(t);
                 row.addView(UiHelper.createBodyText(activity,
-                        item.calories + " kcal • Muối " + item.sodiumMg + "mg • Đường " + item.sugarG + "g • GI " + item.glycemicIndex,
+                        item.calories + " kcal • Natri " + item.sodiumMg + "mg • Đường " + item.sugarG + "g • GI " + item.glycemicIndex,
                         12, UiHelper.COLOR_SUBTLE));
                 row.setOnClickListener(v -> {
                     MealEntry entry = new MealEntry();
@@ -374,7 +376,7 @@ public class NutritionTab {
         form.addView(etName);
         form.addView(UiHelper.createTwoColRow(activity,
                 UiHelper.createLabeledFieldColumn(activity, "Calo (kcal)", etCal),
-                UiHelper.createLabeledFieldColumn(activity, "Muối (mg)", etSalt)));
+                UiHelper.createLabeledFieldColumn(activity, "Natri (mg)", etSalt)));
         form.addView(UiHelper.createFieldLabel(activity, "Đường (g)"));
         form.addView(etSugar);
 

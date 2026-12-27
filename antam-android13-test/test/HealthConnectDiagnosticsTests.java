@@ -12,7 +12,7 @@ public final class HealthConnectDiagnosticsTests {
         x.complete(3,false,"Không có dữ liệu hợp lệ"); check(x.report().contains("Giấc ngủ (24h): Không có dữ liệu hợp lệ"));
         x.complete(4,true,""); check(x.report().contains("Huyết áp (7 ngày): Có dữ liệu — không rõ ứng dụng nguồn"));
         x.complete(5,false,"Lỗi Health Connect (1)");
-        x.complete(6,true,"com.bridge.app, com.huawei.health"); check(x.successCount()==4 && x.report().contains("Có bản ghi do Huawei Health"));
+        x.complete(6,true,"com.bridge.app, com.huawei.health"); check(x.successCount()==4 && x.report().contains("Huawei Health có dữ liệu tại: Nhịp tim (24h), Năng lượng (hôm nay)"));
         HealthConnectDiagnostics y=new HealthConnectDiagnostics(); y.complete(0,true,"com.huawei.health.clone"); check(y.report().contains("Chưa thấy bản ghi ghi bởi Huawei Health"));
         HealthConnectDiagnostics z=new HealthConnectDiagnostics(); z.complete(0,true,""); check(!z.sourceSummary().contains("Huawei"));
         z.complete(-1,true,"com.huawei.health");check(z.successCount()==1);
