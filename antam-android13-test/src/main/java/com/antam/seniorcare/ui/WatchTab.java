@@ -172,6 +172,32 @@ public class WatchTab {
         }
         root.addView(bleCard);
 
+        // Optional official HMS integration; standard apk never bundles HMS SDK.
+        LinearLayout huaweiCard = UiHelper.createCard(activity);
+        android.content.Intent kitIntent = new android.content.Intent().setClassName(activity,
+                "com.antam.seniorcare.watch.HuaweiHealthKitActivity");
+        boolean kitPresent = kitIntent.resolveActivity(activity.getPackageManager()) != null;
+        huaweiCard.addView(UiHelper.createCardHeader(activity, "Huawei Health Kit",
+                kitPresent ? "TEST" : "Chưa tích hợp vào bản này",
+                UiHelper.COLOR_SURFACE_SUB, UiHelper.COLOR_SUBTLE));
+        huaweiCard.addView(UiHelper.createBodyText(activity,
+                "Đọc qua SDK Huawei chính thức sau khi ứng dụng được Huawei phê duyệt và bạn cấp quyền. Không cần Health Sync; không phải kết nối Bluetooth trực tiếp.",
+                13, UiHelper.COLOR_MUTED));
+        Button kitButton = UiHelper.createPrimaryButton(activity, kitPresent ? "Mở Huawei Health Kit" : "Xem yêu cầu kết nối", "#0F766E");
+        kitButton.setOnClickListener(v -> {
+            if (kitPresent) {
+                try { activity.startActivity(kitIntent); }
+                catch (android.content.ActivityNotFoundException ignored) {
+                    Toast.makeText(activity, "Bản này chưa có Huawei Health Kit.", Toast.LENGTH_LONG).show();
+                }
+            } else new android.app.AlertDialog.Builder(activity)
+                    .setTitle("Huawei Health Kit")
+                    .setMessage("Cần bản TEST được tích hợp SDK chính thức, tài khoản Huawei, ứng dụng Huawei Health và quyền đã được Huawei phê duyệt cho mã ứng dụng/chữ ký số chính xác.")
+                    .setPositiveButton("Đóng", null).show();
+        });
+        huaweiCard.addView(kitButton);
+        root.addView(huaweiCard);
+
         // 3. Huawei Watch Fit 3 / 4 & Android Health Connect Card
         LinearLayout hcCard = UiHelper.createCard(activity);
         boolean hcSupported = HealthConnectReader.isSupported();
