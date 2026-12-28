@@ -814,11 +814,12 @@
     const m = state.currentMeeting;
     if (!m) return;
 
+    const selectedStt = overrides?.sttProvider || $('quickSttSelect')?.value || 'auto';
     const payload = {
       provider: (overrides && overrides.provider) || $('quickProviderSelect').value || 'OfflineBuiltIn',
       model: (overrides && overrides.model) || $('quickModelSelect').value,
       templateId: (overrides && overrides.templateId) || $('quickTemplateSelect').value,
-      ...(overrides?.sttProvider ? { sttProvider: overrides.sttProvider } : {})
+      ...(selectedStt !== 'auto' ? { sttProvider: selectedStt } : {})
     };
 
     try {

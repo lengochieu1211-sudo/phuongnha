@@ -581,6 +581,25 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Contains("project", done.FullTranscript, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("project", done.SummaryMarkdown, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Gemini", done.SttEngineUsed);
+
+        var mixed = repo.Save(new MeetingRecord { Title = "Mixed fixture", AudioFilePath = wavPath, DurationSeconds = 1 });
+        var mixedStart = await client.PostAsync($"/api/meetings/{mixed.Id}/pipeline",
+            new StringContent("""{"provider":"OfflineBuiltIn","sttProvider":"GeminiAudio"}""", Encoding.UTF8, "application/json"));
+        mixedStart.EnsureSuccessStatusCode();
+        using var mixedInitial = System.Text.Json.JsonDocument.Parse(await mixedStart.Content.ReadAsStringAsync());
+        var mixedJobId = mixedInitial.RootElement.GetProperty("job").GetProperty("jobId").GetString();
+        state = ""; error = "";
+        for (int i = 0; i < 100; i++)
+        {
+            await Task.Delay(100);
+            using var result = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{mixedJobId}"));
+            var job = result.RootElement.GetProperty("job");
+            state = job.GetProperty("state").GetString() ?? "";
+            if (state != "running") { error = job.TryGetProperty("error", out var e) ? e.ToString() : ""; break; }
+        }
+        Assert.True(state == "completed", state + ": " + error);
+        Assert.Equal(new[] { "audio", "summary", "audio" }, calls.ToArray());
+        Assert.False(string.IsNullOrWhiteSpace(repo.GetById(mixed.Id)!.SummaryMarkdown));
     }
 
     [Fact]

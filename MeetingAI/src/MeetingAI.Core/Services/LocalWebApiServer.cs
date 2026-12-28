@@ -1043,7 +1043,7 @@ public sealed class LocalWebApiServer : IDisposable
                     // The quick provider selection is authoritative for providers that support audio.
                     // A saved OpenAI STT setting must never send a Gemini/offline recording to OpenAI.
                     var selectedProvider = body.Provider ?? (action == "pipeline" ? settings.ActiveLlmProvider : (LlmProviderType?)null);
-                    settings.ActiveSttProvider = ResolveSpeechProvider(selectedProvider, body.SttProvider ?? settings.ActiveSttProvider);
+                    settings.ActiveSttProvider = body.SttProvider ?? ResolveSpeechProvider(selectedProvider, settings.ActiveSttProvider);
                     if (settings.ActiveSttProvider == SttProviderType.LocalWhisper)
                         settings.LocalWhisperModelPath = _whisperManager.ResolveInstalledModel(settings.LocalWhisperModelPath);
                     if (!string.IsNullOrWhiteSpace(body.SttLanguage)) settings.SttLanguage = body.SttLanguage;

@@ -276,7 +276,15 @@
             </button>
           </div>
           <div class="ai-quick-selects">
-            <select id="quickProviderSelect" title="Chọn nhà cung cấp AI tóm tắt"></select>
+            <select id="quickSttSelect" aria-label="Công cụ chuyển giọng nói" title="Tự động dùng cùng hệ AI hoặc chọn riêng để kết hợp hai bước">
+              <option value="auto">STT: Tự động</option>
+              <option value="LocalWhisper">STT: Whisper cục bộ</option>
+              <option value="GeminiAudio">STT: Gemini Audio</option>
+              <option value="OpenAIWhisper">STT: OpenAI</option>
+              <option value="GroqWhisper">STT: Groq</option>
+              <option value="CustomOpenAIWhisper">STT: Custom API</option>
+            </select>
+            <select id="quickProviderSelect" aria-label="AI tóm tắt" title="Chọn nhà cung cấp AI tóm tắt"></select>
             <select id="quickModelSelect" title="Chọn model AI"></select>
             <select id="quickTemplateSelect" title="Chọn mẫu tóm tắt"></select>
           </div>
