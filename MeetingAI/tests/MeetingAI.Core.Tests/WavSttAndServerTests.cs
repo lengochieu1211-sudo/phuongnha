@@ -238,6 +238,31 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task QuickGuide_CompletionPersistsAndCannotBeResetByStaleSettings()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var stale = store.GetSnapshot();
+        Assert.False(stale.QuickGuideCompleted);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(),
+            new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var anonymous = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/settings/quick-guide-complete", null)).StatusCode);
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        (await client.PostAsync("/api/settings/quick-guide-complete", null)).EnsureSuccessStatusCode();
+        Assert.True(store.GetSnapshot().QuickGuideCompleted);
+        Assert.True(new SettingsStore(_tempRoot).GetSnapshot().QuickGuideCompleted);
+        stale.Theme = "light";
+        store.Save(stale);
+        Assert.True(new SettingsStore(_tempRoot).GetSnapshot().QuickGuideCompleted);
+        Assert.Equal("light", store.GetSnapshot().Theme);
+        (await client.PostAsync("/api/settings/quick-guide-complete", null)).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task LocalWebApiServer_SecurityLiveGainsUploadGuardAndAtomicUpdatesWorkEndToEnd()
     {
         var store = new SettingsStore(_tempRoot);

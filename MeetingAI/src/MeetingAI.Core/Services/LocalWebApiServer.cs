@@ -225,6 +225,13 @@ public sealed class LocalWebApiServer : IDisposable
                 return;
             }
 
+            if (method == "POST" && path == "/api/settings/quick-guide-complete")
+            {
+                _settingsStore.Update(settings => settings.QuickGuideCompleted = true);
+                await WriteJsonAsync(res, new { ok = true, quickGuideCompleted = true });
+                return;
+            }
+
             if (method == "POST" && path == "/api/settings")
             {
                 var incoming = await ReadJsonAsync<AppSettings>(req);

@@ -71,7 +71,7 @@ jobs:
             if (!$p.WaitForExit(150000)) { throw 'Real UI capture exceeded time limit' }
             $status = Get-Content dist/native-evidence/capture-status.json -Raw | ConvertFrom-Json
             if ($p.ExitCode -ne 0 -or $status.status -ne 'PASS') { throw "Actual UI test failed: $($status.error)" }
-            $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme')
+            $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme','09-first-launch')
             New-Item -ItemType Directory -Force src/MeetingAI.App/wwwroot/guide | Out-Null
             foreach ($name in $names) {
               $path = "dist/native-evidence/$name.png"
@@ -117,15 +117,15 @@ jobs:
             }
             if (!$loaded) { throw 'Shipping WebView2 did not load' }
             $info = Invoke-RestMethod "$url/build-info.json"
-            if ($info.version -notmatch '^1\.0\.5' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
-            $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme')
+            if ($info.version -notmatch '^1\.0\.6' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
+            $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme','09-first-launch')
             foreach ($name in $names) {
               $file = Join-Path $env:RUNNER_TEMP "$name.png"
               Invoke-WebRequest "$url/guide/$name.png" -OutFile $file
               if ((Get-FileHash $file -Algorithm SHA256).Hash -ne (Get-FileHash "dist/native-evidence/$name.png" -Algorithm SHA256).Hash) { throw "Embedded image differs: $name" }
             }
             $info | ConvertTo-Json -Depth 3 | Set-Content dist/native-evidence/shipping-build-info.json
-            'PASS: shipping EXE loaded, 8 exact screenshot assets, exact commit and UTC build time' | Set-Content dist/native-evidence/shipping-smoke.txt
+            'PASS: shipping EXE loaded, 9 exact screenshot assets, exact commit and UTC build time' | Set-Content dist/native-evidence/shipping-smoke.txt
           } finally {
             if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
             if (Test-Path $log) { Copy-Item $log dist/native-evidence/shipping-startup.log }
@@ -133,7 +133,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: MeetingAI-1.0.5-TEST-win-x64
+          name: MeetingAI-1.0.6-TEST-win-x64
           path: |
             MeetingAI/dist/win-x64/MeetingAI.exe
             MeetingAI/dist/win-x64/SHA256SUMS.txt
@@ -154,36 +154,36 @@ jobs:
           } finally { $inputStream.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.5-part-0
+          name: MeetingAI-1.0.6-part-0
           path: MeetingAI/dist/win-x64/part-0.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.5-part-1
+          name: MeetingAI-1.0.6-part-1
           path: MeetingAI/dist/win-x64/part-1.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.5-part-2
+          name: MeetingAI-1.0.6-part-2
           path: MeetingAI/dist/win-x64/part-2.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.5-part-3
+          name: MeetingAI-1.0.6-part-3
           path: MeetingAI/dist/win-x64/part-3.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.5-checksum
+          name: MeetingAI-1.0.6-checksum
           path: MeetingAI/dist/win-x64/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: MeetingAI-1.0.5-native-evidence
+          name: MeetingAI-1.0.6-native-evidence
           path: MeetingAI/dist/native-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
@@ -192,3 +192,4 @@ jobs:
           name: MeetingAI-TEST-results
           path: MeetingAI/tests/MeetingAI.Core.Tests/TestResults/*.trx
           if-no-files-found: warn
+

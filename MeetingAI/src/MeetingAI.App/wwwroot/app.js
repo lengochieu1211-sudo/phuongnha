@@ -254,6 +254,53 @@
     }
   }
 
+  const quickTips = [
+    { title: 'Tải Whisper Offline một lần', image: '02-whisper.png', text: 'Vào Cài đặt AI & API Key → Chuyển tiếng sang Text → Whisper Offline. Chọn Tải model ở Whisper Small (hoặc Base nếu máy yếu). Không cần nhập Model STT whisper-1 để dùng offline.' },
+    { title: 'Ghi âm hoặc nhập file', image: '01-studio.png', text: 'Ghi âm cuộc họp mới, chọn Loa + Micro và kiểm tra mức âm. Hoặc Nhập Audio khi đã ghi âm trên điện thoại. Chỉ ghi âm khi có quyền.' },
+    { title: 'Chọn nhận diện và AI tóm tắt', image: '03-provider.png', text: 'Chọn Whisper Offline + Nội bộ Offline để giữ dữ liệu trên máy. Hoặc chọn AI tóm tắt Gemini nếu được phép gửi phần lời thoại lên dịch vụ. Chọn mẫu biên bản Phan Vũ (dự thảo).' },
+    { title: 'Nghe lại, chỉnh và xác minh lời thoại', image: '04-transcript.png', text: 'Mở Lời thoại, bấm mốc thời gian để nghe lại khi có audio. Sửa tên người nói và đánh dấu Cần xác minh. Không xem nhãn AI là danh tính đã xác thực.' },
+    { title: 'Kiểm tra bản tóm tắt', image: '05-summary.png', text: 'Bấm Xử lý cục bộ hoặc chọn AI. Đối chiếu kết luận, đầu việc, người phụ trách và hạn chót. Nếu sửa lời thoại, tạo lại biên bản.' },
+    { title: 'Xuất và lưu biên bản', image: '06-export.png', text: 'Chọn Xuất biên bản → Word, PDF, Excel hoặc định dạng phù hợp. Kiểm tra nội dung và xác nhận trước khi phát hành.' }
+  ];
+  let quickTipsStep = 0;
+  let quickTipsFinishing = false;
+  function renderQuickTips() {
+    const tip = quickTips[quickTipsStep];
+    $('quickTipsTitle').textContent = tip.title;
+    $('quickTipsDescription').textContent = tip.text;
+    $('quickTipsCounter').textContent = (quickTipsStep + 1) + ' / ' + quickTips.length;
+    $('quickTipsImage').classList.remove('zoomed');
+    $('quickTipsImage').src = '/guide/' + tip.image;
+    $('quickTipsBack').disabled = quickTipsStep === 0;
+    $('quickTipsNext').textContent = quickTipsStep === quickTips.length - 1 ? 'Bắt đầu dùng' : 'Tiếp theo';
+  }
+  function openQuickTips() {
+    const dialog = $('quickTipsDialog');
+    if (dialog.open) return;
+    quickTipsStep = 0;
+    renderQuickTips();
+    dialog.showModal();
+  }
+  async function finishQuickTips() {
+    if (quickTipsFinishing) return;
+    quickTipsFinishing = true;
+    $('quickTipsSkip').disabled = true;
+    $('quickTipsNext').disabled = true;
+    try {
+      if (state.settings && !state.settings.quickGuideCompleted) {
+        await api('/api/settings/quick-guide-complete', {method:'POST'});
+        state.settings.quickGuideCompleted = true;
+      }
+    } catch {
+      toast('Chưa lưu được trạng thái hướng dẫn; có thể hiện lại vào lần mở sau.', 'error');
+    } finally {
+      $('quickTipsDialog').close();
+      $('quickTipsSkip').disabled = false;
+      $('quickTipsNext').disabled = false;
+      quickTipsFinishing = false;
+    }
+  }
+
   async function bootstrap() {
     loadBuildInfo();
     await api('/api/session', { method: 'POST' });
@@ -287,6 +334,7 @@
 
     if (state.pollTimer) clearInterval(state.pollTimer);
     state.pollTimer = setInterval(pollRecorderStatus, 220);
+    if (!state.settings.quickGuideCompleted && !state.isRecording) openQuickTips();
   }
 
   function applyTheme(theme) {
@@ -1474,6 +1522,13 @@
     $('navStudioBtn').addEventListener('click', () => showView('viewStudio'));
     $('navHelpBtn').addEventListener('click', () => showView('viewHelp'));
     $('helpOpenStudio').addEventListener('click', () => showView('viewStudio'));
+    $('helpQuickTips').addEventListener('click', openQuickTips);
+    $('quickTipsSkip').addEventListener('click', finishQuickTips);
+    $('quickTipsDialog').addEventListener('cancel', e => { e.preventDefault(); finishQuickTips(); });
+    $('quickTipsBack').addEventListener('click', () => { if (quickTipsStep > 0) { quickTipsStep--; renderQuickTips(); } });
+    $('quickTipsNext').addEventListener('click', () => { if (quickTipsStep < quickTips.length - 1) { quickTipsStep++; renderQuickTips(); } else finishQuickTips(); });
+    $('quickTipsImage').addEventListener('click', () => $('quickTipsImage').classList.toggle('zoomed'));
+
     document.querySelectorAll('.guide-index a').forEach(a => a.addEventListener('click', e => {
       e.preventDefault();
       document.querySelector(a.getAttribute('href'))?.scrollIntoView({block:'start',behavior:'smooth'});

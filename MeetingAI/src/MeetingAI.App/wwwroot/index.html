@@ -614,7 +614,7 @@
       <section id="viewHelp" class="view hidden">
         <div class="help-container">
           <header class="help-heading"><div><h1>Hướng dẫn sử dụng</h1><p class="muted">Từ ghi âm đến biên bản đã đối chiếu. Ảnh bên dưới chụp trực tiếp từ MeetingAI với dữ liệu kiểm thử.</p></div>
-          <button id="helpOpenStudio" class="btn btn-primary btn-sm">Ghi âm mới</button></header>
+          <div class="btn-row"><button id="helpQuickTips" class="btn btn-secondary btn-sm">Xem lại hướng dẫn nhanh</button><button id="helpOpenStudio" class="btn btn-primary btn-sm">Ghi âm mới</button></div></header>
           <nav class="guide-index" aria-label="Các mục hướng dẫn">
             <a href="#guideRecord">1. Ghi âm</a><a href="#guideWhisper">2. Whisper Offline</a><a href="#guideProvider">3. Chọn AI</a><a href="#guideTranscript">4. Lời thoại</a><a href="#guideSummary">5. Biên bản</a><a href="#guideExport">6. Xuất file</a><a href="#guideTrouble">7. Lỗi thường gặp</a><a href="#guideVersion">Phiên bản</a>
           </nav>
@@ -638,7 +638,7 @@
             <figure class="guide-light-example"><img src="/guide/08-light-theme.png" alt="Ảnh thực tế giao diện sáng" loading="lazy"/><figcaption>Giao diện sáng của MeetingAI</figcaption></figure>
           </div></article>
           <article id="guideVersion" class="guide-card guide-textonly"><div><h2>Thông tin phiên bản</h2><dl class="version-details"><dt>Phiên bản</dt><dd id="helpVersion">Đang đọc...</dd><dt>Mốc mã nguồn gốc</dt><dd id="helpCreatedDate">28/12/2026</dd><dt>Ngày giờ tạo bản cập nhật</dt><dd id="helpBuildTime">Đang đọc...</dd><dt>Mã nguồn chính xác</dt><dd id="helpSourceCommit">Đang đọc...</dd><dt>Kênh phát hành</dt><dd id="helpChannel">TEST</dd></dl>
-            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li></ul>
+            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li><li>1.0.6 TEST: hướng dẫn nhanh lần mở đầu, có sáu bước, bỏ qua và mở lại.</li></ul>
           </div></article>
         </div>
       </section>
@@ -678,7 +678,15 @@
     </form>
   </dialog>
 
-  <dialog id="guideImageDialog" class="guide-lightbox"><button id="guideImageClose" type="button" class="btn btn-secondary btn-sm">Đóng ✕</button><img id="guideImageFull" alt="Ảnh chụp giao diện kích thước lớn" /></dialog>
+  <dialog id="quickTipsDialog" class="quick-tips-dialog" aria-labelledby="quickTipsTitle">
+  <div class="quick-tips-panel">
+    <header class="quick-tips-header"><div><span class="guide-number">BẮT ĐẦU VỚI MEETINGAI</span><h2 id="quickTipsTitle"></h2><p id="quickTipsDescription"></p></div><span id="quickTipsCounter" class="chip"></span></header>
+    <figure class="quick-tips-figure"><img id="quickTipsImage" alt="Ảnh chụp giao diện MeetingAI thật" aria-describedby="quickTipsCaption"/><figcaption id="quickTipsCaption" class="muted">Ảnh chụp thực tế phần mềm, dùng dữ liệu kiểm thử. Bấm ảnh để phóng to/thu nhỏ.</figcaption></figure>
+    <p class="muted quick-tips-note">Có thể mở lại bất cứ lúc nào tại Hướng dẫn &amp; phiên bản.</p>
+    <footer class="quick-tips-footer"><button id="quickTipsSkip" type="button" class="btn btn-secondary btn-sm">Bỏ qua</button><div class="btn-row"><button id="quickTipsBack" type="button" class="btn btn-secondary btn-sm">Quay lại</button><button id="quickTipsNext" type="button" class="btn btn-primary btn-sm">Tiếp theo</button></div></footer>
+  </div>
+</dialog>
+<dialog id="guideImageDialog" class="guide-lightbox"><button id="guideImageClose" type="button" class="btn btn-secondary btn-sm">Đóng ✕</button><img id="guideImageFull" alt="Ảnh chụp giao diện kích thước lớn" /></dialog>
   <!-- TOAST -->
   <div id="toastContainer" class="toast-container"></div>
 

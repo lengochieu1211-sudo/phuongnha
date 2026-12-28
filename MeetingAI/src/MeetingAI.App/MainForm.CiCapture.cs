@@ -35,12 +35,27 @@ public sealed partial class MainForm
             }
             async Task Capture(string filename)
             {
+                await Wait("document.querySelectorAll('#toastContainer .toast').length===0", "toast settled");
                 await Task.Delay(450);
                 await using var stream = File.Create(Path.Combine(dir, filename + ".png"));
                 await _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
             }
 
             await Wait("!!sessionStorage.getItem('meetingai.session') && document.querySelector('#quickSttLanguage')?.value === 'auto' && document.querySelector('#quickTemplateSelect')?.options.length > 1", "bootstrap");
+            await Wait("document.querySelector('#quickTipsDialog').open && document.querySelector('#quickTipsImage').complete && document.querySelector('#quickTipsImage').naturalWidth>0", "first-launch quick guide with real image");
+            await Capture("09-first-launch");
+            await Eval("document.querySelector('#quickTipsNext').click();true");
+            await Wait("document.querySelector('#quickTipsCounter').textContent==='2 / 6' && document.querySelector('#quickTipsImage').naturalWidth>0", "tip next");
+            await Eval("document.querySelector('#quickTipsBack').click();true");
+            await Wait("document.querySelector('#quickTipsCounter').textContent==='1 / 6'", "tip back");
+            await Eval("document.querySelector('#quickTipsSkip').click();true");
+            await Wait("!document.querySelector('#quickTipsDialog').open", "tip skip");
+            await Eval("window.__qaGuideReload=true;location.reload();true");
+            await Wait("!window.__qaGuideReload && !!sessionStorage.getItem('meetingai.session') && document.querySelector('#quickTemplateSelect')?.options.length>1 && !document.querySelector('#quickTipsDialog').open", "tip completed after reload");
+            await Eval("document.querySelector('#navHelpBtn').click();document.querySelector('#helpQuickTips').click();true");
+            await Wait("document.querySelector('#quickTipsDialog').open", "reopen from guide");
+            await Eval("document.querySelector('#quickTipsSkip').click();document.querySelector('#navStudioBtn').click();true");
+            await Wait("!document.querySelector('#quickTipsDialog').open", "reopened guide close");
             await Capture("01-studio");
             await Eval("document.querySelector('#navSettingsBtn').click();document.querySelector('[data-stab=stt]').click();document.querySelector('#localWhisperSection').scrollIntoView({block:'nearest'});true");
             await Wait("!document.querySelector('#stabStt').classList.contains('hidden') && !document.querySelector('#localWhisperSection').classList.contains('hidden')", "Whisper settings");
@@ -76,7 +91,7 @@ public sealed partial class MainForm
             await Eval("document.querySelector('#themeToggleBtn').click();true");
             await Wait("document.documentElement.dataset.theme==='light'", "light theme");
             await Capture("08-light-theme");
-            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=8, checks="Offline summary · speaker edit · review flag · stale summary · DOCX · theme" }));
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme" }));
         }
         catch (Exception ex)
         {

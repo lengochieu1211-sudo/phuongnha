@@ -56,6 +56,8 @@ public sealed class SettingsStore
         lock (_lock)
         {
             var candidate = Clone(settings);
+            // A stale settings form must not reopen a completed first-run guide.
+            candidate.QuickGuideCompleted |= _current.QuickGuideCompleted;
             PersistLocked(candidate);
             _current = candidate;
         }
