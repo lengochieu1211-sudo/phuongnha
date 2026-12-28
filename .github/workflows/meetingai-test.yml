@@ -64,11 +64,53 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: MeetingAI-1.0.1-TEST-win-x64
+          name: MeetingAI-1.0.2-TEST-win-x64
           path: |
             MeetingAI/dist/win-x64/MeetingAI.exe
             MeetingAI/dist/win-x64/SHA256SUMS.txt
           retention-days: 14
+      - name: Split verified EXE for authorized Drive backup
+        shell: pwsh
+        run: |
+          $inputStream = [IO.File]::OpenRead((Resolve-Path dist/win-x64/MeetingAI.exe))
+          try {
+            $buffer = [byte[]]::new(20MB)
+            $i = 0
+            while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+              $out = [IO.File]::Create("dist/win-x64/part-$i.bin")
+              try { $out.Write($buffer, 0, $read) } finally { $out.Dispose() }
+              $i++
+            }
+            if ($i -ne 4) { throw "Unexpected artifact part count $i" }
+          } finally { $inputStream.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAI-1.0.2-part-0
+          path: MeetingAI/dist/win-x64/part-0.bin
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAI-1.0.2-part-1
+          path: MeetingAI/dist/win-x64/part-1.bin
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAI-1.0.2-part-2
+          path: MeetingAI/dist/win-x64/part-2.bin
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAI-1.0.2-part-3
+          path: MeetingAI/dist/win-x64/part-3.bin
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAI-1.0.2-checksum
+          path: MeetingAI/dist/win-x64/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -155,6 +155,7 @@ internal static class Program
         public string? PickAudioFile() => _getForm()?.PickAudioFile();
         public string? PickWhisperModelFile() => _getForm()?.PickWhisperModelFile();
         public string? PickSaveFile(string suggestedFileName, string filter) => _getForm()?.PickSaveFile(suggestedFileName, filter);
+        public Task<bool> ExportPdfAsync(string html, string targetPath) => _getForm()?.ExportPdfAsync(html, targetPath) ?? Task.FromResult(false);
         public void OpenFolderInExplorer(string folderPath) => _getForm()?.OpenFolderInExplorer(folderPath);
     }
 }

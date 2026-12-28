@@ -32,7 +32,8 @@ public sealed class MainForm : Form, IDesktopDialogService
         Text = "MeetingAI — Ghi âm & Tóm tắt Cuộc họp AI";
         Width = 1360;
         Height = 860;
-        MinimumSize = new Size(1020, 680);
+        MinimumSize = new Size(820, 600);
+        AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(15, 23, 42);
         Icon = CreateDefaultAppIcon();
@@ -127,7 +128,7 @@ public sealed class MainForm : Form, IDesktopDialogService
 
             _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-            _webView.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            _webView.CoreWebView2.Settings.IsZoomControlEnabled = true;
             _webView.CoreWebView2.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
@@ -167,8 +168,8 @@ public sealed class MainForm : Form, IDesktopDialogService
 
         var desc = new Label
         {
-            Text = "Máy tính chưa cài Microsoft Edge WebView2 Runtime nên giao diện nhúng chưa mở được.\n" +
-                   "Bạn vẫn có thể dùng đầy đủ 100% tính năng (ghi âm Teams/Zoom, chuyển text, tóm tắt AI) ngay trên trình duyệt!\n\n" +
+            Text = "Giao diện nhúng WebView2 chưa khởi động được. Có thể do thiếu Runtime hoặc lỗi khởi tạo.\n" +
+                   "Có thể mở giao diện cục bộ bằng trình duyệt; xuất PDF trực tiếp cần WebView2.\n\n" +
                    $"Địa chỉ cục bộ: {new Uri(_appUrl).GetLeftPart(UriPartial.Authority)}\nChi tiết: {errorDetail}",
             ForeColor = Color.FromArgb(203, 213, 225),
             Font = new Font("Segoe UI", 10.5f),
@@ -295,6 +296,53 @@ public sealed class MainForm : Form, IDesktopDialogService
             };
             return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
         });
+    }
+
+    public Task<bool> ExportPdfAsync(string html, string targetPath)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async void Print()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_pdf_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                var source = Path.Combine(tempDir, "document.html");
+                var pdf = Path.Combine(tempDir, "document.pdf");
+                await File.WriteAllTextAsync(source, html, new System.Text.UTF8Encoding(false));
+                using var preview = new Form { Text = "MeetingAI – Xuất PDF", Width = 850, Height = 650, StartPosition = FormStartPosition.CenterParent };
+                using var view = new WebView2 { Dock = DockStyle.Fill };
+                preview.Controls.Add(view);
+                preview.Show(this);
+                await view.EnsureCoreWebView2Async(_webView.CoreWebView2?.Environment);
+                view.CoreWebView2.Settings.IsScriptEnabled = false;
+                view.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                view.CoreWebView2.NavigationCompleted += (_, e) => loaded.TrySetResult(e.IsSuccess);
+                view.CoreWebView2.Navigate(new Uri(source).AbsoluteUri);
+                if (!await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30))) { done.TrySetResult(false); return; }
+                var settings = view.CoreWebView2.Environment.CreatePrintSettings();
+                settings.PageWidth = 210.0 / 25.4;
+                settings.PageHeight = 297.0 / 25.4;
+                settings.MarginTop = settings.MarginBottom = 0.5;
+                settings.MarginLeft = settings.MarginRight = 0.5;
+                settings.ShouldPrintBackgrounds = true;
+                settings.ShouldPrintHeaderAndFooter = false;
+                if (!await view.CoreWebView2.PrintToPdfAsync(pdf, settings) ||
+                    !File.Exists(pdf) || new FileInfo(pdf).Length < 100)
+                { done.TrySetResult(false); return; }
+                // Preserve an existing output until PDF generation succeeds.
+                var adjacent = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try { File.Copy(pdf, adjacent); File.Move(adjacent, targetPath, true); }
+                finally { if (File.Exists(adjacent)) File.Delete(adjacent); }
+                done.TrySetResult(true);
+            }
+            catch (Exception ex) { AppLogger.Error("PDF export", ex); done.TrySetResult(false); }
+            finally { try { Directory.Delete(tempDir, true); } catch { } }
+        }
+        try { if (InvokeRequired) BeginInvoke((Action)Print); else Print(); }
+        catch { done.TrySetResult(false); }
+        return done.Task;
     }
 
     public void OpenFolderInExplorer(string folderPath)

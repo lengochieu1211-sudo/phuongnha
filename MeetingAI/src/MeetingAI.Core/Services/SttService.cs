@@ -37,7 +37,8 @@ public sealed class SttService
         AppSettings settings,
         IAudioRecorder? audioConverter = null,
         Action<string>? onProgress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? checkpointPath = null)
     {
         if (string.IsNullOrWhiteSpace(audioFilePath) || !File.Exists(audioFilePath))
             throw new FileNotFoundException("Không tìm thấy file âm thanh để chuyển sang văn bản.", audioFilePath);
@@ -92,7 +93,8 @@ public sealed class SttService
                 settings,
                 audioConverter,
                 onProgress,
-                ct),
+                ct,
+                checkpointPath),
 
             _ => throw new NotSupportedException($"STT provider '{settings.ActiveSttProvider}' không được hỗ trợ.")
         };
@@ -289,6 +291,9 @@ public sealed class SttService
                     - Ghi chép đầy đủ, trung thực, không tóm tắt, không thêm lời mở đầu hay giải thích.
                     - Nếu phân biệt được nhiều người nói, ghi nhãn ngắn gọn như "Người nói 1:", "Người nói 2:".
                     - Ghi mốc thời gian ở đầu mỗi đoạn theo định dạng [MM:SS] Nội dung lời nói.
+                    - Nếu không chắc chữ nào, ghi [nghe không rõ]; không tự đoán tên riêng, số liệu.
+                    - Nhãn người nói chỉ khi phân biệt được giọng, không suy đoán danh tính.
+                    Từ khóa gợi ý (chỉ dùng khi thật sự nghe thấy): {settings.SttInitialPrompt}
                     """;
 
                 var payload = new JsonObject
@@ -354,7 +359,20 @@ public sealed class SttService
                 }
 
                 var rawText = textOut.ToString().Trim();
+                var first = allSegments.Count;
                 ParseTimestampedLines(rawText, chunk.StartOffsetSeconds, chunk.DurationSeconds, allSegments, fallbackParts);
+                foreach (var segment in allSegments.Skip(first))
+                {
+                    var speaker = Regex.Match(segment.Text, @"^(Người nói|Speaker)\s*(\d+)\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+                    if (speaker.Success)
+                    {
+                        segment.Speaker = $"Người nói {speaker.Groups[2].Value}" + (chunks.Count > 1 ? $" (phần {i + 1})" : "");
+                        segment.SpeakerInferred = true;
+                        segment.Text = speaker.Groups[3].Value.Trim();
+                    }
+                    segment.NeedsReview = Regex.IsMatch(segment.Text, @"\[(nghe không rõ|inaudible|unclear)\]", RegexOptions.IgnoreCase)
+                        || chunks.Count > 1 && segment.SpeakerInferred;
+                }
             }
 
             NormalizeSegmentEndTimes(allSegments);
@@ -377,7 +395,8 @@ public sealed class SttService
         AppSettings settings,
         IAudioRecorder? audioConverter,
         Action<string>? onProgress,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? checkpointPath)
     {
         var modelPath = settings.LocalWhisperModelPath;
         if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
@@ -409,53 +428,52 @@ public sealed class SttService
                 throw new InvalidOperationException("Whisper Offline yêu cầu định dạng WAV hoặc chuyển đổi qua Windows Media Foundation. Vui lòng chọn file WAV/MP3/M4A trên Windows.");
             }
 
+            const long chunkBytes = 9_600_044; // ~5 minutes at 16 kHz PCM16 mono
+            var chunks = WavUtils.SplitWavIntoChunks(wav16k, tempDir, chunkBytes);
+            var fingerprint = await SpeechCheckpoint.GetFingerprintAsync(audioFilePath, modelPath, settings.SttLanguage, settings.SttInitialPrompt, ct);
+            var checkpoint = SpeechCheckpoint.Load(checkpointPath, fingerprint, chunks.Count);
+            var segments = checkpoint.Segments;
+            var detectedLanguages = new HashSet<string>(checkpoint.Languages, StringComparer.OrdinalIgnoreCase);
+            if (checkpoint.CompletedChunks > 0)
+                onProgress?.Invoke($"Tiếp tục từ phần {checkpoint.CompletedChunks + 1}/{chunks.Count}; các phần đã lưu được giữ nguyên.");
             onProgress?.Invoke($"Đang nạp model Whisper Offline ({Path.GetFileName(modelPath)})...");
             using var factory = WhisperFactory.FromPath(modelPath);
             int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 8);
-            var builder = factory.CreateBuilder()
-                .WithThreads(threads);
-
-            if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
-                !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
+            for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
             {
-                builder.WithLanguage(settings.SttLanguage.Trim());
-            }
-            else
-            {
-                builder.WithLanguageDetection();
-            }
-
-            if (!string.IsNullOrWhiteSpace(settings.SttInitialPrompt))
-            {
-                builder.WithPrompt(settings.SttInitialPrompt.Trim());
-            }
-
-            using var processor = builder.Build();
-            await using var wavStream = File.OpenRead(wav16k);
-
-            var segments = new List<TranscriptSegment>();
-            var detectedLanguages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            onProgress?.Invoke($"Đang nhận diện giọng nói offline (Whisper · {threads} luồng CPU)...");
-
-            await foreach (var seg in processor.ProcessAsync(wavStream, ct))
-            {
-                var txt = (seg.Text ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(txt)) continue;
-                if (txt.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
-                    txt.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase))
+                ct.ThrowIfCancellationRequested();
+                var chunk = chunks[i];
+                var builder = factory.CreateBuilder().WithThreads(threads);
+                if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
+                    !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
+                    builder.WithLanguage(settings.SttLanguage.Trim());
+                else builder.WithLanguageDetection();
+                if (!string.IsNullOrWhiteSpace(settings.SttInitialPrompt))
+                    builder.WithPrompt(settings.SttInitialPrompt.Trim());
+                using var processor = builder.Build();
+                await using var wavStream = File.OpenRead(chunk.FilePath);
+                var chunkSegments = new List<TranscriptSegment>();
+                await foreach (var seg in processor.ProcessAsync(wavStream, ct))
                 {
-                    continue;
+                    var txt = (seg.Text ?? string.Empty).Trim();
+                    if (string.IsNullOrWhiteSpace(txt) ||
+                        txt.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
+                        txt.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrWhiteSpace(seg.Language)) detectedLanguages.Add(seg.Language);
+                    chunkSegments.Add(new TranscriptSegment
+                    {
+                        StartSeconds = chunk.StartOffsetSeconds + seg.Start.TotalSeconds,
+                        EndSeconds = chunk.StartOffsetSeconds + seg.End.TotalSeconds,
+                        Text = txt,
+                        NeedsReview = Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
+                    });
+                    onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End.TotalSeconds)}");
                 }
-
-                if (!string.IsNullOrWhiteSpace(seg.Language)) detectedLanguages.Add(seg.Language);
-                segments.Add(new TranscriptSegment
-                {
-                    StartSeconds = seg.Start.TotalSeconds,
-                    EndSeconds = seg.End.TotalSeconds,
-                    Text = txt
-                });
-
-                onProgress?.Invoke($"Whisper Offline: đã xử lý đến mốc {FormatTimestamp(seg.End.TotalSeconds)} ({segments.Count} đoạn)...");
+                ct.ThrowIfCancellationRequested();
+                segments.AddRange(chunkSegments);
+                checkpoint.CompletedChunks = i + 1;
+                checkpoint.Languages = detectedLanguages.ToList();
+                checkpoint.Save(checkpointPath);
             }
 
             NormalizeSegmentEndTimes(segments);
@@ -700,7 +718,9 @@ public sealed class SttService
         {
             var ts = FormatTimestamp(seg.StartSeconds);
             var speakerPrefix = string.IsNullOrWhiteSpace(seg.Speaker) ? string.Empty : $"{seg.Speaker}: ";
-            sb.AppendLine($"[{ts}] {speakerPrefix}{seg.Text}");
+            var review = seg.NeedsReview ? "[Cần xác minh] " : "";
+            var inferred = seg.SpeakerInferred ? "[Nhãn giọng dự kiến] " : "";
+            sb.AppendLine($"[{ts}] {review}{inferred}{speakerPrefix}{seg.Text}");
         }
         return sb.ToString().Trim();
     }

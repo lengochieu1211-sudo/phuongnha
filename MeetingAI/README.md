@@ -64,3 +64,10 @@ Yêu cầu: [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (ho�
 - Không gửi file âm thanh rỗng, tải dở hoặc không đọc được; dọn file tạm khi lỗi. Ghi âm trong cùng giây không ghi đè tên file.
 - Cập nhật cài đặt theo bản sao, ghi thành công mới thay trạng thái. Lỗi mã hóa DPAPI trên Windows không lưu khóa API dạng rõ.
 - Bản TEST chưa xác nhận WASAPI, microphone, WebView2 hoặc các nhà cung cấp AI thực trên máy người dùng. Không tự phát hành.
+
+## 1.0.2 TEST — quy trình cuộc họp công trường
+- Nhãn giọng dự kiến từ Gemini (đã chọn gửi âm thanh); Whisper cục bộ chưa tự phân biệt giọng. Gán/đổi tên một đoạn hoặc tất cả đoạn cùng nhãn. Không suy diễn danh tính giữa các phần ghi âm.
+- Mốc nghe lại giữ nguyên đến mili giây; đánh dấu cần xác minh. Khi đổi nhãn, biên bản cũ không tự cập nhật: tạo lại bản tóm tắt nếu cần.
+- Từ khóa gợi ý của STT có mẫu thuật ngữ xây dựng; mẫu biên bản An Phú và yêu cầu kiểm chứng số liệu, quy trách nhiệm.
+- Whisper cục bộ chia khoảng 5 phút, lưu tiến độ theo hash âm thanh, model và cấu hình; chạy lại cùng thông số để tiếp tục. Không công bố transcript dở dang. Chưa nghiệm thu giọng thật nhiều giờ hoặc giọng trộn.
+- Xuất DOCX/XLSX chuẩn OpenXML; danh sách công việc lấy bảng phân công từ dự thảo, không tạo dữ liệu giả. PDF từ WebView2 trên Windows nếu môi trường hỗ trợ. Các file xuất là dự thảo cần đối chiếu.

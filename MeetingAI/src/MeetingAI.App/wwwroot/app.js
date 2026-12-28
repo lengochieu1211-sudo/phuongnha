@@ -657,15 +657,16 @@
     }
 
     if (m.segments && m.segments.length > 0) {
+      const indexed = m.segments.map((segment, index) => ({segment, index}));
       const filtered = filter
-        ? m.segments.filter((s) => ((s.speaker ? `${s.speaker}: ` : '') + (s.text || '')).toLowerCase().includes(filter))
-        : m.segments;
+        ? indexed.filter(({segment: s}) => ((s.speaker ? `${s.speaker}: ` : '') + (s.text || '')).toLowerCase().includes(filter))
+        : indexed;
       if (filtered.length === 0) {
         container.innerHTML = '<p class="muted">Không tìm thấy đoạn hội thoại nào khớp từ khóa.</p>';
         return;
       }
       container.innerHTML = '';
-      filtered.forEach((seg, idx) => {
+      filtered.forEach(({segment: seg, index: idx}) => {
         const row = document.createElement('div');
         row.className = 'segment-row';
         row.dataset.start = String(seg.startSeconds || 0);
@@ -693,6 +694,30 @@
         }
         row.appendChild(btn);
         row.appendChild(txt);
+        btn.disabled = !m.audioFilePath;
+        const controls = document.createElement('div');
+        controls.className = 'segment-review-controls';
+        const label = document.createElement('span');
+        label.textContent = seg.speakerInferred ? 'Nhãn giọng dự kiến' : (seg.speaker || 'Chưa gán người nói');
+        if (seg.needsReview) label.textContent += ' · Cần xác minh';
+        label.className = 'muted';
+        const edit = document.createElement('button');
+        edit.className = 'btn btn-secondary btn-xs';
+        edit.textContent = 'Người nói';
+        edit.addEventListener('click', () => {
+          state.speakerEdit = { meeting: m, segment: seg, index: idx };
+          $('speakerNameInput').value = seg.speaker || '';
+          $('speakerApplyAll').checked = false;
+          $('speakerApplyLabel').classList.toggle('hidden', !seg.speaker);
+          $('speakerModal').showModal();
+          $('speakerNameInput').focus();
+        });
+        const flag = document.createElement('button');
+        flag.className = 'btn btn-secondary btn-xs';
+        flag.textContent = seg.needsReview ? 'Bỏ đánh dấu' : 'Cần xác minh';
+        flag.addEventListener('click', () => saveSegmentReview(m, seg, seg.speaker || '', !seg.needsReview, false, true, idx));
+        controls.append(label, edit, flag);
+        row.appendChild(controls);
         container.appendChild(row);
       });
     } else if (m.fullTranscript) {
@@ -700,6 +725,20 @@
     } else {
       container.innerHTML = '<p class="muted">Chưa có bản ghi lời thoại. Bấm <strong>"Chuyển tiếng sang Text"</strong> để chuyển đổi âm thanh sang văn bản.</p>';
     }
+  }
+
+  async function saveSegmentReview(meeting, segment, speaker, needsReview, applySameSpeaker, flagOnly = false, index = meeting.segments.indexOf(segment)) {
+    try {
+      const r = await api(`/api/meetings/${encodeURIComponent(meeting.id)}/segment-review`, {
+        method: 'POST', body: JSON.stringify({ index, expectedUpdatedAt: meeting.updatedAt,
+          speaker, needsReview: !!needsReview, applySameSpeaker, flagOnly })
+      });
+      if (state.currentMeeting?.id === meeting.id) {
+        state.currentMeeting = r.meeting;
+        renderCurrentMeeting();
+      }
+      toast('Đã lưu đoạn thoại. Tóm tắt cũ không tự thay đổi; hãy tạo lại nếu cần.', 'success');
+    } catch (e) { toast(e.message || 'Không lưu được đoạn thoại.', 'error'); }
   }
 
   function syncAudioHighlight() {
@@ -1328,7 +1367,8 @@
         toast(`Đã lưu biên bản tại: ${res.path}`, 'success');
       }
       return;
-    } catch {
+    } catch (e) {
+      if (fmt === 'pdf') { toast(e.message || 'Không xuất được PDF. Có thể xuất HTML và in PDF.', 'error'); return; }
       window.location.href = `/api/meetings/${encodeURIComponent(m.id)}/export?format=${fmt}`;
     }
   }
@@ -1439,6 +1479,20 @@
       e.target.value = '';
     });
 
+    // Speaker review modal
+    const closeSpeaker = () => { $('speakerModal').close(); state.speakerEdit = null; };
+    $('speakerCloseBtn').addEventListener('click', closeSpeaker);
+    $('speakerCancelBtn').addEventListener('click', closeSpeaker);
+    $('speakerModal').addEventListener('cancel', () => { state.speakerEdit = null; });
+    $('speakerForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const edit = state.speakerEdit;
+      if (!edit) return;
+      const speaker = $('speakerNameInput').value.trim();
+      const all = $('speakerApplyAll').checked;
+      closeSpeaker();
+      await saveSegmentReview(edit.meeting, edit.segment, speaker, edit.segment.needsReview, all, false, edit.index);
+    });
     // Paste text modal
     $('pasteTextBtn').addEventListener('click', () => $('pasteModal').classList.remove('hidden'));
     $('closePasteModalBtn').addEventListener('click', () => $('pasteModal').classList.add('hidden'));
@@ -1575,6 +1629,11 @@
     $('saveNotesBtn').addEventListener('click', saveNotesEdits);
 
     $('transcriptSearchInput').addEventListener('input', renderTranscriptSegments);
+    $('constructionGlossaryBtn').addEventListener('click', () => {
+      const el = $('sttInitialPromptInput');
+      const terms = 'An Phú, trần chìm, trần nổi, thạch cao, xương chính, xương phụ, ty treo, giàn treo, vách ngăn, nghiệm thu, khối lượng, định mức, vật tư, bản vẽ, cao độ';
+      el.value = [...new Set((el.value + ', ' + terms).split(',').map(t => t.trim()).filter(Boolean))].join(', ');
+    });
 
     $('copySummaryBtn').addEventListener('click', async () => {
       if (state.currentMeeting?.summaryMarkdown) {

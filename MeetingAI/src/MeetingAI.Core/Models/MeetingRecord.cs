@@ -19,6 +19,8 @@ public sealed class TranscriptSegment
     public double EndSeconds { get; set; }
     public string Text { get; set; } = string.Empty;
     public string? Speaker { get; set; }
+    public bool NeedsReview { get; set; }
+    public bool SpeakerInferred { get; set; }
 }
 
 public sealed class MeetingChatMessage

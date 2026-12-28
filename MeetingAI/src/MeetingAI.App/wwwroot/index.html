@@ -237,7 +237,10 @@
                 <span>Xuất biên bản ▾</span>
               </button>
               <div id="exportMenu" class="dropdown-menu hidden">
-                <button data-export="doc">Microsoft Word (.doc)</button>
+                <button data-export="docx">Microsoft Word (.docx)</button>
+                <button data-export="pdf">PDF (.pdf)</button>
+                <button data-export="xlsx">Danh sách công việc (.xlsx)</button>
+                <button data-export="doc">Word cũ (.doc)</button>
                 <button data-export="md">Markdown (.md)</button>
                 <button data-export="html">Trang Web in ấn (.html)</button>
                 <button data-export="txt">Văn bản thuần (.txt)</button>
@@ -513,7 +516,8 @@
                 </div>
                 <div class="form-group">
                   <label for="sttInitialPromptInput">Từ khóa gợi ý (Tên công ty, thuật ngữ giúp nhận diện chuẩn hơn)</label>
-                  <input id="sttInitialPromptInput" type="text" placeholder="VD: Cuộc họp tiếng Việt về ERP, KPI, React, Microsoft Teams..." />
+                  <input id="sttInitialPromptInput" type="text" placeholder="Tên công trình, tên người, thuật ngữ..." />
+                  <button id="constructionGlossaryBtn" type="button" class="btn btn-secondary btn-xs">Thêm thuật ngữ xây dựng</button>
                 </div>
               </div>
 
@@ -629,6 +633,16 @@
       </div>
     </div>
   </div>
+
+  <dialog id="speakerModal" class="speaker-dialog" aria-labelledby="speakerModalTitle">
+    <form id="speakerForm" class="modal-card">
+      <div class="modal-header"><h3 id="speakerModalTitle">Người nói</h3><button id="speakerCloseBtn" type="button" class="icon-btn" aria-label="Đóng">✕</button></div>
+      <div class="form-group"><label for="speakerNameInput">Tên hoặc nhãn</label><input id="speakerNameInput" maxlength="120" type="text" placeholder="VD: Anh Minh" /></div>
+      <label class="muted" id="speakerApplyLabel"><input id="speakerApplyAll" type="checkbox" /> Đổi tất cả đoạn cùng nhãn</label>
+      <p class="muted">Chỉ sửa nhãn, không sửa lời thoại và mốc thời gian.</p>
+      <div class="modal-footer"><button id="speakerCancelBtn" type="button" class="btn btn-secondary">Hủy</button><button type="submit" class="btn btn-primary">Lưu</button></div>
+    </form>
+  </dialog>
 
   <!-- TOAST -->
   <div id="toastContainer" class="toast-container"></div>

@@ -40,6 +40,26 @@ public static class SummaryTemplates
         },
         new()
         {
+            Id = "construction",
+            Name = "Biên bản họp công trường – An Phú",
+            Description = "Tiến độ, chất lượng, vật tư, an toàn, nghiệm thu và phân công.",
+            SystemPrompt = """
+                Lập dự thảo biên bản cuộc họp công trường Công ty Cổ phần Công nghiệp An Phú.
+                Chỉ sử dụng dữ liệu trong lời thoại; không bịa địa điểm, công trình, số liệu, người phụ trách, thời hạn hay quyết định.
+                ## 1. Thông tin cuộc họp (công trình, thời gian, địa điểm, thành phần nếu có)
+                ## 2. Tiến độ, khối lượng và nhân lực
+                ## 3. Kỹ thuật, chất lượng, nghiệm thu, an toàn và vật tư
+                ## 4. Quyết định đã chốt (trích dẫn mốc lời thoại)
+                ## 5. Công việc cần làm
+                | STT | Đầu việc cụ thể | Người phụ trách | Thời hạn | Mốc |
+                |---|---|---|---|---|
+                ## 6. Vướng mắc và dữ liệu cần xác minh
+                Không coi đề xuất là quyết định. Thông tin chưa được nêu ghi Chưa xác định.
+                Các mốc và nhãn giọng dự kiến phải được kiểm tra, không suy ra danh tính người nói.
+                """
+        },
+        new()
+        {
             Id = "executive",
             Name = "Tóm tắt nhanh cho Lãnh đạo",
             Description = "Ngắn gọn, đi thẳng vào kết luận, con số, quyết định và rủi ro chính trong dưới 1 phút đọc.",

@@ -1,0 +1,82 @@
+using System.IO.Compression;
+using System.Xml.Linq;
+using MeetingAI.Core.Models;
+using MeetingAI.Core.Services;
+using Xunit;
+
+namespace MeetingAI.Core.Tests;
+
+public class MeetingWorkflowTests
+{
+    [Fact]
+    public void OpenXmlDocumentsAreRealPackagesAndExcelUsesInlineStrings()
+    {
+        var m = new MeetingRecord
+        {
+            Title = "Họp kỹ thuật & tiến độ", SummaryTemplateId = "construction",
+            SummaryMarkdown = """
+                ## Quyết định
+                - Cần đối chiếu số liệu.
+                ## Công việc
+                | STT | Đầu việc cụ thể | Người phụ trách | Thời hạn | Mốc |
+                |---|---|---|---|---|
+                | 1 | =2+2 | Chưa xác định | 30/12 | 00:10 |
+                """,
+            FullTranscript = "[00:10] Kiểm tra bản vẽ."
+        };
+        var d = OfficeExportService.Export(m, "docx");
+        using var doc = new ZipArchive(new MemoryStream(d.Bytes));
+        Assert.NotNull(doc.GetEntry("[Content_Types].xml"));
+        var word = XDocument.Load(doc.GetEntry("word/document.xml")!.Open());
+        Assert.Contains("AN PHÚ", word.Root!.Value);
+        Assert.Contains(m.Title, word.Root.Value);
+        var e = OfficeExportService.Export(m, "xlsx");
+        using var excel = new ZipArchive(new MemoryStream(e.Bytes));
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var sheet = XDocument.Load(excel.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+        Assert.Equal(2, sheet.Descendants(ns+"row").Count());
+        Assert.Empty(sheet.Descendants(ns+"f"));
+        Assert.Contains(sheet.Descendants(ns+"t"), t => t.Value == "=2+2");
+    }
+
+    [Fact]
+    public void ActionExportDoesNotGuessOwnersOrExportUnrelatedTables()
+    {
+        var m = new MeetingRecord { SummaryMarkdown = "| STT | Vật tư | Số lượng | Mốc |\n|---|---|---|---|\n| 1 | Thép | 100 | 00:01 |" };
+        Assert.Empty(OfficeExportService.ActionRows(m));
+    }
+
+    [Fact]
+    public void SpeechProgressIsResumedOnlyWithMatchingFingerprintAndChunkCount()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "progress");
+            var saved = SpeechCheckpoint.Load(path, "one", 3);
+            saved.CompletedChunks = 1;
+            saved.Segments.Add(new TranscriptSegment { StartSeconds = 3, EndSeconds = 7, Text = "Đã lưu" });
+            saved.Save(path);
+            var reopened = SpeechCheckpoint.Load(path, "one", 3);
+            Assert.Equal(1, reopened.CompletedChunks);
+            Assert.Single(reopened.Segments);
+            Assert.Equal(0, SpeechCheckpoint.Load(path, "two", 3).CompletedChunks);
+            Assert.Equal(0, SpeechCheckpoint.Load(path, "one", 4).CompletedChunks);
+            File.WriteAllText(path, "{corrupt");
+            Assert.Equal(0, SpeechCheckpoint.Load(path, "one", 3).CompletedChunks);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void ReviewMarkerAndTentativeSpeakerAreRetainedForSummary()
+    {
+        var segment = new TranscriptSegment { StartSeconds = 12, EndSeconds = 14, Speaker = "Người nói 1", SpeakerInferred = true, NeedsReview = true, Text = "kiểm tra khối lượng" };
+        var text = SttService.FormatSegmentsToTranscript(new[] { segment }, Array.Empty<string>());
+        Assert.Contains("[00:12]", text);
+        Assert.Contains("[Cần xác minh]", text);
+        Assert.Contains("[Nhãn giọng dự kiến]", text);
+        Assert.Contains("Người nói 1", text);
+    }
+}

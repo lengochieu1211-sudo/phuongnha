@@ -760,6 +760,42 @@ public sealed class LocalWebApiServer : IDisposable
                         return;
                     }
                 }
+                else if (action == "segment-review" && method == "POST")
+                {
+                    var edit = await ReadJsonAsync<SegmentReviewRequest>(req);
+                    if (edit == null || edit.Index < 0 || (edit.Speaker?.Length ?? 0) > 120 ||
+                        (edit.Speaker?.Contains('\n') ?? false) || (edit.Speaker?.Contains('\r') ?? false))
+                    { await WriteErrorAsync(res, 400, "Thông tin đoạn thoại không hợp lệ."); return; }
+                    MeetingRecord? updated;
+                    try
+                    {
+                        lock (_jobStartLock)
+                        {
+                            if (_activeJobByMeeting.ContainsKey(meetingId))
+                                throw new InvalidOperationException("Chờ xử lý AI xong trước khi sửa lời thoại.");
+                            updated = _repo.Update(meetingId, m =>
+                            {
+                                if (m.UpdatedAt != edit.ExpectedUpdatedAt || edit.Index >= m.Segments.Count)
+                                    throw new InvalidOperationException("Lời thoại đã thay đổi. Hãy mở lại cuộc họp.");
+                                var seg = m.Segments[edit.Index];
+                                var old = seg.Speaker;
+                                if (edit.FlagOnly) { }
+                                else if (edit.ApplySameSpeaker && !string.IsNullOrWhiteSpace(old))
+                                {
+                                    foreach (var other in m.Segments.Where(s => s.Speaker == old))
+                                    { other.Speaker = edit.Speaker?.Trim(); other.SpeakerInferred = false; }
+                                }
+                                else { seg.Speaker = edit.Speaker?.Trim(); seg.SpeakerInferred = false; }
+                                seg.NeedsReview = edit.NeedsReview;
+                                m.FullTranscript = SttService.FormatSegmentsToTranscript(m.Segments, Array.Empty<string>());
+                            });
+                        }
+                    }
+                    catch (InvalidOperationException ex) { await WriteErrorAsync(res, 409, ex.Message); return; }
+                    if (updated == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                    await WriteJsonAsync(res, new { ok = true, meeting = updated });
+                    return;
+                }
                 else if (action == "active-job" && method == "GET")
                 {
                     if (_activeJobByMeeting.TryGetValue(meetingId, out var activeJobId) &&
@@ -847,11 +883,15 @@ public sealed class LocalWebApiServer : IDisposable
                     }
                     var body = await ReadJsonAsync<ExportSaveRequest>(req) ?? new ExportSaveRequest();
                     var fmt = body.Format ?? "md";
-                    var (content, _, ext) = ExportService.Export(m, fmt);
+                    var (bytes, _, ext) = OfficeExportService.Export(m, fmt.ToLowerInvariant());
                     var safeTitle = string.Concat(m.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
                     if (string.IsNullOrWhiteSpace(safeTitle)) safeTitle = m.Id;
+                    if (fmt.Equals("pdf", StringComparison.OrdinalIgnoreCase)) ext = ".pdf";
                     var filter = fmt.ToLowerInvariant() switch
                     {
+                        "docx" => "Microsoft Word (*.docx)|*.docx",
+                        "xlsx" => "Microsoft Excel (*.xlsx)|*.xlsx",
+                        "pdf" => "PDF (*.pdf)|*.pdf",
                         "doc" => "Microsoft Word (*.doc)|*.doc|All files (*.*)|*.*",
                         "html" => "HTML Web Page (*.html)|*.html|All files (*.*)|*.*",
                         "txt" => "Plain Text (*.txt)|*.txt|All files (*.*)|*.*",
@@ -866,7 +906,17 @@ public sealed class LocalWebApiServer : IDisposable
                         return;
                     }
 
-                    await File.WriteAllTextAsync(targetPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                    if (fmt.Equals("pdf", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!await _dialogs.ExportPdfAsync(ExportService.ToHtml(m, false), targetPath))
+                        { await WriteErrorAsync(res, 500, "Không xuất được PDF. Kiểm tra WebView2 Runtime hoặc xuất HTML rồi in PDF."); return; }
+                    }
+                    else
+                    {
+                        var temporary = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try { await File.WriteAllBytesAsync(temporary, bytes); File.Move(temporary, targetPath, true); }
+                        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+                    }
                     await WriteJsonAsync(res, new { ok = true, path = targetPath });
                     return;
                 }
@@ -875,8 +925,9 @@ public sealed class LocalWebApiServer : IDisposable
                     var m = _repo.GetById(meetingId);
                     if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
                     var format = req.QueryString["format"] ?? "md";
-                    var (content, contentType, ext) = ExportService.Export(m, format);
-                    var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(content);
+                    if (format.Equals("pdf", StringComparison.OrdinalIgnoreCase))
+                    { await WriteErrorAsync(res, 400, "Xuất PDF qua hộp thoại lưu file trên Windows."); return; }
+                    var (bytes, contentType, ext) = OfficeExportService.Export(m, format.ToLowerInvariant());
                     var safeTitle = string.Concat(m.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
                     if (string.IsNullOrWhiteSpace(safeTitle)) safeTitle = m.Id;
                     var asciiFallback = string.Concat(safeTitle.Select(c => c >= 32 && c < 127 && c != '"' && c != '\\' ? c : '_')).Trim('_');
@@ -1053,7 +1104,8 @@ public sealed class LocalWebApiServer : IDisposable
                         settings,
                         _recorder,
                         msg => job.Message = msg,
-                        ct);
+                        ct,
+                        _repo.GetSpeechCheckpointPath(meetingId));
 
                     if (string.IsNullOrWhiteSpace(result.FullText))
                         throw new InvalidOperationException("Không nhận diện được lời nói. Kiểm tra file ghi âm hoặc ngôn ngữ; bản ghi gốc và biên bản cũ vẫn được giữ.");
@@ -1069,6 +1121,7 @@ public sealed class LocalWebApiServer : IDisposable
                         }
                         m.Status = MeetingStatus.Transcribed;
                     });
+                    _repo.ClearSpeechCheckpoint(meetingId);
                 }
 
                 if (action is "summarize" or "pipeline")
@@ -1144,6 +1197,7 @@ public sealed class LocalWebApiServer : IDisposable
             }
             finally
             {
+                if (_repo.GetById(meetingId) == null) _repo.ClearSpeechCheckpoint(meetingId);
                 _activeJobByMeeting.TryRemove(new KeyValuePair<string, string>(meetingId, job.JobId));
                 if (_jobTokens.TryRemove(job.JobId, out var ctsToDispose))
                 {
@@ -1344,6 +1398,16 @@ public sealed class LocalWebApiServer : IDisposable
         public string? MicDeviceId { get; set; }
         public float? SystemGain { get; set; }
         public float? MicGain { get; set; }
+    }
+
+    private sealed class SegmentReviewRequest
+    {
+        public int Index { get; set; } = -1;
+        public DateTimeOffset ExpectedUpdatedAt { get; set; }
+        public string? Speaker { get; set; }
+        public bool NeedsReview { get; set; }
+        public bool ApplySameSpeaker { get; set; }
+        public bool FlagOnly { get; set; }
     }
 
     private sealed class UpdateMeetingRequest

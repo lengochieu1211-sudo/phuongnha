@@ -1201,3 +1201,14 @@ mark.hl {
 .toast-success { border-left: 4px solid var(--success); }
 .toast-error { border-left: 4px solid var(--danger); }
 .toast-info { border-left: 4px solid var(--accent); }
+
+.segment-review-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-left:auto; min-width:0; }
+.segment-review-controls .muted { font-size:11px; overflow-wrap:anywhere; }
+@media(max-width:900px) { .segment-row { flex-wrap:wrap; } .segment-review-controls { margin-left:0; } }
+
+.segment-row { display:grid; grid-template-columns: 72px minmax(0, 1fr); align-items:start; gap:6px 12px; }
+.segment-review-controls { grid-column:2; margin-left:0; justify-content:flex-start; }
+.seg-text { min-width:0; overflow-wrap:anywhere; }
+.speaker-dialog { border:0; border-radius:12px; padding:0; color:var(--text); background:transparent; width:min(460px,92vw); max-width:92vw; }
+.speaker-dialog .modal-card { width:100%; max-width:100%; margin:0; }
+.speaker-dialog::backdrop { background:rgba(0,0,0,.52); }

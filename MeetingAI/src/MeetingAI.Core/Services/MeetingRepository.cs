@@ -18,6 +18,13 @@ public sealed class MeetingRepository
     private readonly object _lock = new();
 
     public string RecordingsDirectory => _recordingsDir;
+    public string GetSpeechCheckpointPath(string meetingId) => GetMeetingPath(meetingId) + ".speech-progress";
+    public void ClearSpeechCheckpoint(string meetingId)
+    {
+        var path = GetSpeechCheckpointPath(meetingId);
+        foreach (var item in new[] { path, path + ".tmp" })
+            try { File.Delete(item); } catch (IOException) { }
+    }
 
     public MeetingRepository(string? baseDirectory = null)
     {
@@ -167,6 +174,7 @@ public sealed class MeetingRepository
         {
             if (File.Exists(path))
                 File.Delete(path);
+            ClearSpeechCheckpoint(id);
 
             if (deleteAudioFile &&
                 !string.IsNullOrWhiteSpace(existing.AudioFilePath) &&

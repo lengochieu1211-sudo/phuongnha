@@ -86,6 +86,8 @@ public sealed class LlmService
             ? customPrompt.Trim()
             : template.SystemPrompt;
 
+        systemPrompt += "\nKhông tự xác định danh tính người nói, bổ sung số liệu, thời hạn hoặc người phụ trách chưa được nêu. " +
+            "Nêu rõ các đoạn [Cần xác minh] hoặc [Nhãn giọng dự kiến] và giữ mốc thời gian làm bằng chứng. Phân biệt đề xuất với quyết định đã chốt.";
         var langInstruction = summaryLanguage switch
         {
             "en" => "\n\nIMPORTANT: Write the entire meeting summary in clear, professional English.",

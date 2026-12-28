@@ -209,6 +209,33 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task SegmentReviewApi_PreservesTimestampsAndRejectsStaleEdits()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder();
+        var m = repo.Save(new MeetingRecord { Segments = new() {
+            new() { StartSeconds = 1.75, EndSeconds = 3.125, Text = "Kiểm tra", Speaker = "Người nói 1", SpeakerInferred = true },
+            new() { StartSeconds = 3.5, EndSeconds = 5.2, Text = "Số liệu", Speaker = "Người nói 1", SpeakerInferred = true }
+        }});
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        var json = System.Text.Json.JsonSerializer.Serialize(new { index = 0, expectedUpdatedAt = m.UpdatedAt, speaker = "Minh", applySameSpeaker = true, needsReview = true });
+        var url = $"/api/meetings/{m.Id}/segment-review";
+        (await client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"))).EnsureSuccessStatusCode();
+        var updated = repo.GetById(m.Id)!;
+        Assert.All(updated.Segments, seg => Assert.Equal("Minh", seg.Speaker));
+        Assert.All(updated.Segments, seg => Assert.False(seg.SpeakerInferred));
+        Assert.Equal(1.75, updated.Segments[0].StartSeconds);
+        Assert.Equal(3.125, updated.Segments[0].EndSeconds);
+        Assert.True(updated.Segments[0].NeedsReview);
+        Assert.False(updated.Segments[1].NeedsReview);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"))).StatusCode);
+    }
+
+    [Fact]
     public async Task LocalWebApiServer_SecurityLiveGainsUploadGuardAndAtomicUpdatesWorkEndToEnd()
     {
         var store = new SettingsStore(_tempRoot);
@@ -550,7 +577,7 @@ public sealed class WavSttAndServerTests : IDisposable
             var payload = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             bool audio = payload.Contains("inlineData");
             calls.Enqueue(audio ? "audio" : "summary");
-            var text = audio ? "[00:00] We agreed to finish the project." : "The team agreed to finish the project.";
+            var text = audio ? "[00:00] Speaker 1: We agreed to finish the project." : "The team agreed to finish the project.";
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { candidates = new[] { new { content = new { parts = new[] { new { text } } } } } }), Encoding.UTF8, "application/json")
@@ -582,6 +609,8 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Contains("project", done.FullTranscript, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("project", done.SummaryMarkdown, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Gemini", done.SttEngineUsed);
+        Assert.Equal("Người nói 1", Assert.Single(done.Segments).Speaker);
+        Assert.True(Assert.Single(done.Segments).SpeakerInferred);
 
         var mixed = repo.Save(new MeetingRecord { Title = "Mixed fixture", AudioFilePath = wavPath, DurationSeconds = 1 });
         var mixedStart = await client.PostAsync($"/api/meetings/{mixed.Id}/pipeline",

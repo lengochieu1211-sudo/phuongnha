@@ -157,11 +157,13 @@ public static class ExportService
                 th { background: #eff6ff; color: #1e3a8a; }
                 .transcript { background: #f8fafc; border-left: 4px solid #64748b; padding: 14px 16px; font-size: 14px; white-space: pre-wrap; }
                 code { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 1px 5px; font-family: Consolas, monospace; font-size: 12.5px; }
-                @media print { body { margin: 0; max-width: none; } .meta, blockquote, .notes, .transcript { break-inside: avoid; } }
+                @media print { body { margin: 0; max-width: none; } .meta, blockquote { break-inside: avoid; } .transcript, .notes { break-inside: auto; } tr { break-inside: avoid; } thead { display: table-header-group; } }
               </style>
             </head>
             <body>
               <h1>{{HtmlEscape(m.Title)}}</h1>
+              {{(m.SummaryTemplateId == "construction" ? "<p><strong>CÔNG TY CỔ PHẦN CÔNG NGHIỆP AN PHÚ</strong></p>" : "")}}
+              <p style="color:#725315;font-size:12px;">Dự thảo – đối chiếu lời thoại, số liệu và phân công trước khi phát hành.</p>
               <div class="meta">
                 <strong>Thời gian:</strong> {{m.CreatedAt:dd/MM/yyyy HH:mm}} &nbsp;|&nbsp;
                 <strong>Nguồn:</strong> {{HtmlEscape(m.DetectedApp)}} &nbsp;|&nbsp;
