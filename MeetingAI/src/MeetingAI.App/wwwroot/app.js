@@ -248,6 +248,7 @@
     state.editingProvider = state.settings.activeLlmProvider || 'OfflineBuiltIn';
     state.quickSelectedProvider = state.settings.activeLlmProvider || 'OfflineBuiltIn';
     state.recMode = state.settings.recordingMode || 'Both';
+    $('quickSttLanguage').value = state.settings.sttLanguage || 'auto';
 
     applyTheme(state.settings.theme || 'dark');
     populateDevices();
@@ -764,6 +765,7 @@
     });
     pSel.value = desired;
     populateQuickModels(pSel.value);
+    updateProcessingPlan();
   }
 
   function populateQuickModels(providerId) {
@@ -802,6 +804,20 @@
     }
   }
 
+  function updateProcessingPlan() {
+    if (!state.settings) return;
+    const summary = $('quickProviderSelect').value || 'OfflineBuiltIn';
+    const explicit = $('quickSttSelect').value;
+    const matching = { OfflineBuiltIn:'LocalWhisper', Gemini:'GeminiAudio', OpenAI:'OpenAIWhisper', Groq:'GroqWhisper' };
+    const stt = explicit === 'auto' ? (matching[summary] || state.settings.activeSttProvider) : explicit;
+    const sttLabels = { LocalWhisper:'Whisper cục bộ', GeminiAudio:'Gemini Audio', OpenAIWhisper:'OpenAI STT', GroqWhisper:'Groq STT', CustomOpenAIWhisper:'Custom STT' };
+    const summaryName = state.providers.find(p => p.id === summary)?.name || summary;
+    const audio = stt === 'LocalWhisper' ? 'Âm thanh giữ trên máy' : 'Âm thanh gửi đến dịch vụ STT đã chọn';
+    const transcript = summary === 'OfflineBuiltIn' ? 'text giữ trên máy' : 'text gửi đến máy chủ tóm tắt đã chọn';
+    const modelHint = stt === 'LocalWhisper' && !state.settings.localWhisperModelPath && !state.whisperModels.some(m => m.isDownloaded) ? ' · Chưa có model Whisper: tải trong Cài đặt.' : '';
+    $('processingPlanInfo').textContent = `${sttLabels[stt] || stt} → ${summaryName} · ${audio}; ${transcript}${modelHint}`;
+  }
+
   // ---------- AI PIPELINE / TRANSCRIBE / SUMMARIZE ----------
   function runLocalMeeting() {
     const m = state.currentMeeting;
@@ -819,6 +835,7 @@
       provider: (overrides && overrides.provider) || $('quickProviderSelect').value || 'OfflineBuiltIn',
       model: (overrides && overrides.model) || $('quickModelSelect').value,
       templateId: (overrides && overrides.templateId) || $('quickTemplateSelect').value,
+      sttLanguage: $('quickSttLanguage').value || 'auto',
       ...(selectedStt !== 'auto' ? { sttProvider: selectedStt } : {})
     };
 
@@ -995,7 +1012,7 @@
     }
 
     $('sttProviderSelect').value = s.activeSttProvider || 'LocalWhisper';
-    $('sttLanguageSelect').value = s.sttLanguage || 'vi';
+    $('sttLanguageSelect').value = s.sttLanguage || 'auto';
     $('sttModelInput').value = s.sttModel || 'whisper-1';
     $('sttInitialPromptInput').value = s.sttInitialPrompt || '';
     $('customSttBaseUrl').value = s.customSttBaseUrl || 'http://localhost:8000/v1';
@@ -1051,7 +1068,7 @@
   function toggleSttSections() {
     const mode = $('sttProviderSelect').value;
     $('sttCustomEndpointGroup').classList.toggle('hidden', mode !== 'CustomOpenAIWhisper');
-    $('sttCloudModelGroup').classList.toggle('hidden', mode === 'LocalWhisper');
+    $('sttCloudModelField').classList.toggle('hidden', mode === 'LocalWhisper');
     $('localWhisperSection').classList.toggle('hidden', mode !== 'LocalWhisper');
 
     const modelInput = $('sttModelInput');
@@ -1127,6 +1144,7 @@
       }
       container.appendChild(row);
     });
+    updateProcessingPlan();
   }
 
   function startWhisperDownloadPolling() {
@@ -1222,6 +1240,7 @@
     s.activeLlmProvider = state.editingProvider;
     s.activeSttProvider = $('sttProviderSelect').value;
     s.sttLanguage = $('sttLanguageSelect').value;
+    $('quickSttLanguage').value = s.sttLanguage || 'auto';
     s.sttModel = $('sttModelInput').value.trim();
     s.sttInitialPrompt = $('sttInitialPromptInput').value.trim();
     s.customSttBaseUrl = $('customSttBaseUrl').value.trim();
@@ -1502,10 +1521,13 @@
     });
 
     // Preserve user's quick provider/model selection across renders!
+    $('quickSttSelect').addEventListener('change', updateProcessingPlan);
+    $('quickSttLanguage').addEventListener('change', updateProcessingPlan);
     $('quickProviderSelect').addEventListener('change', (e) => {
       state.quickSelectedProvider = e.target.value;
       state.quickSelectedModel = null;
       populateQuickModels(e.target.value);
+      updateProcessingPlan();
     });
     $('quickModelSelect').addEventListener('change', (e) => {
       state.quickSelectedModel = e.target.value;
@@ -1565,6 +1587,20 @@
         await navigator.clipboard.writeText(state.currentMeeting.fullTranscript);
         toast('Đã sao chép lời thoại!', 'success');
       }
+    });
+
+    $('copyForChatGptBtn').addEventListener('click', async () => {
+      const m = state.currentMeeting;
+      if (!m?.fullTranscript?.trim()) { toast('Chưa có lời thoại. Hãy chuyển giọng nói sang text trước.', 'info'); return; }
+      // Explicit clipboard only, no upload/network. The user chooses where to paste.
+      const prompt = [
+        'Hãy lập biên bản cuộc họp dựa hoàn toàn vào lời thoại bên dưới. Viết bằng tiếng Việt, giữ tên riêng và thuật ngữ gốc.',
+        'Gồm: mục tiêu, nội dung chính theo chủ đề, quyết định đã chốt, bảng đầu việc / người phụ trách / thời hạn / căn cứ mốc thời gian, rủi ro và câu hỏi chưa giải quyết.',
+        'Không tự bịa số liệu, tên người, quyết định hoặc thời hạn; đánh dấu cần xác minh khi không rõ. Phân biệt đề xuất với quyết định.',
+        '', '--- LỜI THOẠI GỐC ---', m.fullTranscript
+      ].join('\n');
+      try { await navigator.clipboard.writeText(prompt); toast('Đã sao chép lời thoại và yêu cầu biên bản. Chỉ dán vào ChatGPT khi được phép chia sẻ nội dung.', 'success'); }
+      catch { toast('Không sao chép được; dùng nút Sao chép hoặc xuất văn bản.', 'error'); }
     });
 
     $('exportMenuBtn').addEventListener('click', (e) => {

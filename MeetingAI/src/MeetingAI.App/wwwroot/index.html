@@ -284,11 +284,30 @@
               <option value="GroqWhisper">STT: Groq</option>
               <option value="CustomOpenAIWhisper">STT: Custom API</option>
             </select>
+            <select id="quickSttLanguage" aria-label="Ngôn ngữ lời thoại" title="Nhận diện nguyên văn; tự động nhận diện ngôn ngữ chính">
+              <option value="auto">Ngôn ngữ: Tự động</option>
+              <option value="vi">Tiếng Việt</option>
+              <option value="en">English</option>
+              <option value="ja">日本語 (Nhật)</option>
+              <option value="zh">中文 (Trung)</option>
+              <option value="ko">한국어 (Hàn)</option>
+              <option value="fr">Tiếng Pháp</option>
+              <option value="de">Tiếng Đức</option>
+              <option value="es">Tiếng Tây Ban Nha</option>
+              <option value="th">Tiếng Thái</option>
+              <option value="id">Tiếng Indonesia</option>
+              <option value="ru">Tiếng Nga</option>
+              <option value="pt">Tiếng Bồ Đào Nha</option>
+              <option value="it">Tiếng Ý</option>
+              <option value="ar">Tiếng Ả Rập</option>
+            </select>
             <select id="quickProviderSelect" aria-label="AI tóm tắt" title="Chọn nhà cung cấp AI tóm tắt"></select>
             <select id="quickModelSelect" title="Chọn model AI"></select>
             <select id="quickTemplateSelect" title="Chọn mẫu tóm tắt"></select>
           </div>
         </div>
+
+        <div id="processingPlanInfo" class="muted" style="padding:4px 0 8px;" role="status"></div>
 
         <!-- JOB PROGRESS -->
         <div id="jobProgressBanner" class="progress-banner hidden">
@@ -333,6 +352,7 @@
             </div>
             <div class="btn-row">
               <button id="copyTranscriptBtn" class="btn btn-secondary btn-xs">Sao chép</button>
+              <button id="copyForChatGptBtn" class="btn btn-secondary btn-xs" title="Chỉ sao chép vào máy; không tự gửi ra mạng">Sao chép cho ChatGPT</button>
               <button id="toggleEditTranscriptBtn" class="btn btn-secondary btn-xs">Chỉnh sửa văn bản</button>
               <button id="saveTranscriptBtn" class="btn btn-primary btn-xs hidden">Lưu văn bản</button>
             </div>
@@ -473,12 +493,21 @@
                     <option value="ja">Tiếng Nhật (ja)</option>
                     <option value="ko">Tiếng Hàn (ko)</option>
                     <option value="zh">Tiếng Trung (zh)</option>
+                    <option value="fr">Tiếng Pháp</option>
+                    <option value="de">Tiếng Đức</option>
+                    <option value="es">Tiếng Tây Ban Nha</option>
+                    <option value="th">Tiếng Thái</option>
+                    <option value="id">Tiếng Indonesia</option>
+                    <option value="ru">Tiếng Nga</option>
+                    <option value="pt">Tiếng Bồ Đào Nha</option>
+                    <option value="it">Tiếng Ý</option>
+                    <option value="ar">Tiếng Ả Rập</option>
                   </select>
                 </div>
               </div>
 
               <div id="sttCloudModelGroup" class="grid-2">
-                <div class="form-group">
+                <div id="sttCloudModelField" class="form-group">
                   <label for="sttModelInput">Model STT</label>
                   <input id="sttModelInput" type="text" placeholder="whisper-1 / gpt-4o-mini-transcribe / whisper-large-v3-turbo / gemini-2.5-flash" />
                 </div>

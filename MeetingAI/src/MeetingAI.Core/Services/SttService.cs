@@ -267,7 +267,8 @@ public sealed class SttService
                 "ja" => "Japanese",
                 "ko" => "Korean",
                 "zh" => "Chinese",
-                _ => "đúng ngôn ngữ người nói sử dụng"
+                "auto" or "" => "nguyên văn ngôn ngữ từng câu người nói sử dụng (Việt, Anh, Nhật, Trung, Hàn hoặc ngôn ngữ khác), không dịch",
+                _ => $"ngôn ngữ mã {settings.SttLanguage}, giữ nguyên lời nói, không dịch"
             };
 
             for (int i = 0; i < chunks.Count; i++)
@@ -382,6 +383,11 @@ public sealed class SttService
         if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
             throw new InvalidOperationException("Chưa chọn hoặc chưa tải model Whisper Offline (.bin). Vui lòng vào Cài đặt -> Speech-to-Text để tải hoặc chọn file model.");
 
+        if (Path.GetFileName(modelPath).Contains(".en", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(settings.SttLanguage, "en", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Model .en chỉ hỗ trợ tiếng Anh; hãy chọn model Whisper đa ngôn ngữ cho tiếng Việt, Nhật, Trung, Hàn hoặc chế độ tự động.");
+        onProgress?.Invoke("Đang kiểm tra model Whisper cục bộ...");
+        await LocalWhisperManager.VerifyOfficialModelAsync(modelPath, ct: ct);
         var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_whisper_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDir);
         try
@@ -428,6 +434,7 @@ public sealed class SttService
             await using var wavStream = File.OpenRead(wav16k);
 
             var segments = new List<TranscriptSegment>();
+            var detectedLanguages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             onProgress?.Invoke($"Đang nhận diện giọng nói offline (Whisper · {threads} luồng CPU)...");
 
             await foreach (var seg in processor.ProcessAsync(wavStream, ct))
@@ -440,6 +447,7 @@ public sealed class SttService
                     continue;
                 }
 
+                if (!string.IsNullOrWhiteSpace(seg.Language)) detectedLanguages.Add(seg.Language);
                 segments.Add(new TranscriptSegment
                 {
                     StartSeconds = seg.Start.TotalSeconds,
@@ -456,7 +464,8 @@ public sealed class SttService
                 Segments = segments,
                 FullText = FormatSegmentsToTranscript(segments, new List<string>()),
                 EngineDescription = $"Whisper Offline ({Path.GetFileName(modelPath)})",
-                Language = settings.SttLanguage
+                Language = string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase) && detectedLanguages.Count > 0
+                    ? string.Join(", ", detectedLanguages.OrderBy(x => x)) : settings.SttLanguage
             };
         }
         finally

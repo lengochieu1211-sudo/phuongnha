@@ -8,11 +8,11 @@ public sealed class AppSettings
     // Speech-to-Text settings
     public SttProviderType ActiveSttProvider { get; set; } = SttProviderType.LocalWhisper;
     public string SttModel { get; set; } = "whisper-1";
-    public string SttLanguage { get; set; } = "vi";
+    public string SttLanguage { get; set; } = "auto";
     public string CustomSttBaseUrl { get; set; } = "http://localhost:8000/v1";
     public string CustomSttApiKey { get; set; } = string.Empty;
     public string LocalWhisperModelPath { get; set; } = string.Empty;
-    public string SttInitialPrompt { get; set; } = "Đây là biên bản cuộc họp tiếng Việt có thể xen kẽ thuật ngữ tiếng Anh chuyên ngành.";
+    public string SttInitialPrompt { get; set; } = string.Empty;
 
     // Audio settings
     public RecordingMode RecordingMode { get; set; } = RecordingMode.Both;

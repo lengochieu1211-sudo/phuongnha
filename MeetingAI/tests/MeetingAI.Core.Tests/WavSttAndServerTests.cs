@@ -486,7 +486,7 @@ public sealed class WavSttAndServerTests : IDisposable
             s.ActiveLlmProvider = LlmProviderType.OfflineBuiltIn;
             s.ActiveSttProvider = SttProviderType.OpenAIWhisper; // Old saved cloud choice must not leak audio.
             s.LocalWhisperModelPath = model!;
-            s.SttLanguage = "en";
+            s.SttLanguage = "auto";
             s.SummaryLanguage = "en";
             s.SttInitialPrompt = string.Empty;
         });
@@ -516,6 +516,7 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.True(state == "completed", state + ": " + error);
         var done = repo.GetById(record.Id)!;
         Assert.Contains("Whisper Offline", done.SttEngineUsed);
+        Assert.Contains("en", done.TranscriptLanguage, StringComparison.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(done.FullTranscript));
         Assert.Contains("project", done.FullTranscript, StringComparison.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(done.SummaryMarkdown));
@@ -600,6 +601,17 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.True(state == "completed", state + ": " + error);
         Assert.Equal(new[] { "audio", "summary", "audio" }, calls.ToArray());
         Assert.False(string.IsNullOrWhiteSpace(repo.GetById(mixed.Id)!.SummaryMarkdown));
+    }
+
+    [Fact]
+    public async Task Round8_OfficialModelIntegrityRejectsCorruptionAndDefaultLanguageAuto()
+    {
+        var store = new SettingsStore(_tempRoot);
+        Assert.Equal("auto", store.GetSnapshot().SttLanguage);
+        var corrupt = Path.Combine(_tempRoot, "ggml-tiny.bin");
+        File.WriteAllBytes(corrupt, new byte[1024]);
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => LocalWhisperManager.VerifyOfficialModelAsync(corrupt));
+        Assert.Contains("SHA-256", ex.Message);
     }
 
     [Fact]

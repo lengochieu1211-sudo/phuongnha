@@ -1,4 +1,5 @@
 using MeetingAI.Core.Models;
+using System.Security.Cryptography;
 
 namespace MeetingAI.Core.Services;
 
@@ -21,6 +22,24 @@ public sealed class LocalWhisperManager
     private readonly object _lock = new();
     private ModelDownloadProgress _progress = new();
     private CancellationTokenSource? _downloadCts;
+
+    // Official upstream SHA-256; files are checked before activation, not merely by approximate size.
+    private static readonly Dictionary<string, string> OfficialHashes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ggml-tiny.bin"] = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        ["ggml-base.bin"] = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        ["ggml-small.bin"] = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        ["ggml-medium.bin"] = "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+        ["ggml-large-v3-turbo-q5_0.bin"] = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+    };
+    public static async Task VerifyOfficialModelAsync(string path, string? filename = null, CancellationToken ct = default)
+    {
+        if (!OfficialHashes.TryGetValue(filename ?? Path.GetFileName(path), out var expected)) return;
+        await using var stream = File.OpenRead(path);
+        var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct));
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Model Whisper không đúng mã kiểm tra SHA-256. Hãy chọn model đa ngôn ngữ hợp lệ hoặc tải lại model chính thức.");
+    }
 
     public string ModelsDirectory => _modelsDir;
 
@@ -164,7 +183,7 @@ public sealed class LocalWhisperManager
 
         // Only allow deleting files inside our managed models directory
         var fullTarget = Path.GetFullPath(item.LocalPath);
-        var managedRoot = Path.GetFullPath(_modelsDir);
+        var managedRoot = Path.GetFullPath(_modelsDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!fullTarget.StartsWith(managedRoot, StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -298,6 +317,11 @@ public sealed class LocalWhisperManager
                 }
             }
 
+            if (total > 0 && new FileInfo(tempPath).Length != total)
+                throw new InvalidDataException("Tải model chưa đầy đủ.");
+            lock (_lock) _progress.StatusMessage = "Đang xác minh SHA-256 của model...";
+            await VerifyOfficialModelAsync(tempPath, item.FileName, ct);
+            ct.ThrowIfCancellationRequested();
             File.Move(tempPath, targetPath, overwrite: true);
             lock (_lock)
             {
