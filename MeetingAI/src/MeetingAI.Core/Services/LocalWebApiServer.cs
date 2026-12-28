@@ -567,6 +567,11 @@ public sealed class LocalWebApiServer : IDisposable
             if (method == "POST" && path == "/api/meetings/import-upload")
             {
                 const long maxUploadBytes = 1024L * 1024 * 1024; // 1 GB safety limit
+                if (req.ContentLength64 == 0)
+                {
+                    await WriteErrorAsync(res, 400, "File ghi âm rỗng.");
+                    return;
+                }
                 if (req.ContentLength64 > maxUploadBytes)
                 {
                     await WriteErrorAsync(res, 413, "File tải lên vượt quá giới hạn tối đa 1 GB.");
@@ -587,7 +592,8 @@ public sealed class LocalWebApiServer : IDisposable
                 var destPath = Path.Combine(_repo.RecordingsDirectory, $"import_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
                 long written = 0;
                 var copyBuf = new byte[81920];
-                MeetingRecord meeting;
+                MeetingRecord? meeting = null;
+                UploadRejectedException? rejected = null;
                 var committed = false;
                 try
                 {
@@ -599,24 +605,21 @@ public sealed class LocalWebApiServer : IDisposable
                             written += read;
                             if (written > maxUploadBytes)
                             {
-                                await WriteErrorAsync(res, 413, "File tải lên vượt quá giới hạn tối đa 1 GB.");
-                                return;
+                                throw new UploadRejectedException(413, "File tải lên vượt quá giới hạn tối đa 1 GB.");
                             }
                             await fs.WriteAsync(copyBuf.AsMemory(0, read), _cts.Token);
                         }
                     }
                     if (written == 0 || (req.ContentLength64 >= 0 && written != req.ContentLength64))
                     {
-                        await WriteErrorAsync(res, 400, "File ghi âm rỗng hoặc tải lên chưa đầy đủ.");
-                        return;
+                        throw new UploadRejectedException(400, "File ghi âm rỗng hoặc tải lên chưa đầy đủ.");
                     }
                     var duration = _recorder.GetAudioDurationSeconds(destPath);
                     if (duration <= 0 && ext.Equals(".wav", StringComparison.OrdinalIgnoreCase))
                         duration = WavUtils.GetDurationSeconds(destPath);
                     if (!double.IsFinite(duration) || duration <= 0)
                     {
-                        await WriteErrorAsync(res, 400, "Không đọc được thời lượng file ghi âm.");
-                        return;
+                        throw new UploadRejectedException(400, "Không đọc được thời lượng file ghi âm.");
                     }
                     meeting = new MeetingRecord
                     {
@@ -630,9 +633,24 @@ public sealed class LocalWebApiServer : IDisposable
                     _repo.Save(meeting);
                     committed = true;
                 }
+                catch (UploadRejectedException ex)
+                {
+                    rejected = ex;
+                }
                 finally
                 {
-                    if (!committed) try { File.Delete(destPath); } catch { }
+                    if (!committed)
+                    {
+                        try { File.Delete(destPath); }
+                        catch (IOException ex) { AppLogger.Error("Không thể xóa file tải lên chưa hoàn chỉnh", ex); }
+                        catch (UnauthorizedAccessException ex) { AppLogger.Error("Không thể xóa file tải lên chưa hoàn chỉnh", ex); }
+                    }
+                }
+                // Send rejection only after closing/removing uncommitted audio.
+                if (rejected != null)
+                {
+                    await WriteErrorAsync(res, rejected.StatusCode, rejected.Message);
+                    return;
                 }
                 await WriteJsonAsync(res, new { ok = true, meeting });
                 return;
@@ -1413,6 +1431,11 @@ public sealed class LocalWebApiServer : IDisposable
         public string? MicDeviceId { get; set; }
         public float? SystemGain { get; set; }
         public float? MicGain { get; set; }
+    }
+
+    private sealed class UploadRejectedException(int statusCode, string message) : Exception(message)
+    {
+        public int StatusCode { get; } = statusCode;
     }
 
     private sealed class SegmentReviewRequest

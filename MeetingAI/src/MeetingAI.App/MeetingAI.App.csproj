@@ -11,7 +11,7 @@
     <AssemblyName>MeetingAI</AssemblyName>
     <RootNamespace>MeetingAI.App</RootNamespace>
     <Product>MeetingAI - Trợ lý ghi âm &amp; tóm tắt cuộc họp AI</Product>
-    <Version>1.0.5-test.1</Version>
+    <Version>1.0.5-test.2</Version>
     <Company>MeetingAI</Company>
     <Description>Phần mềm ghi âm, chuyển tiếng sang text và tóm tắt cuộc họp (Microsoft Teams, Zoom, Google Meet) hỗ trợ ChatGPT, Gemini, Claude và Whisper offline.</Description>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

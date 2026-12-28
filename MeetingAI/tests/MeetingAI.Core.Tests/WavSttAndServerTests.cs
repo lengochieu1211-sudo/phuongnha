@@ -294,6 +294,11 @@ public sealed class WavSttAndServerTests : IDisposable
         emptyUpload.Headers.Add("X-File-Name", "empty.wav");
         Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(emptyUpload)).StatusCode);
         Assert.Equal(beforeUpload, Directory.GetFiles(repo.RecordingsDirectory).Length);
+        // Malformed nonempty WAV also needs cleanup before reporting HTTP 400.
+        using var malformed = new HttpRequestMessage(HttpMethod.Post, "/api/meetings/import-upload") { Content = new ByteArrayContent(new byte[]{1,2,3,4}) };
+        malformed.Headers.Add("X-File-Name", "broken.wav");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(malformed)).StatusCode);
+        Assert.Equal(beforeUpload, Directory.GetFiles(repo.RecordingsDirectory).Length);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/api/settings", new StringContent("{broken", Encoding.UTF8, "application/json"))).StatusCode);
         // 3. Live gain updates
         var gainResp = await client.PostAsync("/api/recorder/gains",
