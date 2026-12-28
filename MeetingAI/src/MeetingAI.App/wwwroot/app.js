@@ -220,7 +220,7 @@
 
   // ---------- NAVIGATION ----------
   function showView(viewId) {
-    ['viewStudio', 'viewMeeting', 'viewSettings'].forEach((id) => {
+    ['viewStudio', 'viewMeeting', 'viewSettings', 'viewHelp'].forEach((id) => {
       $(id).classList.toggle('hidden', id !== viewId);
     });
     if (viewId !== 'viewMeeting') {
@@ -229,13 +229,33 @@
   }
 
   function activeViewId() {
+    if (!$('viewHelp').classList.contains('hidden')) return 'viewHelp';
     if (!$('viewSettings').classList.contains('hidden')) return 'viewSettings';
     if (!$('viewMeeting').classList.contains('hidden')) return 'viewMeeting';
     return 'viewStudio';
   }
 
   // ---------- BOOTSTRAP ----------
+  async function loadBuildInfo() {
+    try {
+      const response = await fetch('/build-info.json', {cache: 'no-store'});
+      if (!response.ok) throw Error('Version not available');
+      const info = await response.json();
+      $('buildVersionBadge').textContent = info.version ? 'v' + info.version : 'TEST';
+      $('helpVersion').textContent = info.version || 'Chưa xác định';
+      $('helpChannel').textContent = info.channel || 'TEST';
+      $('helpSourceCommit').textContent = info.sourceCommit || 'Build cục bộ chưa gắn commit';
+      const stamp = new Date(info.buildTimestampUtc || '');
+      $('helpBuildTime').textContent = Number.isNaN(stamp.getTime()) ? 'Chưa có thời gian build xác minh' : new Intl.DateTimeFormat('vi-VN',{dateStyle:'short',timeStyle:'medium'}).format(stamp) + ' (Giờ máy)';
+    } catch {
+      $('helpVersion').textContent = 'Chưa xác định';
+      $('helpBuildTime').textContent = 'Chưa xác định';
+      $('helpSourceCommit').textContent = 'Chưa xác định';
+    }
+  }
+
   async function bootstrap() {
+    loadBuildInfo();
     await api('/api/session', { method: 'POST' });
     const data = await api('/api/bootstrap');
     state.settings = data.settings;
@@ -1452,6 +1472,26 @@
     });
 
     $('navStudioBtn').addEventListener('click', () => showView('viewStudio'));
+    $('navHelpBtn').addEventListener('click', () => showView('viewHelp'));
+    $('helpOpenStudio').addEventListener('click', () => showView('viewStudio'));
+    document.querySelectorAll('.guide-index a').forEach(a => a.addEventListener('click', e => {
+      e.preventDefault();
+      document.querySelector(a.getAttribute('href'))?.scrollIntoView({block:'start',behavior:'smooth'});
+    }));
+    document.querySelectorAll('.guide-card img').forEach(img => {
+      const missing = () => {
+        img.hidden = true;
+        const caption = img.closest('figure')?.querySelector('figcaption');
+        if (caption && !caption.textContent.includes('Chưa có ảnh chụp')) caption.textContent += ' · Chưa có ảnh chụp trong bản build này';
+      };
+      img.addEventListener('error', missing);
+      if (img.complete && img.naturalWidth === 0) missing();
+      img.addEventListener('click', () => {
+        $('guideImageFull').src = img.src;
+        $('guideImageDialog').showModal();
+      });
+    });
+    $('guideImageClose').addEventListener('click', () => $('guideImageDialog').close());
     $('miniRecJumpBtn').addEventListener('click', () => showView('viewStudio'));
     const openSettings = () => { renderSettingsUi(); showView('viewSettings'); };
     $('navSettingsBtn').addEventListener('click', openSettings);

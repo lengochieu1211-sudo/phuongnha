@@ -53,18 +53,87 @@ jobs:
           [xml]$trx = Get-Content tests/MeetingAI.Core.Tests/TestResults/real-whisper.trx
           $counter = $trx.TestRun.ResultSummary.Counters
           if ($counter.passed -ne '1' -or $counter.failed -ne '0') { throw 'Real offline test did not pass exactly once' }
-      - name: Publish self-contained TEST EXE
+      - name: Build isolated Windows screenshot capture executable
         shell: pwsh
         run: |
-          dotnet publish src/MeetingAI.App/MeetingAI.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist/win-x64
+          $stamp = [DateTimeOffset]::UtcNow.ToString('o')
+          dotnet publish src/MeetingAI.App/MeetingAI.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=MEETINGAI_CI_CAPTURE "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/capture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Launch real EXE and capture actual WebView2 guide screens
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist/native-evidence | Out-Null
+          $env:MEETINGAI_CI_CAPTURE_DIR = (Resolve-Path dist/native-evidence).Path
+          $p = Start-Process -FilePath (Resolve-Path dist/capture/MeetingAI.exe) -PassThru
+          try {
+            if (!$p.WaitForExit(150000)) { throw 'Real UI capture exceeded time limit' }
+            $status = Get-Content dist/native-evidence/capture-status.json -Raw | ConvertFrom-Json
+            if ($p.ExitCode -ne 0 -or $status.status -ne 'PASS') { throw "Actual UI test failed: $($status.error)" }
+            $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme')
+            New-Item -ItemType Directory -Force src/MeetingAI.App/wwwroot/guide | Out-Null
+            foreach ($name in $names) {
+              $path = "dist/native-evidence/$name.png"
+              if (!(Test-Path $path) -or (Get-Item $path).Length -lt 10000) { throw "Missing actual screenshot $name" }
+              $sig = [IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+              if ($sig[0] -ne 137 -or $sig[1] -ne 80 -or $sig[2] -ne 78 -or $sig[3] -ne 71) { throw "Invalid PNG $name" }
+              Copy-Item $path src/MeetingAI.App/wwwroot/guide/
+            }
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item Env:MEETINGAI_CI_CAPTURE_DIR -ErrorAction SilentlyContinue
+            $log = Join-Path $env:LOCALAPPDATA 'MeetingAI/logs/meetingai.log'
+            if (Test-Path $log) { Copy-Item $log dist/native-evidence/capture-startup.log }
+          }
+      - name: Publish self-contained TEST EXE with real screenshots
+        shell: pwsh
+        run: |
+          dotnet clean src/MeetingAI.App/MeetingAI.App.csproj -c Release -r win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stamp = [DateTimeOffset]::UtcNow.ToString('o')
+          dotnet publish src/MeetingAI.App/MeetingAI.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=TRACE "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/win-x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item dist/win-x64/MeetingAI.exe
           if ($exe.Length -lt 10000000) { throw 'Unexpected EXE size' }
           (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() + '  MeetingAI.exe' | Set-Content dist/win-x64/SHA256SUMS.txt
+      - name: Verify shipping EXE startup and embedded guide assets
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:LOCALAPPDATA 'MeetingAI/logs/meetingai.log'
+          $oldCount = @(Get-Content $log -ErrorAction SilentlyContinue).Count
+          $p = Start-Process -FilePath (Resolve-Path dist/win-x64/MeetingAI.exe) -PassThru
+          try {
+            $url = ''
+            $loaded = $false
+            for ($i=0;$i -lt 90;$i++) {
+              if ($p.HasExited) { throw 'Shipping EXE exited unexpectedly' }
+              $fresh = @(Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Skip $oldCount) -join "`n"
+              if ($fresh -match 'Local server ready: (http://127\.0\.0\.1:\d+)') { $url = $Matches[1] }
+              if ($url -and $fresh.Contains('Embedded interface loaded.')) { $loaded=$true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (!$loaded) { throw 'Shipping WebView2 did not load' }
+            $info = Invoke-RestMethod "$url/build-info.json"
+            if ($info.version -notmatch '^1\.0\.5' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
+            $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme')
+            foreach ($name in $names) {
+              $file = Join-Path $env:RUNNER_TEMP "$name.png"
+              Invoke-WebRequest "$url/guide/$name.png" -OutFile $file
+              if ((Get-FileHash $file -Algorithm SHA256).Hash -ne (Get-FileHash "dist/native-evidence/$name.png" -Algorithm SHA256).Hash) { throw "Embedded image differs: $name" }
+            }
+            $info | ConvertTo-Json -Depth 3 | Set-Content dist/native-evidence/shipping-build-info.json
+            'PASS: shipping EXE loaded, 8 exact screenshot assets, exact commit and UTC build time' | Set-Content dist/native-evidence/shipping-smoke.txt
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $log) { Copy-Item $log dist/native-evidence/shipping-startup.log }
+          }
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: MeetingAI-1.0.4-TEST-win-x64
+          name: MeetingAI-1.0.5-TEST-win-x64
           path: |
             MeetingAI/dist/win-x64/MeetingAI.exe
             MeetingAI/dist/win-x64/SHA256SUMS.txt
@@ -85,54 +154,36 @@ jobs:
           } finally { $inputStream.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.4-part-0
+          name: MeetingAI-1.0.5-part-0
           path: MeetingAI/dist/win-x64/part-0.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.4-part-1
+          name: MeetingAI-1.0.5-part-1
           path: MeetingAI/dist/win-x64/part-1.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.4-part-2
+          name: MeetingAI-1.0.5-part-2
           path: MeetingAI/dist/win-x64/part-2.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.4-part-3
+          name: MeetingAI-1.0.5-part-3
           path: MeetingAI/dist/win-x64/part-3.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.4-checksum
+          name: MeetingAI-1.0.5-checksum
           path: MeetingAI/dist/win-x64/SHA256SUMS.txt
-      - name: Launch actual EXE and test WebView2 UI
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:MEETINGAI_WEBVIEW_DEBUG_PORT='9222'
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222 --remote-allow-origins=*'
-          New-Item -ItemType Directory -Force dist/native-evidence | Out-Null
-          $p = Start-Process -FilePath (Resolve-Path dist/win-x64/MeetingAI.exe) -PassThru
-          try {
-            node tests/ui/native-smoke.mjs dist/native-evidence
-            if ($LASTEXITCODE -ne 0) { throw 'Native EXE smoke failed; inspect evidence' }
-            if ($p.HasExited) { throw 'EXE exited unexpectedly' }
-          } finally {
-            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-            $log = Join-Path $env:LOCALAPPDATA 'MeetingAI/logs/meetingai.log'
-            if (Test-Path $log) { Copy-Item $log dist/native-evidence/startup.log }
-          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: MeetingAI-1.0.4-native-evidence
+          name: MeetingAI-1.0.5-native-evidence
           path: MeetingAI/dist/native-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4

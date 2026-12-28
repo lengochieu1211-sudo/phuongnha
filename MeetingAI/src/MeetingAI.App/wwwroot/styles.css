@@ -1212,3 +1212,30 @@ mark.hl {
 .speaker-dialog { border:0; border-radius:12px; padding:0; color:var(--text); background:transparent; width:min(460px,92vw); max-width:92vw; }
 .speaker-dialog .modal-card { width:100%; max-width:100%; margin:0; }
 .speaker-dialog::backdrop { background:rgba(0,0,0,.52); }
+
+.guide-nav { margin-bottom:7px; justify-content:flex-start; }
+.help-container { max-width:1240px; width:100%; margin:auto; padding:18px 22px 40px; }
+.help-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:14px; }
+.guide-index { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:16px; }
+.guide-index a { color:var(--accent); background:var(--accent-soft); border-radius:6px; padding:5px 10px; text-decoration:none; font-size:13px; }
+.guide-card { display:grid; grid-template-columns:minmax(220px,.85fr) minmax(280px,1.15fr); gap:20px; margin-bottom:14px; padding:18px; border:1px solid var(--border); border-radius:10px; background:var(--bg-card); scroll-margin-top:14px; }
+.guide-card h2 { margin:4px 0 10px; font-size:18px; }
+.guide-number { color:var(--accent); font-size:12px; font-weight:700; }
+.guide-card ol,.guide-card ul { padding-left:20px; margin:8px 0; line-height:1.6; }
+.guide-card li { margin:4px 0; }
+.guide-card figure { margin:0; min-width:0; align-self:start; }
+.guide-card img { width:100%; border:1px solid var(--border); border-radius:8px; display:block; cursor:zoom-in; }
+.guide-card figcaption { font-size:12px; color:var(--text-muted); padding-top:6px; }
+.guide-textonly { display:block; }
+.guide-card dt { font-weight:600; margin-top:9px; }
+.guide-card dd { margin:2px 0 7px; overflow-wrap:anywhere; }
+.version-details { display:grid; grid-template-columns:minmax(130px, .5fr) 1fr; gap:7px 14px; }
+.version-details dt,.version-details dd { margin:0; }
+@media(max-width:1100px) { .guide-card { grid-template-columns:1fr; } .help-container { padding:12px; } }
+
+.guide-lightbox { max-width:96vw; max-height:95vh; padding:10px; background:var(--bg-card); color:var(--text); border:1px solid var(--border); border-radius:10px; }
+.guide-lightbox img { display:block; max-width:92vw; max-height:85vh; object-fit:contain; margin-top:8px; }
+.guide-lightbox::backdrop { background:rgba(0,0,0,.75); }
+
+.guide-card img[hidden] { display:none; }
+.guide-light-example { max-width:660px; margin:14px auto 0 !important; }

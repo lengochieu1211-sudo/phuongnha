@@ -124,6 +124,17 @@ internal static class Program
     private static (byte[] Bytes, string ContentType)? ResolveEmbeddedAsset(string relativePath)
     {
         var assembly = Assembly.GetExecutingAssembly();
+        if (relativePath == "build-info.json")
+        {
+            var metadata = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToDictionary(x => x.Key, x => x.Value);
+            var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? assembly.GetName().Version?.ToString() ?? "";
+            return (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                version, buildTimestampUtc = metadata.GetValueOrDefault("BuildTimestampUtc"),
+                sourceCommit = metadata.GetValueOrDefault("SourceCommit"), originalSourceDate = "2026-12-28",
+                channel = "TEST"
+            }), "application/json; charset=utf-8");
+        }
         var sanitized = relativePath.Replace('/', '.').Replace('\\', '.').TrimStart('.');
         var resourceName = $"MeetingAI.App.wwwroot.{sanitized}";
 

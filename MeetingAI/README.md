@@ -79,3 +79,8 @@ Yêu cầu: [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (ho�
 
 ## 1.0.4 TEST – Phan Vũ
 Mẫu biên bản dự thảo Phan Vũ là mặc định cho cấu hình mới; giữ mẫu An Phú và các cài đặt cũ. Chưa có biểu mẫu nội bộ được duyệt nên không tự dựng logo, số hiệu biểu mẫu hay chữ ký. Có mục thông tin cuộc họp, kết luận, bảng phân công, vướng mắc và cuộc họp tiếp theo.
+
+## 1.0.5 TEST – hướng dẫn sử dụng và ảnh thật
+- Hướng dẫn trong ứng dụng: ghi âm, nhập audio, Whisper, chọn AI, kiểm tra lời thoại, mẫu Phan Vũ, xuất file, lỗi thường gặp.
+- 8 ảnh giao diện được chụp từ WebView2 thật của bản TEST trên Windows với nội dung tổng hợp, không dùng ảnh mô phỏng. Workflow chụp trước, đóng gói lại EXE phát hành không có mã chạy tự động CI, sau đó đọc kiểm tra các ảnh đã nhúng.
+- Thông tin build/commit được gắn vào metadata EXE lúc publish, hiển thị giờ máy trong Hướng dẫn; không giả định ngày giờ tạo phần mềm nếu không có chứng cứ. Mốc source gốc 28/12/2026.

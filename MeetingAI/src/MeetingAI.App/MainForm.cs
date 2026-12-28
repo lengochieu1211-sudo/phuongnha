@@ -7,7 +7,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace MeetingAI.App;
 
-public sealed class MainForm : Form, IDesktopDialogService
+public sealed partial class MainForm : Form, IDesktopDialogService
 {
     private readonly string _appUrl;
     private readonly SettingsStore _settingsStore;
@@ -140,7 +140,13 @@ public sealed class MainForm : Form, IDesktopDialogService
 
             _webView.CoreWebView2.NavigationCompleted += (_, e) =>
             {
-                if (e.IsSuccess) AppLogger.Info("Embedded interface loaded.");
+                if (e.IsSuccess)
+                {
+                    AppLogger.Info("Embedded interface loaded.");
+#if MEETINGAI_CI_CAPTURE
+                    StartGuideCaptureIfRequested();
+#endif
+                }
                 else AppLogger.Warn("Embedded interface navigation failed: " + e.WebErrorStatus);
             };
             _webView.Source = new Uri(_appUrl);

@@ -16,6 +16,7 @@
         <div class="brand-text">
           <div class="brand-name">MeetingAI</div>
           <div class="brand-sub">Teams · Zoom · Meet</div>
+          <div id="buildVersionBadge" class="brand-sub">Phiên bản TEST</div>
         </div>
         <button id="themeToggleBtn" class="icon-btn" title="Đổi giao diện Sáng / Tối" aria-label="Đổi giao diện">
           <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -51,6 +52,7 @@
       <div id="meetingsList" class="meetings-list"></div>
 
       <div class="sidebar-footer">
+        <button id="navHelpBtn" class="btn btn-secondary btn-full guide-nav"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.5V14"/><path d="M12 17h.01"/></svg><span>Hướng dẫn &amp; phiên bản</span></button>
         <button id="navSettingsBtn" class="settings-pill">
           <div class="settings-pill-top">
             <svg class="ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -608,6 +610,38 @@
           </div>
         </div>
       </section>
+      <!-- VIEW 4: GUIDE AND RELEASE INFORMATION -->
+      <section id="viewHelp" class="view hidden">
+        <div class="help-container">
+          <header class="help-heading"><div><h1>Hướng dẫn sử dụng</h1><p class="muted">Từ ghi âm đến biên bản đã đối chiếu. Ảnh bên dưới chụp trực tiếp từ MeetingAI với dữ liệu kiểm thử.</p></div>
+          <button id="helpOpenStudio" class="btn btn-primary btn-sm">Ghi âm mới</button></header>
+          <nav class="guide-index" aria-label="Các mục hướng dẫn">
+            <a href="#guideRecord">1. Ghi âm</a><a href="#guideWhisper">2. Whisper Offline</a><a href="#guideProvider">3. Chọn AI</a><a href="#guideTranscript">4. Lời thoại</a><a href="#guideSummary">5. Biên bản</a><a href="#guideExport">6. Xuất file</a><a href="#guideTrouble">7. Lỗi thường gặp</a><a href="#guideVersion">Phiên bản</a>
+          </nav>
+          <article id="guideRecord" class="guide-card"><div><span class="guide-number">01</span><h2>Ghi âm hoặc nhập file</h2>
+            <ol><li>Chọn Ghi âm cuộc họp mới, đặt tiêu đề.</li><li>Chọn cả âm thanh máy tính và micro, chỉ loa hoặc chỉ micro. Kiểm tra thiết bị và thanh mức âm.</li><li>Bắt đầu ghi khi đã thông báo và có quyền ghi âm. Tạm dừng/tiếp tục hoặc dừng để lưu vào lịch sử.</li><li>Nếu đã có bản ghi, chọn Nhập Audio hoặc kéo thả WAV, MP3, M4A, MP4… Nếu đã có văn bản, chọn Dán Text.</li></ol>
+            <p class="muted">Đóng cửa sổ có thể vẫn ghi âm trong khay hệ thống. Kiểm tra biểu tượng trước khi thoát hẳn.</p></div><figure><img src="/guide/01-studio.png" alt="Ảnh thực tế phòng ghi âm MeetingAI" loading="lazy"/><figcaption>Phòng ghi âm • thiết bị và chế độ ghi</figcaption></figure></article>
+          <article id="guideWhisper" class="guide-card"><div><span class="guide-number">02</span><h2>Nhận diện giọng nói Offline</h2>
+            <ol><li>Mở Cài đặt AI &amp; API Key → Chuyển tiếng sang Text.</li><li>Chọn Whisper Offline và tải model một lần. Tiny nhẹ; Base cân bằng; Small thường phù hợp hơn với tiếng Việt nếu máy đủ tài nguyên.</li><li>Chọn Auto hoặc đúng ngôn ngữ: Việt, Anh, Nhật, Trung, Hàn… Thêm từ khóa tên riêng/thuật ngữ, lưu cài đặt.</li><li>Quay lại cuộc họp, bấm Chuyển tiếng sang Text hoặc Xử lý cục bộ. Khi gián đoạn, chạy lại cùng audio, model và cấu hình để tiếp tục từ phần đã lưu.</li></ol>
+            <p class="muted">Tải model cần mạng; nhận diện và tóm tắt nội bộ sau đó không cần API. Không giả lập nhận diện nhiều giọng cục bộ.</p></div><figure><img src="/guide/02-whisper.png" alt="Ảnh thực tế cài đặt Whisper Offline" loading="lazy"/><figcaption>Cài đặt STT • tải model và ngôn ngữ</figcaption></figure></article>
+          <article id="guideProvider" class="guide-card"><div><span class="guide-number">03</span><h2>Chọn một hoặc kết hợp hai công cụ AI</h2>
+            <ol><li>Chọn công cụ nhận diện giọng nói và AI tóm tắt riêng trên màn cuộc họp. Auto chọn STT tương ứng với AI đang dùng khi hỗ trợ audio.</li><li>Whisper Offline + Nội bộ Offline: dữ liệu giữ trên máy. Whisper Offline + Gemini: chỉ lời thoại được gửi đến AI tóm tắt.</li><li>Gemini Audio: chỉ chọn khi được phép gửi file ghi âm lên dịch vụ. Nhập đúng khóa của nhà cung cấp và bấm kiểm tra kết nối.</li><li>Chọn mẫu biên bản Phan Vũ hoặc mẫu khác trước khi tóm tắt.</li></ol></div><figure><img src="/guide/03-provider.png" alt="Ảnh thực tế lựa chọn STT, AI và mẫu tóm tắt" loading="lazy"/><figcaption>Chọn STT, AI tóm tắt và mẫu biên bản</figcaption></figure></article>
+          <article id="guideTranscript" class="guide-card"><div><span class="guide-number">04</span><h2>Kiểm tra lời thoại và người nói</h2>
+            <ol><li>Vào Lời thoại, tìm từ khóa. Nếu có âm thanh, bấm mốc thời gian để nghe lại đoạn tương ứng.</li><li>Bấm Người nói để đặt tên/đổi nhãn. Chỉ tích đổi tất cả cùng nhãn khi chắc chắn đó là cùng người.</li><li>Đánh dấu Cần xác minh khi nghe không rõ tên, số liệu hoặc nội dung. Nhãn AI là dự kiến.</li><li>Chỉnh văn bản và lưu. Tạo lại biên bản khi đã sửa lời thoại.</li></ol></div><figure><img src="/guide/04-transcript.png" alt="Ảnh thực tế màn hình lời thoại và đánh dấu" loading="lazy"/><figcaption>Kiểm tra từng đoạn lời thoại</figcaption><img src="/guide/07-speaker-dialog.png" alt="Ảnh thực tế hộp đổi tên người nói" loading="lazy" style="margin-top:12px"/><figcaption>Hộp đặt hoặc đổi tên người nói</figcaption></figure></article>
+          <article id="guideSummary" class="guide-card"><div><span class="guide-number">05</span><h2>Tóm tắt và lập biên bản Phan Vũ</h2>
+            <ol><li>Chọn mẫu Phan Vũ (dự thảo), bấm tóm tắt AI hoặc xử lý cục bộ.</li><li>Đối chiếu kết luận thực sự đã chốt, đầu việc, người phụ trách, deadline, mốc lời thoại. Điền thông tin chưa xác nhận sau khi kiểm tra.</li><li>Sửa bản tóm tắt nếu cần. Khi có cảnh báo lời thoại thay đổi, tạo lại biên bản hoặc kiểm tra bản cũ trước khi xuất.</li><li>Có thể chọn Sao chép cho ChatGPT trong Lời thoại để dán thủ công, không tự gửi.</li></ol>
+            <p class="muted">Chưa có mẫu nội bộ Phan Vũ đã duyệt: đây là dự thảo tham khảo, không phải văn bản chính thức.</p></div><figure><img src="/guide/05-summary.png" alt="Ảnh thực tế biên bản họp thử" loading="lazy"/><figcaption>Biên bản và bảng công việc từ dữ liệu mẫu</figcaption></figure></article>
+          <article id="guideExport" class="guide-card"><div><span class="guide-number">06</span><h2>Xuất và lưu hồ sơ</h2>
+            <ul><li>Word (.docx): biên bản có thể chỉnh sửa, kèm lời thoại.</li><li>PDF: xuất A4 bằng WebView2 trên Windows; nếu lỗi, xuất HTML rồi in PDF.</li><li>Excel (.xlsx): bảng công việc từ phần phân công, không tự thêm dòng không có nguồn.</li><li>Markdown, TXT, SRT hoặc sao chép. Chọn nơi lưu, không ghi đè nếu chưa xác nhận.</li></ul></div><figure><img src="/guide/06-export.png" alt="Ảnh thực tế menu xuất biên bản" loading="lazy"/><figcaption>Menu định dạng xuất file</figcaption></figure></article>
+          <article id="guideTrouble" class="guide-card guide-textonly"><div><span class="guide-number">07</span><h2>Lỗi thường gặp</h2>
+            <dl><dt>HTTP 401/403</dt><dd>Kiểm tra đúng nhà cung cấp ở cả STT và AI tóm tắt, API Key đúng dịch vụ, quyền model; không dán khóa vào nơi công khai.</dd><dt>Không nghe được âm thanh</dt><dd>Kiểm tra nguồn loa/micro trong Windows, mức âm, file gốc và quyền ghi âm.</dd><dt>Whisper nhận sai/ngôn ngữ lẫn</dt><dd>Thử model đa ngôn ngữ lớn hơn, chọn đúng ngôn ngữ hoặc Auto, thêm từ khóa; nghe lại đoạn cần xác minh.</dd><dt>Giao diện sáng / tối</dt><dd>Bấm biểu tượng mặt trời cạnh logo để đổi chế độ. Cài đặt được lưu trên máy.</dd><dt>EXE không mở giao diện</dt><dd>Kiểm tra WebView2 Runtime, khay hệ thống và thư mục Log trong Cài đặt. Nếu xuất PDF thất bại, chọn HTML rồi in PDF.</dd><dt>Cuộc họp bí mật</dt><dd>Dùng Whisper + Nội bộ Offline; kiểm tra trước khi sao chép lời thoại hoặc chọn dịch vụ cloud.</dd></dl>
+            <figure class="guide-light-example"><img src="/guide/08-light-theme.png" alt="Ảnh thực tế giao diện sáng" loading="lazy"/><figcaption>Giao diện sáng của MeetingAI</figcaption></figure>
+          </div></article>
+          <article id="guideVersion" class="guide-card guide-textonly"><div><h2>Thông tin phiên bản</h2><dl class="version-details"><dt>Phiên bản</dt><dd id="helpVersion">Đang đọc...</dd><dt>Mốc mã nguồn gốc</dt><dd id="helpCreatedDate">28/12/2026</dd><dt>Ngày giờ tạo bản cập nhật</dt><dd id="helpBuildTime">Đang đọc...</dd><dt>Mã nguồn chính xác</dt><dd id="helpSourceCommit">Đang đọc...</dd><dt>Kênh phát hành</dt><dd id="helpChannel">TEST</dd></dl>
+            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li></ul>
+          </div></article>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -644,6 +678,7 @@
     </form>
   </dialog>
 
+  <dialog id="guideImageDialog" class="guide-lightbox"><button id="guideImageClose" type="button" class="btn btn-secondary btn-sm">Đóng ✕</button><img id="guideImageFull" alt="Ảnh chụp giao diện kích thước lớn" /></dialog>
   <!-- TOAST -->
   <div id="toastContainer" class="toast-container"></div>
 

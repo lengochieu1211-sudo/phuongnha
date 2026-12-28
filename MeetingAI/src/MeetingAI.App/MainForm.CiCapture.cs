@@ -1,0 +1,89 @@
+#if MEETINGAI_CI_CAPTURE
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+
+namespace MeetingAI.App;
+
+// Built only into the isolated CI capture executable. The shipping artifact
+// is rebuilt without this symbol and cannot start this test harness.
+public sealed partial class MainForm
+{
+    private bool _captureStarted;
+    private async void StartGuideCaptureIfRequested()
+    {
+        var dir = Environment.GetEnvironmentVariable("MEETINGAI_CI_CAPTURE_DIR");
+        if (_captureStarted || string.IsNullOrWhiteSpace(dir)) return;
+        _captureStarted = true;
+        Directory.CreateDirectory(dir);
+        try
+        {
+            async Task<JsonElement> Eval(string expression)
+            {
+                var json = await _webView.CoreWebView2.ExecuteScriptAsync(expression);
+                using var doc = JsonDocument.Parse(json);
+                return doc.RootElement.Clone();
+            }
+            async Task Wait(string expression, string label)
+            {
+                for (var attempt = 0; attempt < 100; attempt++)
+                {
+                    if ((await Eval(expression)).ValueKind == JsonValueKind.True) return;
+                    await Task.Delay(200);
+                }
+                throw new InvalidOperationException("UI smoke timed out: " + label);
+            }
+            async Task Capture(string filename)
+            {
+                await Task.Delay(450);
+                await using var stream = File.Create(Path.Combine(dir, filename + ".png"));
+                await _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            }
+
+            await Wait("!!sessionStorage.getItem('meetingai.session') && document.querySelector('#quickSttLanguage')?.value === 'auto' && document.querySelector('#quickTemplateSelect')?.options.length > 1", "bootstrap");
+            await Capture("01-studio");
+            await Eval("document.querySelector('#navSettingsBtn').click();document.querySelector('[data-stab=stt]').click();document.querySelector('#localWhisperSection').scrollIntoView({block:'nearest'});true");
+            await Wait("!document.querySelector('#stabStt').classList.contains('hidden') && !document.querySelector('#localWhisperSection').classList.contains('hidden')", "Whisper settings");
+            await Capture("02-whisper");
+            await Eval("document.querySelector('#navStudioBtn').click();document.querySelector('#pasteTextBtn').click();document.querySelector('#pasteTitleInput').value='Họp công trường – dữ liệu kiểm thử';document.querySelector('#pasteTranscriptInput').value='[00:01] Minh: Cần kiểm tra bản vẽ trước ngày 30/12.\\n[00:10] Minh: Chưa thống nhất phương án A.\\n[00:20] Lan: Tôi sẽ gửi bản vẽ ngày mai.';document.querySelector('#confirmPasteOfflineBtn').click();true");
+            await Wait("document.querySelector('#summaryRendered')?.innerText.includes('Chưa chỉ định') && document.querySelector('#summaryRendered')?.innerText.includes('PHAN VŨ')", "create text and offline minutes");
+            await Capture("03-provider");
+            await Capture("05-summary");
+            await Eval("document.querySelector('[data-tab=transcript]').click();true");
+            await Wait("document.querySelectorAll('.segment-row').length===3", "transcript segments");
+            await Eval("document.querySelector('.segment-review-controls button').click();true");
+            await Wait("document.querySelector('#speakerModal').open", "speaker dialog");
+            await Capture("07-speaker-dialog");
+            await Eval("document.querySelector('#speakerNameInput').value='Anh Minh';document.querySelector('#speakerForm').requestSubmit();true");
+            await Wait("document.querySelector('.segment-review-controls .muted')?.textContent.includes('Anh Minh')", "speaker edit");
+            await Eval("document.querySelector('.segment-review-controls button:nth-of-type(2)').click();true");
+            await Wait("document.querySelector('.segment-review-controls button:nth-of-type(2)')?.textContent==='Bỏ đánh dấu'", "review flag");
+            await Capture("04-transcript");
+            await Eval("document.querySelector('[data-tab=summary]').click();document.querySelector('#exportMenuBtn').click();true");
+            await Wait("!document.querySelector('#exportMenu').classList.contains('hidden')", "export menu");
+            await Capture("06-export");
+            await Eval("""
+                (async()=>{try{
+                    const token=sessionStorage.getItem('meetingai.session');
+                    const opts={headers:{'X-MeetingAI-Session':token}};
+                    const data=await fetch('/api/bootstrap',opts).then(r=>r.json());
+                    const m=data.meetings.find(x=>x.title==='Họp công trường – dữ liệu kiểm thử');
+                    const bytes=new Uint8Array(await fetch('/api/meetings/'+m.id+'/export?format=docx',opts).then(r=>r.arrayBuffer()));
+                    window.__ciVerified=m.segments[0].speaker==='Anh Minh' && m.segments[0].needsReview && m.summaryNeedsReview && bytes.length>500 && bytes[0]===80 && bytes[1]===75;
+                }catch{window.__ciVerified=false;}})();true
+                """);
+            await Wait("window.__ciVerified===true", "real API and DOCX package");
+            await Eval("document.querySelector('#themeToggleBtn').click();true");
+            await Wait("document.documentElement.dataset.theme==='light'", "light theme");
+            await Capture("08-light-theme");
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=8, checks="Offline summary · speaker edit · review flag · stale summary · DOCX · theme" }));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("CI capture", ex);
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="FAIL", error=ex.Message }));
+            Environment.ExitCode = 1;
+        }
+        finally { RequestFullExit(); }
+    }
+}
+#endif
