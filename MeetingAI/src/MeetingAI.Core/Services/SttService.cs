@@ -1,0 +1,745 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using MeetingAI.Core.Interfaces;
+using MeetingAI.Core.Models;
+using Whisper.net;
+
+namespace MeetingAI.Core.Services;
+
+public sealed class TranscriptionResult
+{
+    public List<TranscriptSegment> Segments { get; set; } = new();
+    public string FullText { get; set; } = string.Empty;
+    public string EngineDescription { get; set; } = string.Empty;
+    public string Language { get; set; } = "vi";
+}
+
+public sealed class SttService
+{
+    private static readonly Regex TimestampLineRegex = new(
+        @"^\s*\[?(\d{1,2}):(\d{2})(?::(\d{2}))?\]?\s*[-–:]?\s*(.+)$",
+        RegexOptions.Compiled);
+
+    private readonly HttpClient _http;
+
+    public SttService(HttpClient? httpClient = null)
+    {
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+    }
+
+    public async Task<TranscriptionResult> TranscribeAsync(
+        string audioFilePath,
+        AppSettings settings,
+        IAudioRecorder? audioConverter = null,
+        Action<string>? onProgress = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(audioFilePath) || !File.Exists(audioFilePath))
+            throw new FileNotFoundException("Không tìm thấy file âm thanh để chuyển sang văn bản.", audioFilePath);
+
+        return settings.ActiveSttProvider switch
+        {
+            SttProviderType.OpenAIWhisper => await TranscribeOpenAiCompatibleAsync(
+                audioFilePath,
+                baseUrl: settings.GetProviderConfig(LlmProviderType.OpenAI).BaseUrl,
+                apiKey: settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey,
+                model: ResolveOpenAiSttModel(settings.SttModel),
+                language: settings.SttLanguage,
+                initialPrompt: settings.SttInitialPrompt,
+                providerLabel: "OpenAI Speech-to-Text",
+                audioConverter: audioConverter,
+                onProgress: onProgress,
+                ct: ct),
+
+            SttProviderType.GroqWhisper => await TranscribeOpenAiCompatibleAsync(
+                audioFilePath,
+                baseUrl: settings.GetProviderConfig(LlmProviderType.Groq).BaseUrl,
+                apiKey: settings.GetProviderConfig(LlmProviderType.Groq).ApiKey,
+                model: ResolveGroqSttModel(settings.SttModel),
+                language: settings.SttLanguage,
+                initialPrompt: settings.SttInitialPrompt,
+                providerLabel: "Groq Whisper",
+                audioConverter: audioConverter,
+                onProgress: onProgress,
+                ct: ct),
+
+            SttProviderType.CustomOpenAIWhisper => await TranscribeOpenAiCompatibleAsync(
+                audioFilePath,
+                baseUrl: settings.CustomSttBaseUrl,
+                apiKey: settings.CustomSttApiKey,
+                model: string.IsNullOrWhiteSpace(settings.SttModel) ? "whisper-1" : settings.SttModel.Trim(),
+                language: settings.SttLanguage,
+                initialPrompt: settings.SttInitialPrompt,
+                providerLabel: "Custom STT API",
+                audioConverter: audioConverter,
+                onProgress: onProgress,
+                ct: ct),
+
+            SttProviderType.GeminiAudio => await TranscribeWithGeminiAudioAsync(
+                audioFilePath,
+                settings,
+                audioConverter,
+                onProgress,
+                ct),
+
+            SttProviderType.LocalWhisper => await TranscribeWithLocalWhisperAsync(
+                audioFilePath,
+                settings,
+                audioConverter,
+                onProgress,
+                ct),
+
+            _ => throw new NotSupportedException($"STT provider '{settings.ActiveSttProvider}' không được hỗ trợ.")
+        };
+    }
+
+    private static string ResolveOpenAiSttModel(string? configured)
+    {
+        var m = configured?.Trim();
+        if (string.IsNullOrWhiteSpace(m) ||
+            m.Contains("gemini", StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("large-v3", StringComparison.OrdinalIgnoreCase))
+        {
+            return "whisper-1";
+        }
+        return m;
+    }
+
+    private static string ResolveGroqSttModel(string? configured)
+    {
+        var m = configured?.Trim();
+        if (string.IsNullOrWhiteSpace(m) ||
+            m.Equals("whisper-1", StringComparison.OrdinalIgnoreCase) ||
+            !m.Contains("whisper", StringComparison.OrdinalIgnoreCase))
+        {
+            return "whisper-large-v3-turbo";
+        }
+        return m;
+    }
+
+    private async Task<TranscriptionResult> TranscribeOpenAiCompatibleAsync(
+        string audioFilePath,
+        string baseUrl,
+        string apiKey,
+        string model,
+        string language,
+        string? initialPrompt,
+        string providerLabel,
+        IAudioRecorder? audioConverter,
+        Action<string>? onProgress,
+        CancellationToken ct)
+    {
+        if (providerLabel != "Custom STT API" && string.IsNullOrWhiteSpace(apiKey))
+            throw new InvalidOperationException($"Vui lòng nhập API Key cho {providerLabel} trong phần Cài đặt.");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_stt_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 18 * 1024 * 1024, audioConverter, onProgress);
+            var allSegments = new List<TranscriptSegment>();
+            var fullParts = new List<string>();
+            var endpoint = $"{baseUrl.TrimEnd('/')}/audio/transcriptions";
+            bool supportsVerboseJson = model.Contains("whisper", StringComparison.OrdinalIgnoreCase);
+
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var chunk = chunks[i];
+                onProgress?.Invoke(chunks.Count > 1
+                    ? $"Đang chuyển tiếng sang text phần {i + 1}/{chunks.Count} ({providerLabel} - {model})..."
+                    : $"Đang chuyển tiếng sang text bằng {providerLabel} ({model})...");
+
+                var fileBytes = await File.ReadAllBytesAsync(chunk.FilePath, ct);
+                var fileName = Path.GetFileName(chunk.FilePath);
+                var mimeType = GetMimeType(chunk.FilePath);
+
+                var body = await SendWithRetryAsync(() =>
+                {
+                    var form = new MultipartFormDataContent();
+                    var fileContent = new ByteArrayContent(fileBytes);
+                    fileContent.Headers.ContentType = new MediaTypeHeaderValue(mimeType);
+                    form.Add(fileContent, "file", fileName);
+                    form.Add(new StringContent(model), "model");
+                    form.Add(new StringContent(supportsVerboseJson ? "verbose_json" : "json"), "response_format");
+
+                    if (!string.IsNullOrWhiteSpace(language) && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        form.Add(new StringContent(language.Trim()), "language");
+                    }
+                    if (!string.IsNullOrWhiteSpace(initialPrompt))
+                    {
+                        form.Add(new StringContent(initialPrompt.Trim()), "prompt");
+                    }
+
+                    var req = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = form };
+                    if (!string.IsNullOrWhiteSpace(apiKey))
+                    {
+                        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+                    }
+                    return req;
+                }, providerLabel, onProgress, ct);
+
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("segments", out var segArr) && segArr.ValueKind == JsonValueKind.Array && segArr.GetArrayLength() > 0)
+                {
+                    foreach (var s in segArr.EnumerateArray())
+                    {
+                        var start = (s.TryGetProperty("start", out var st) ? st.GetDouble() : 0) + chunk.StartOffsetSeconds;
+                        var end = (s.TryGetProperty("end", out var en) ? en.GetDouble() : 0) + chunk.StartOffsetSeconds;
+                        var txt = (s.TryGetProperty("text", out var tx) ? tx.GetString() : "")?.Trim() ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(txt))
+                        {
+                            allSegments.Add(new TranscriptSegment { StartSeconds = start, EndSeconds = Math.Max(end, start + 0.5), Text = txt });
+                        }
+                    }
+                }
+                else if (doc.RootElement.TryGetProperty("text", out var textProp))
+                {
+                    var txt = textProp.GetString()?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(txt))
+                    {
+                        allSegments.Add(new TranscriptSegment
+                        {
+                            StartSeconds = chunk.StartOffsetSeconds,
+                            EndSeconds = chunk.StartOffsetSeconds + Math.Max(1, chunk.DurationSeconds),
+                            Text = txt
+                        });
+                        fullParts.Add(txt);
+                    }
+                }
+            }
+
+            NormalizeSegmentEndTimes(allSegments);
+            var formatted = FormatSegmentsToTranscript(allSegments, fullParts);
+            return new TranscriptionResult
+            {
+                Segments = allSegments,
+                FullText = formatted,
+                EngineDescription = $"{providerLabel} ({model})",
+                Language = language
+            };
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    private async Task<TranscriptionResult> TranscribeWithGeminiAudioAsync(
+        string audioFilePath,
+        AppSettings settings,
+        IAudioRecorder? audioConverter,
+        Action<string>? onProgress,
+        CancellationToken ct)
+    {
+        var geminiCfg = settings.GetProviderConfig(LlmProviderType.Gemini);
+        if (string.IsNullOrWhiteSpace(geminiCfg.ApiKey))
+            throw new InvalidOperationException("Vui lòng nhập Google Gemini API Key trong phần Cài đặt để dùng Gemini chuyển tiếng sang text.");
+
+        var model = !string.IsNullOrWhiteSpace(settings.SttModel) && settings.SttModel.Contains("gemini", StringComparison.OrdinalIgnoreCase)
+            ? settings.SttModel.Trim()
+            : (!string.IsNullOrWhiteSpace(geminiCfg.SelectedModel) ? geminiCfg.SelectedModel.Trim() : "gemini-2.5-flash");
+
+        var cleanModel = model.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
+            ? model["models/".Length..]
+            : model;
+
+        var baseUrl = (string.IsNullOrWhiteSpace(geminiCfg.BaseUrl)
+            ? ProviderConfig.GetDefaultBaseUrl(LlmProviderType.Gemini)
+            : geminiCfg.BaseUrl).TrimEnd('/');
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_gemini_stt_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 11 * 1024 * 1024, audioConverter, onProgress);
+            var allSegments = new List<TranscriptSegment>();
+            var fallbackParts = new List<string>();
+
+            var langHint = settings.SttLanguage switch
+            {
+                "vi" => "tiếng Việt (giữ nguyên các thuật ngữ tiếng Anh chuyên ngành nếu có)",
+                "en" => "English",
+                "ja" => "Japanese",
+                "ko" => "Korean",
+                "zh" => "Chinese",
+                _ => "đúng ngôn ngữ người nói sử dụng"
+            };
+
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var chunk = chunks[i];
+                onProgress?.Invoke(chunks.Count > 1
+                    ? $"Đang chuyển âm thanh bằng Gemini ({cleanModel}) - phần {i + 1}/{chunks.Count}..."
+                    : $"Đang chuyển âm thanh bằng Google Gemini ({cleanModel})...");
+
+                var audioBytes = await File.ReadAllBytesAsync(chunk.FilePath, ct);
+                var b64 = Convert.ToBase64String(audioBytes);
+                var mimeType = GetMimeType(chunk.FilePath);
+
+                var prompt = $"""
+                    Hãy chuyển đổi toàn bộ nội dung lời nói trong file ghi âm cuộc họp này thành văn bản chính xác theo ngôn ngữ {langHint}.
+                    Yêu cầu:
+                    - Ghi chép đầy đủ, trung thực, không tóm tắt, không thêm lời mở đầu hay giải thích.
+                    - Nếu phân biệt được nhiều người nói, ghi nhãn ngắn gọn như "Người nói 1:", "Người nói 2:".
+                    - Ghi mốc thời gian ở đầu mỗi đoạn theo định dạng [MM:SS] Nội dung lời nói.
+                    """;
+
+                var payload = new JsonObject
+                {
+                    ["contents"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["role"] = "user",
+                            ["parts"] = new JsonArray
+                            {
+                                new JsonObject { ["text"] = prompt },
+                                new JsonObject
+                                {
+                                    ["inlineData"] = new JsonObject
+                                    {
+                                        ["mimeType"] = mimeType,
+                                        ["data"] = b64
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    ["generationConfig"] = new JsonObject
+                    {
+                        ["temperature"] = 0.0
+                    }
+                };
+
+                var payloadJson = payload.ToJsonString();
+                var url = $"{baseUrl}/models/{Uri.EscapeDataString(cleanModel)}:generateContent";
+
+                var body = await SendWithRetryAsync(() =>
+                {
+                    var req = new HttpRequestMessage(HttpMethod.Post, url)
+                    {
+                        Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
+                    };
+                    req.Headers.TryAddWithoutValidation("x-goog-api-key", geminiCfg.ApiKey.Trim());
+                    return req;
+                }, "Gemini Audio", onProgress, ct);
+
+                using var doc = JsonDocument.Parse(body);
+                if (!doc.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
+                    throw new InvalidOperationException("Gemini Audio không trả về kết quả (có thể do bộ lọc nội dung hoặc file âm thanh bị lỗi).");
+
+                var firstCandidate = candidates[0];
+                if (!firstCandidate.TryGetProperty("content", out var contentEl) ||
+                    !contentEl.TryGetProperty("parts", out var parts) ||
+                    parts.ValueKind != JsonValueKind.Array)
+                {
+                    var reason = firstCandidate.TryGetProperty("finishReason", out var fr) ? fr.GetString() : "UNKNOWN";
+                    throw new InvalidOperationException($"Gemini Audio không thể chuyển âm thanh đoạn này (Lý do: {reason}).");
+                }
+
+                var textOut = new StringBuilder();
+                foreach (var p in parts.EnumerateArray())
+                {
+                    if (p.TryGetProperty("thought", out var isThought) && isThought.ValueKind == JsonValueKind.True)
+                        continue;
+                    if (p.TryGetProperty("text", out var t))
+                        textOut.Append(t.GetString());
+                }
+
+                var rawText = textOut.ToString().Trim();
+                ParseTimestampedLines(rawText, chunk.StartOffsetSeconds, chunk.DurationSeconds, allSegments, fallbackParts);
+            }
+
+            NormalizeSegmentEndTimes(allSegments);
+            return new TranscriptionResult
+            {
+                Segments = allSegments,
+                FullText = FormatSegmentsToTranscript(allSegments, fallbackParts),
+                EngineDescription = $"Google Gemini Audio ({cleanModel})",
+                Language = settings.SttLanguage
+            };
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    private async Task<TranscriptionResult> TranscribeWithLocalWhisperAsync(
+        string audioFilePath,
+        AppSettings settings,
+        IAudioRecorder? audioConverter,
+        Action<string>? onProgress,
+        CancellationToken ct)
+    {
+        var modelPath = settings.LocalWhisperModelPath;
+        if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
+            throw new InvalidOperationException("Chưa chọn hoặc chưa tải model Whisper Offline (.bin). Vui lòng vào Cài đặt -> Speech-to-Text để tải hoặc chọn file model.");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_whisper_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var wav16k = Path.Combine(tempDir, "input_16k.wav");
+            onProgress?.Invoke("Đang chuẩn hóa âm thanh 16kHz cho Whisper Offline...");
+
+            bool isWav = string.Equals(Path.GetExtension(audioFilePath), ".wav", StringComparison.OrdinalIgnoreCase);
+            if (isWav)
+            {
+                WavUtils.ConvertWavTo16kMono(audioFilePath, wav16k);
+            }
+            else if (audioConverter != null && audioConverter.TryConvertToWhisperWav(audioFilePath, wav16k, out _))
+            {
+                // Converted via Windows Media Foundation
+            }
+            else
+            {
+                throw new InvalidOperationException("Whisper Offline yêu cầu định dạng WAV hoặc chuyển đổi qua Windows Media Foundation. Vui lòng chọn file WAV/MP3/M4A trên Windows.");
+            }
+
+            onProgress?.Invoke($"Đang nạp model Whisper Offline ({Path.GetFileName(modelPath)})...");
+            using var factory = WhisperFactory.FromPath(modelPath);
+            int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 8);
+            var builder = factory.CreateBuilder()
+                .WithThreads(threads);
+
+            if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
+                !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                builder.WithLanguage(settings.SttLanguage.Trim());
+            }
+            else
+            {
+                builder.WithLanguageDetection();
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.SttInitialPrompt))
+            {
+                builder.WithPrompt(settings.SttInitialPrompt.Trim());
+            }
+
+            using var processor = builder.Build();
+            await using var wavStream = File.OpenRead(wav16k);
+
+            var segments = new List<TranscriptSegment>();
+            onProgress?.Invoke($"Đang nhận diện giọng nói offline (Whisper · {threads} luồng CPU)...");
+
+            await foreach (var seg in processor.ProcessAsync(wavStream, ct))
+            {
+                var txt = (seg.Text ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(txt)) continue;
+                if (txt.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
+                    txt.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                segments.Add(new TranscriptSegment
+                {
+                    StartSeconds = seg.Start.TotalSeconds,
+                    EndSeconds = seg.End.TotalSeconds,
+                    Text = txt
+                });
+
+                onProgress?.Invoke($"Whisper Offline: đã xử lý đến mốc {FormatTimestamp(seg.End.TotalSeconds)} ({segments.Count} đoạn)...");
+            }
+
+            NormalizeSegmentEndTimes(segments);
+            return new TranscriptionResult
+            {
+                Segments = segments,
+                FullText = FormatSegmentsToTranscript(segments, new List<string>()),
+                EngineDescription = $"Whisper Offline ({Path.GetFileName(modelPath)})",
+                Language = settings.SttLanguage
+            };
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    private async Task<string> SendWithRetryAsync(
+        Func<HttpRequestMessage> requestFactory,
+        string providerLabel,
+        Action<string>? onProgress,
+        CancellationToken ct)
+    {
+        const int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            HttpResponseMessage resp;
+            try
+            {
+                using var req = requestFactory();
+                resp = await _http.SendAsync(req, ct);
+            }
+            catch (HttpRequestException) when (attempt < maxAttempts)
+            {
+                int delaySec = attempt * 3;
+                onProgress?.Invoke($"[{providerLabel}] Lỗi mạng tạm thời, đang thử lại sau {delaySec}s (lần {attempt + 1}/{maxAttempts})...");
+                await Task.Delay(TimeSpan.FromSeconds(delaySec), ct);
+                continue;
+            }
+
+            using (resp)
+            {
+                var body = await resp.Content.ReadAsStringAsync(ct);
+
+                if (resp.IsSuccessStatusCode)
+                    return body;
+
+                bool isTransient = resp.StatusCode is HttpStatusCode.TooManyRequests
+                    or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable
+                    or HttpStatusCode.GatewayTimeout;
+
+                if (isTransient && attempt < maxAttempts)
+                {
+                    var delay = TimeSpan.FromSeconds(attempt * 3);
+                    if (resp.Headers.RetryAfter?.Delta is TimeSpan delta && delta > TimeSpan.Zero)
+                    {
+                        delay = delta > TimeSpan.FromSeconds(20) ? TimeSpan.FromSeconds(20) : delta;
+                    }
+                    onProgress?.Invoke($"[{providerLabel}] API tạm bận (HTTP {(int)resp.StatusCode}), đang thử lại sau {(int)Math.Ceiling(delay.TotalSeconds)}s (lần {attempt + 1}/{maxAttempts})...");
+                    await Task.Delay(delay, ct);
+                    continue;
+                }
+
+                if (resp.StatusCode == HttpStatusCode.Unauthorized)
+                    throw new HttpRequestException($"[{providerLabel}] HTTP 401: API Key không hợp lệ hoặc không đúng nhà cung cấp. Kiểm tra API Key và Base URL trong Cài đặt, hoặc chọn Whisper Offline.", null, resp.StatusCode);
+                if (resp.StatusCode == HttpStatusCode.Forbidden)
+                    throw new HttpRequestException($"[{providerLabel}] HTTP 403: API Key chưa được cấp quyền sử dụng model hoặc Speech-to-Text.", null, resp.StatusCode);
+                throw new HttpRequestException($"[{providerLabel}] HTTP {(int)resp.StatusCode}: {ExtractApiError(body)}");
+            }
+        }
+
+        throw new HttpRequestException($"[{providerLabel}] Không thể kết nối sau {maxAttempts} lần thử.");
+    }
+
+    private static List<AudioChunkInfo> PrepareChunksForUpload(
+        string audioFilePath,
+        string tempDir,
+        long maxChunkBytes,
+        IAudioRecorder? audioConverter,
+        Action<string>? onProgress)
+    {
+        var ext = Path.GetExtension(audioFilePath).ToLowerInvariant();
+        var fileSize = new FileInfo(audioFilePath).Length;
+
+        if (ext == ".wav")
+        {
+            if (fileSize <= maxChunkBytes)
+            {
+                return new List<AudioChunkInfo>
+                {
+                    new()
+                    {
+                        FilePath = audioFilePath,
+                        StartOffsetSeconds = 0,
+                        DurationSeconds = WavUtils.GetDurationSeconds(audioFilePath),
+                        IsTemporary = false
+                    }
+                };
+            }
+
+            Directory.CreateDirectory(tempDir);
+            onProgress?.Invoke("File ghi âm dài — đang tối ưu 16kHz & tự động chia nhỏ đoạn để gửi AI...");
+            var normalizedWav = Path.Combine(tempDir, "normalized_16k.wav");
+            WavUtils.ConvertWavTo16kMono(audioFilePath, normalizedWav);
+            return WavUtils.SplitWavIntoChunks(normalizedWav, tempDir, maxChunkBytes);
+        }
+
+        if (fileSize <= maxChunkBytes)
+        {
+            return new List<AudioChunkInfo>
+            {
+                new() { FilePath = audioFilePath, StartOffsetSeconds = 0, DurationSeconds = 0, IsTemporary = false }
+            };
+        }
+
+        if (audioConverter != null)
+        {
+            Directory.CreateDirectory(tempDir);
+            onProgress?.Invoke("File âm thanh lớn (>18MB) — đang chuyển sang WAV 16kHz và chia nhỏ...");
+            var converted = Path.Combine(tempDir, "converted_16k.wav");
+            if (audioConverter.TryConvertToWhisperWav(audioFilePath, converted, out var err))
+            {
+                return WavUtils.SplitWavIntoChunks(converted, tempDir, maxChunkBytes);
+            }
+            throw new InvalidOperationException($"File âm thanh lớn hơn {maxChunkBytes / (1024 * 1024)}MB và không thể tự động chia nhỏ: {err}");
+        }
+
+        throw new InvalidOperationException($"File '{Path.GetFileName(audioFilePath)}' vượt quá giới hạn dung lượng upload ({maxChunkBytes / (1024 * 1024)}MB). Hãy dùng định dạng WAV để tự động chia đoạn.");
+    }
+
+    /// <summary>
+    /// Re-parses a user-edited transcript string into timestamped segments so UI playback & SRT export stay in sync.
+    /// </summary>
+    public static List<TranscriptSegment> ParseEditedTranscriptToSegments(string? fullTranscript, double totalDurationSeconds = 0)
+    {
+        var result = new List<TranscriptSegment>();
+        if (string.IsNullOrWhiteSpace(fullTranscript)) return result;
+
+        var fallback = new List<string>();
+        ParseTimestampedLines(fullTranscript, 0, totalDurationSeconds, result, fallback);
+        // If no lines had timestamps, return empty list so UI renders clean full text
+        if (fallback.Count > 0 && result.Count == 1 && result[0].StartSeconds == 0 && !TimestampLineRegex.IsMatch(fullTranscript.Split('\n')[0]))
+        {
+            return new List<TranscriptSegment>();
+        }
+        NormalizeSegmentEndTimes(result);
+        return result;
+    }
+
+    private static void ParseTimestampedLines(
+        string rawText,
+        double offsetSeconds,
+        double chunkDuration,
+        List<TranscriptSegment> segments,
+        List<string> fallbackParts)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return;
+
+        var lines = rawText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        int matched = 0;
+
+        foreach (var line in lines)
+        {
+            var m = TimestampLineRegex.Match(line);
+            if (!m.Success) continue;
+
+            double sec;
+            if (m.Groups[3].Success)
+            {
+                int h = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                int min = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                int s = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+                sec = h * 3600 + min * 60 + s;
+            }
+            else
+            {
+                int min = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                int s = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                sec = min * 60 + s;
+            }
+
+            var content = m.Groups[4].Value.Trim();
+            if (string.IsNullOrWhiteSpace(content)) continue;
+
+            segments.Add(new TranscriptSegment
+            {
+                StartSeconds = offsetSeconds + sec,
+                EndSeconds = offsetSeconds + sec + 5,
+                Text = content
+            });
+            matched++;
+        }
+
+        if (matched == 0)
+        {
+            segments.Add(new TranscriptSegment
+            {
+                StartSeconds = offsetSeconds,
+                EndSeconds = offsetSeconds + Math.Max(1, chunkDuration),
+                Text = rawText
+            });
+            fallbackParts.Add(rawText);
+        }
+    }
+
+    /// <summary>
+    /// Ensures segment EndSeconds never overlap the next segment's StartSeconds, producing valid SRT subtitles.
+    /// </summary>
+    public static void NormalizeSegmentEndTimes(List<TranscriptSegment> segments)
+    {
+        for (int i = 0; i < segments.Count; i++)
+        {
+            var cur = segments[i];
+            if (i + 1 < segments.Count)
+            {
+                var nextStart = segments[i + 1].StartSeconds;
+                if (nextStart > cur.StartSeconds)
+                {
+                    if (cur.EndSeconds > nextStart || cur.EndSeconds <= cur.StartSeconds)
+                    {
+                        cur.EndSeconds = nextStart;
+                    }
+                }
+            }
+            if (cur.EndSeconds <= cur.StartSeconds)
+            {
+                cur.EndSeconds = cur.StartSeconds + 2.0;
+            }
+        }
+    }
+
+    public static string FormatSegmentsToTranscript(IReadOnlyList<TranscriptSegment> segments, IReadOnlyList<string> fallbackParts)
+    {
+        if (segments.Count == 0)
+            return string.Join("\n\n", fallbackParts);
+
+        var sb = new StringBuilder();
+        foreach (var seg in segments)
+        {
+            var ts = FormatTimestamp(seg.StartSeconds);
+            var speakerPrefix = string.IsNullOrWhiteSpace(seg.Speaker) ? string.Empty : $"{seg.Speaker}: ";
+            sb.AppendLine($"[{ts}] {speakerPrefix}{seg.Text}");
+        }
+        return sb.ToString().Trim();
+    }
+
+    public static string FormatTimestamp(double seconds)
+    {
+        if (seconds < 0) seconds = 0;
+        var ts = TimeSpan.FromSeconds(seconds);
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
+            : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
+    }
+
+    private static string GetMimeType(string filePath)
+    {
+        return Path.GetExtension(filePath).ToLowerInvariant() switch
+        {
+            ".wav" => "audio/wav",
+            ".mp3" => "audio/mpeg",
+            ".m4a" => "audio/mp4",
+            ".mp4" => "audio/mp4",
+            ".ogg" => "audio/ogg",
+            ".flac" => "audio/flac",
+            ".webm" => "audio/webm",
+            ".aac" => "audio/aac",
+            _ => "application/octet-stream"
+        };
+    }
+
+    private static string ExtractApiError(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var err))
+            {
+                if (err.ValueKind == JsonValueKind.Object && err.TryGetProperty("message", out var msg))
+                    return msg.GetString() ?? body;
+                if (err.ValueKind == JsonValueKind.String)
+                    return err.GetString() ?? body;
+            }
+        }
+        catch { }
+        return body.Length > 350 ? body[..350] + "..." : body;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
+    }
+}

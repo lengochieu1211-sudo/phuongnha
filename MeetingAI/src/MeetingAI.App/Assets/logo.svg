@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="15%" y1="90%" x2="85%" y2="10%">
+      <stop offset="0%" stop-color="#0A1D56"/>
+      <stop offset="48%" stop-color="#173D9E"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <filter id="sparkGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <mask id="micMask">
+      <rect width="512" height="512" fill="white"/>
+      <!-- Three vertical soundwave cutouts inside mic capsule -->
+      <rect x="208" y="172" width="20" height="84" rx="10" fill="black"/>
+      <rect x="246" y="142" width="20" height="144" rx="10" fill="black"/>
+      <rect x="284" y="172" width="20" height="84" rx="10" fill="black"/>
+      <!-- Subtle cutout around AI sparkle -->
+      <path d="M332 72 Q336 116 382 120 Q336 124 332 170 Q328 124 282 120 Q328 116 332 72 Z" fill="black" stroke="black" stroke-width="20" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+
+  <!-- Rounded square app icon background -->
+  <rect x="0" y="0" width="512" height="512" rx="115" fill="url(#bgGrad)"/>
+
+  <!-- Minimalist microphone capsule with soundwave cutouts -->
+  <rect x="178" y="92" width="156" height="246" rx="78" fill="#FFFFFF" mask="url(#micMask)"/>
+
+  <!-- Microphone cradle arc & stand -->
+  <path d="M148 242 A108 108 0 0 0 364 242" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round"/>
+  <line x1="256" y1="350" x2="256" y2="418" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round"/>
+  <path d="M196 420 Q196 406 212 406 L300 406 Q316 406 316 420 Z" fill="#FFFFFF"/>
+
+  <!-- Four-point AI sparkle star -->
+  <path d="M332 76 Q336 116 376 120 Q336 124 332 164 Q328 124 288 120 Q328 116 332 76 Z" fill="#FFFFFF" filter="url(#sparkGlow)"/>
+</svg>

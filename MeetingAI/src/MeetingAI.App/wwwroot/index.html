@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeetingAI — Trợ lý Ghi âm &amp; Tóm tắt Cuộc họp AI</title>
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-logo" src="/logo.png" alt="MeetingAI Logo" />
+        <div class="brand-text">
+          <div class="brand-name">MeetingAI</div>
+          <div class="brand-sub">Teams · Zoom · Meet</div>
+        </div>
+        <button id="themeToggleBtn" class="icon-btn" title="Đổi giao diện Sáng / Tối" aria-label="Đổi giao diện">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="navStudioBtn" class="btn btn-primary btn-full">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
+          <span>Ghi âm cuộc họp mới</span>
+        </button>
+        <div class="btn-row">
+          <button id="importAudioBtn" class="btn btn-secondary btn-sm" title="Nhập file ghi âm từ máy tính">
+            <svg class="ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Nhập Audio</span>
+          </button>
+          <button id="pasteTextBtn" class="btn btn-secondary btn-sm" title="Dán transcript để tóm tắt ngay">
+            <svg class="ic-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Dán Text</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <svg class="search-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="searchMeetingsInput" type="text" placeholder="Tìm kiếm cuộc họp..." />
+      </div>
+
+      <div class="sidebar-section-label">
+        <span>LỊCH SỬ CUỘC HỌP</span>
+        <span id="meetingsCount" class="count-pill"></span>
+      </div>
+      <div id="meetingsList" class="meetings-list"></div>
+
+      <div class="sidebar-footer">
+        <button id="navSettingsBtn" class="settings-pill">
+          <div class="settings-pill-top">
+            <svg class="ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Cài đặt AI &amp; API Key</span>
+          </div>
+          <div id="activeAiBadge" class="settings-pill-sub">Nội bộ Offline (Không cần API)</div>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-area">
+      <!-- TOP STATUS BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div id="detectedAppPill" class="app-detect-pill hidden">
+            <span class="dot-green"></span>
+            <span id="detectedAppText"></span>
+          </div>
+          <div id="miniRecIndicator" class="mini-rec-pill hidden">
+            <span class="dot-red pulse"></span>
+            <span id="miniRecTimer">00:00:00</span>
+            <button id="miniRecJumpBtn" class="link-btn">Mở phòng ghi</button>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span id="sttBadge" class="chip">STT: OpenAI Whisper</span>
+          <span id="llmBadge" class="chip chip-accent">AI: Nội bộ Offline</span>
+        </div>
+      </header>
+
+      <!-- VIEW 1: RECORDING STUDIO -->
+      <section id="viewStudio" class="view">
+        <div class="studio-container">
+          <div class="studio-header">
+            <div>
+              <h1>Phòng ghi âm cuộc họp</h1>
+              <p class="muted">
+                Thu song song <strong>Âm thanh cuộc họp (Microsoft Teams, Zoom, Google Meet, Webex...)</strong> và <strong>Micro của bạn</strong> trực tiếp trên Windows 10/11.
+              </p>
+            </div>
+          </div>
+
+          <div id="onboardingBanner" class="onboarding-banner hidden">
+            <div class="onboarding-body">
+              <strong>Chưa nhập API Key cho AI Cloud:</strong> Bạn vẫn có thể dùng ngay <strong>Tóm tắt Nội bộ Offline (Không cần API)</strong>, hoặc vào Cài đặt để nhập API Key ChatGPT / Gemini / Claude.
+            </div>
+            <div class="btn-row">
+              <button id="switchOfflineNowBtn" class="btn btn-secondary btn-xs" type="button">Dùng Nội bộ Offline</button>
+              <button id="onboardingSetupBtn" class="btn btn-primary btn-xs" type="button">Nhập API Key →</button>
+            </div>
+          </div>
+
+          <div class="studio-grid">
+            <!-- LEFT: LIVE RECORDER STAGE -->
+            <div class="card stage-card">
+              <div class="stage-top">
+                <span class="stage-badge" id="recLiveBadge">Sẵn sàng</span>
+                <span class="muted">16kHz Mono PCM · Chuẩn Whisper</span>
+              </div>
+
+              <div class="timer-display" id="recTimer">00:00:00</div>
+              <div id="recStateText" class="rec-state-text">Bấm Bắt đầu ghi âm khi cuộc họp bắt đầu</div>
+
+              <div class="waveform-wrap">
+                <canvas id="waveformCanvas" width="520" height="84"></canvas>
+              </div>
+
+              <div class="vu-meters">
+                <div class="vu-row">
+                  <span class="vu-label">Loa cuộc họp</span>
+                  <div class="vu-track"><div id="sysVuBar" class="vu-fill vu-sys"></div></div>
+                </div>
+                <div class="vu-row">
+                  <span class="vu-label">Micro của bạn</span>
+                  <div class="vu-track"><div id="micVuBar" class="vu-fill vu-mic"></div></div>
+                </div>
+              </div>
+
+              <div class="recorder-controls">
+                <button id="startRecBtn" class="btn btn-record btn-lg">
+                  <span class="rec-dot-white"></span>
+                  <span>Bắt đầu ghi âm</span>
+                </button>
+                <button id="pauseRecBtn" class="btn btn-secondary btn-lg hidden">
+                  <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                  <span>Tạm dừng</span>
+                </button>
+                <button id="resumeRecBtn" class="btn btn-primary btn-lg hidden">
+                  <svg class="ic" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  <span>Tiếp tục</span>
+                </button>
+                <button id="stopRecBtn" class="btn btn-danger btn-lg hidden">
+                  <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+                  <span>Dừng &amp; Lưu</span>
+                </button>
+              </div>
+
+              <label class="checkbox-row">
+                <input type="checkbox" id="autoProcessCheckbox" checked />
+                <span>Tự động chuyển tiếng sang text &amp; tóm tắt ngay sau khi dừng</span>
+              </label>
+            </div>
+
+            <!-- RIGHT: AUDIO CONFIG & IMPORT -->
+            <div class="studio-side">
+              <div class="card">
+                <div class="card-section-title">Thiết lập nguồn thu âm</div>
+
+                <div class="form-group">
+                  <label for="recTitleInput">Tên cuộc họp (tuỳ chọn)</label>
+                  <input id="recTitleInput" type="text" placeholder="VD: Họp giao ban tuần — Dự án ERP" />
+                </div>
+
+                <div class="form-group">
+                  <label>Chế độ thu âm</label>
+                  <div class="segmented" id="recModeGroup">
+                    <button type="button" class="seg-btn active" data-mode="Both">Loa + Micro</button>
+                    <button type="button" class="seg-btn" data-mode="SystemOnly">Chỉ Loa</button>
+                    <button type="button" class="seg-btn" data-mode="MicOnly">Chỉ Micro</button>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <div class="label-row">
+                    <label for="outputDeviceSelect">Loa / Tai nghe (Teams, Zoom...)</label>
+                    <button id="refreshDevicesBtn" class="link-btn" type="button">Làm mới</button>
+                  </div>
+                  <select id="outputDeviceSelect"></select>
+                </div>
+
+                <div class="form-group">
+                  <label for="micDeviceSelect">Micro của bạn</label>
+                  <select id="micDeviceSelect"></select>
+                </div>
+
+                <div class="grid-2">
+                  <div class="form-group" style="margin-bottom:0;">
+                    <div class="label-row">
+                      <label for="systemGainRange">Âm lượng Loa</label>
+                      <span id="systemGainValue" class="muted">100%</span>
+                    </div>
+                    <input id="systemGainRange" type="range" min="0" max="200" value="100" />
+                  </div>
+                  <div class="form-group" style="margin-bottom:0;">
+                    <div class="label-row">
+                      <label for="micGainRange">Âm lượng Micro</label>
+                      <span id="micGainValue" class="muted">115%</span>
+                    </div>
+                    <input id="micGainRange" type="range" min="0" max="200" value="115" />
+                  </div>
+                </div>
+              </div>
+
+              <div id="audioDropzone" class="dropzone">
+                <svg class="dropzone-ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <div class="dropzone-title">Kéo thả file ghi âm hoặc nhấn để chọn</div>
+                <div class="muted">WAV, MP3, M4A, OGG, FLAC, WEBM, MP4 từ Teams / Zoom / điện thoại</div>
+                <input id="hiddenFileInput" type="file" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,.mp4,.wma" class="hidden" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: MEETING WORKSPACE -->
+      <section id="viewMeeting" class="view hidden">
+        <div class="meeting-header">
+          <div class="meeting-title-wrap">
+            <input id="meetingTitleInput" class="title-editable" type="text" placeholder="Tiêu đề cuộc họp" />
+            <div id="meetingMetaLine" class="meeting-meta"></div>
+          </div>
+          <div class="meeting-header-actions">
+            <div class="stepper" id="meetingStepper">
+              <span class="step-item" id="stepAudio"><span class="step-dot"></span>Ghi âm / Text</span>
+              <span class="step-sep">›</span>
+              <span class="step-item" id="stepTranscript"><span class="step-dot"></span>Lời thoại</span>
+              <span class="step-sep">›</span>
+              <span class="step-item" id="stepSummary"><span class="step-dot"></span>Biên bản</span>
+            </div>
+            <div class="dropdown">
+              <button id="exportMenuBtn" class="btn btn-secondary btn-sm">
+                <svg class="ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Xuất biên bản ▾</span>
+              </button>
+              <div id="exportMenu" class="dropdown-menu hidden">
+                <button data-export="doc">Microsoft Word (.doc)</button>
+                <button data-export="md">Markdown (.md)</button>
+                <button data-export="html">Trang Web in ấn (.html)</button>
+                <button data-export="txt">Văn bản thuần (.txt)</button>
+                <button data-export="srt">Phụ đề video (.srt)</button>
+                <button data-export="copy">Sao chép tóm tắt (Clipboard)</button>
+              </div>
+            </div>
+            <button id="deleteMeetingBtn" class="btn btn-ghost-danger btn-sm">Xóa</button>
+          </div>
+        </div>
+
+        <!-- AUDIO PLAYER -->
+        <div id="audioPlayerBar" class="audio-bar hidden">
+          <audio id="meetingAudio" controls preload="metadata"></audio>
+          <div class="speed-controls">
+            <span class="muted">Tốc độ:</span>
+            <button class="speed-btn active" data-speed="1">1x</button>
+            <button class="speed-btn" data-speed="1.25">1.25x</button>
+            <button class="speed-btn" data-speed="1.5">1.5x</button>
+            <button class="speed-btn" data-speed="2">2x</button>
+          </div>
+        </div>
+
+        <!-- AI ACTION BAR -->
+        <div class="ai-action-bar">
+          <div class="ai-action-group">
+            <button id="runPipelineBtn" class="btn btn-primary btn-sm">
+              <svg class="ic-sm" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+              <span>Chuyển Text &amp; Tóm tắt</span>
+            </button>
+            <button id="runTranscribeBtn" class="btn btn-secondary btn-sm">Chuyển tiếng sang Text</button>
+            <button id="runSummarizeBtn" class="btn btn-secondary btn-sm">Tóm tắt AI</button>
+            <button id="runOfflineSummarizeBtn" class="btn btn-offline btn-sm" title="Chuyển giọng nói bằng Whisper trên máy rồi tóm tắt; dùng văn bản sẵn có nếu đã chuyển text. Cần tải model một lần.">
+              <svg class="ic-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>Xử lý cục bộ (Không API)</span>
+            </button>
+          </div>
+          <div class="ai-quick-selects">
+            <select id="quickProviderSelect" title="Chọn nhà cung cấp AI tóm tắt"></select>
+            <select id="quickModelSelect" title="Chọn model AI"></select>
+            <select id="quickTemplateSelect" title="Chọn mẫu tóm tắt"></select>
+          </div>
+        </div>
+
+        <!-- JOB PROGRESS -->
+        <div id="jobProgressBanner" class="progress-banner hidden">
+          <div class="spinner"></div>
+          <span id="jobProgressText" style="flex:1;">Đang xử lý...</span>
+          <button id="cancelJobBtn" class="btn btn-ghost-danger btn-xs" type="button">Hủy tiến trình</button>
+        </div>
+
+        <div id="meetingErrorBanner" class="error-banner hidden">
+          <span id="meetingErrorText"></span>
+          <button id="errorFallbackOfflineBtn" class="btn btn-offline btn-xs hidden" type="button">Xử lý cục bộ (Không API)</button>
+        </div>
+
+        <!-- TABS -->
+        <div class="tabs-bar">
+          <button class="tab-btn active" data-tab="summary">Tóm tắt cuộc họp</button>
+          <button class="tab-btn" data-tab="transcript">Lời thoại (Transcript)</button>
+          <button class="tab-btn" data-tab="chat">Hỏi đáp về cuộc họp</button>
+          <button class="tab-btn" data-tab="notes">Ghi chú cá nhân</button>
+        </div>
+
+        <!-- TAB: SUMMARY -->
+        <div id="tabSummary" class="tab-panel">
+          <div class="panel-toolbar">
+            <span class="muted" id="summarySourceInfo"></span>
+            <div class="btn-row">
+              <button id="copySummaryBtn" class="btn btn-secondary btn-xs">Sao chép</button>
+              <button id="toggleEditSummaryBtn" class="btn btn-secondary btn-xs">Chỉnh sửa</button>
+              <button id="saveSummaryBtn" class="btn btn-primary btn-xs hidden">Lưu thay đổi</button>
+            </div>
+          </div>
+          <div id="summaryRendered" class="markdown-body"></div>
+          <textarea id="summaryEditor" class="code-editor hidden" placeholder="Chưa có bản tóm tắt..."></textarea>
+        </div>
+
+        <!-- TAB: TRANSCRIPT -->
+        <div id="tabTranscript" class="tab-panel hidden">
+          <div class="panel-toolbar">
+            <div class="btn-row" style="flex:1;">
+              <input id="transcriptSearchInput" class="inline-search" type="text" placeholder="Tìm từ khóa trong lời thoại..." />
+              <span id="transcriptStats" class="muted"></span>
+            </div>
+            <div class="btn-row">
+              <button id="copyTranscriptBtn" class="btn btn-secondary btn-xs">Sao chép</button>
+              <button id="toggleEditTranscriptBtn" class="btn btn-secondary btn-xs">Chỉnh sửa văn bản</button>
+              <button id="saveTranscriptBtn" class="btn btn-primary btn-xs hidden">Lưu văn bản</button>
+            </div>
+          </div>
+          <div id="transcriptSegmentsView" class="segments-list"></div>
+          <textarea id="transcriptEditor" class="code-editor hidden" placeholder="Chưa có nội dung lời thoại..."></textarea>
+        </div>
+
+        <!-- TAB: CHAT -->
+        <div id="tabChat" class="tab-panel hidden chat-layout">
+          <div class="panel-toolbar">
+            <div class="chat-suggestions">
+              <button class="chip-btn" data-q="Liệt kê tất cả các đầu việc (Action Items), người phụ trách và deadline được nhắc trong cuộc họp.">Action Items &amp; Deadline</button>
+              <button class="chip-btn" data-q="Viết một email follow-up chuyên nghiệp bằng tiếng Việt để gửi cho mọi người sau cuộc họp này.">Viết Email Follow-up</button>
+              <button class="chip-btn" data-q="Có những rủi ro, điểm chưa thống nhất hoặc câu hỏi mở nào cần xử lý tiếp?">Rủi ro &amp; Điểm mở</button>
+            </div>
+            <button id="clearChatBtn" class="btn btn-secondary btn-xs" type="button" title="Xóa lịch sử hỏi đáp của cuộc họp này">Xóa chat</button>
+          </div>
+          <div id="chatMessages" class="chat-messages"></div>
+          <form id="chatForm" class="chat-input-row">
+            <input id="chatInput" type="text" placeholder="Hỏi bất kỳ điều gì về cuộc họp (hoạt động cả Offline lẫn AI Cloud)..." />
+            <button type="submit" id="chatSendBtn" class="btn btn-primary">Gửi</button>
+          </form>
+        </div>
+
+        <!-- TAB: NOTES -->
+        <div id="tabNotes" class="tab-panel hidden">
+          <div class="panel-toolbar">
+            <span class="muted">Ghi chú của bạn sẽ được lưu kèm cuộc họp, đưa vào ngữ cảnh Hỏi đáp và xuất ra Word/Markdown.</span>
+            <button id="saveNotesBtn" class="btn btn-primary btn-xs">Lưu ghi chú (Ctrl+S)</button>
+          </div>
+          <textarea id="meetingNotesEditor" class="code-editor" placeholder="Ghi nhanh các lưu ý cá nhân, quyết định quan trọng hoặc tên thành viên tham gia cuộc họp..."></textarea>
+        </div>
+      </section>
+
+      <!-- VIEW 3: SETTINGS -->
+      <section id="viewSettings" class="view hidden">
+        <div class="settings-container">
+          <div class="settings-header">
+            <div>
+              <h1>Cài đặt AI, API Key &amp; Model</h1>
+              <p class="muted">Hỗ trợ cả <strong>Tóm tắt Nội bộ Offline (Không cần API)</strong> lẫn <strong>ChatGPT, Google Gemini, Claude, Groq, Ollama</strong>. API Key được mã hoá bằng Windows DPAPI.</p>
+            </div>
+            <button id="saveAllSettingsBtn" class="btn btn-primary">Lưu toàn bộ cài đặt</button>
+          </div>
+
+          <div class="tabs-bar">
+            <button class="tab-btn settings-tab active" data-stab="llm">1. AI Tóm tắt &amp; Load Model</button>
+            <button class="tab-btn settings-tab" data-stab="stt">2. Chuyển tiếng sang Text (STT &amp; Whisper)</button>
+            <button class="tab-btn settings-tab" data-stab="prompt">3. Mẫu tóm tắt &amp; Hệ thống</button>
+          </div>
+
+          <!-- SETTINGS TAB 1: LLM -->
+          <div id="stabLlm" class="settings-panel">
+            <div class="card">
+              <div class="provider-group-label">CHẠY NỘI BỘ TRÊN MÁY (MIỄN PHÍ · KHÔNG CẦN API KEY)</div>
+              <div id="localProviderCards" class="provider-grid provider-grid-3"></div>
+
+              <div class="provider-group-label" style="margin-top:16px;">CLOUD AI (NHẬP API KEY &amp; LOAD MODEL ĐỘNG)</div>
+              <div id="cloudProviderCards" class="provider-grid provider-grid-3"></div>
+
+              <div class="divider"></div>
+
+              <div class="provider-config-head">
+                <h3 id="cfgProviderTitle">Nội bộ Offline (Không cần API)</h3>
+                <span id="cfgProviderStatus" class="chip chip-success"></span>
+              </div>
+
+              <!-- Shown when OfflineBuiltIn is selected -->
+              <div id="offlineBuiltInInfo" class="offline-info-card hidden">
+                <div class="offline-info-title">Chế độ Tóm tắt Nội bộ Offline — Sẵn sàng 100%, không cần API Key</div>
+                <p class="muted" style="margin:6px 0 10px;">
+                  Chạy hoàn toàn trên máy Windows của bạn, bảo mật dữ liệu tuyệt đối và hoạt động không cần Internet:
+                </p>
+                <ul class="offline-feature-list">
+                  <li>Tự động xếp hạng câu quan trọng (TF-IDF tiếng Việt &amp; tiếng Anh) tạo <strong>Tóm tắt tổng quan</strong> &amp; <strong>Từ khóa nổi bật</strong>.</li>
+                  <li>Tự động bóc tách <strong>Quyết định đã thống nhất</strong>, <strong>Bảng Action Items (Đầu việc · Người phụ trách · Thời hạn · Mốc thời gian)</strong> và <strong>Rủi ro / Câu hỏi mở</strong>.</li>
+                  <li>Hỗ trợ <strong>Hỏi đáp Offline</strong> (tra cứu mốc thời gian, lọc đầu việc, tạo mẫu Email Follow-up).</li>
+                </ul>
+              </div>
+
+              <!-- Shown for Cloud AI / Ollama / LM Studio -->
+              <div id="apiProviderConfigFields">
+                <div class="grid-2">
+                  <div class="form-group">
+                    <label for="cfgApiKey">API Key</label>
+                    <div class="input-with-btn">
+                      <input id="cfgApiKey" type="password" autocomplete="off" placeholder="Nhập API Key (VD: sk-..., AIza..., sk-ant-...)" />
+                      <button type="button" id="toggleApiKeyVisBtn" class="btn btn-secondary btn-sm">Hiện</button>
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label for="cfgBaseUrl">API Base URL (hỗ trợ proxy / Ollama / LM Studio)</label>
+                    <input id="cfgBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+                  </div>
+                </div>
+
+                <div class="model-loader-box">
+                  <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                    <label for="cfgModelSelect">Danh sách Model đã Load từ API</label>
+                    <select id="cfgModelSelect"></select>
+                  </div>
+                  <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                    <label for="cfgModelManual">Hoặc nhập trực tiếp tên Model</label>
+                    <input id="cfgModelManual" type="text" placeholder="VD: gpt-4o-mini, gemini-2.5-flash, claude-sonnet-4-20250514" />
+                  </div>
+                  <div class="model-loader-btns">
+                    <button type="button" id="loadModelsBtn" class="btn btn-primary">↻ Load Model từ API</button>
+                    <button type="button" id="testConnBtn" class="btn btn-secondary">Kiểm tra API</button>
+                  </div>
+                </div>
+
+                <div id="apiTestFeedback" class="feedback-box hidden"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SETTINGS TAB 2: STT -->
+          <div id="stabStt" class="settings-panel hidden">
+            <div class="card">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="sttProviderSelect">Công cụ chuyển tiếng sang Text (Speech-to-Text)</label>
+                  <select id="sttProviderSelect">
+                    <option value="LocalWhisper">Whisper Offline trên máy (Miễn phí 100%, không cần API Key)</option>
+                    <option value="OpenAIWhisper">OpenAI Whisper / GPT-4o Transcribe (dùng API Key OpenAI)</option>
+                    <option value="GroqWhisper">Groq Whisper Large-v3 Turbo (siêu nhanh, dùng API Key Groq)</option>
+                    <option value="GeminiAudio">Google Gemini Native Audio (chỉ cần 1 API Key Gemini!)</option>
+                    <option value="CustomOpenAIWhisper">Custom OpenAI-Compatible STT (faster-whisper-server...)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="sttLanguageSelect">Ngôn ngữ cuộc họp</label>
+                  <select id="sttLanguageSelect">
+                    <option value="vi">Tiếng Việt (vi)</option>
+                    <option value="en">Tiếng Anh (en)</option>
+                    <option value="auto">Tự động nhận diện (Đa ngôn ngữ)</option>
+                    <option value="ja">Tiếng Nhật (ja)</option>
+                    <option value="ko">Tiếng Hàn (ko)</option>
+                    <option value="zh">Tiếng Trung (zh)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="sttCloudModelGroup" class="grid-2">
+                <div class="form-group">
+                  <label for="sttModelInput">Model STT</label>
+                  <input id="sttModelInput" type="text" placeholder="whisper-1 / gpt-4o-mini-transcribe / whisper-large-v3-turbo / gemini-2.5-flash" />
+                </div>
+                <div class="form-group">
+                  <label for="sttInitialPromptInput">Từ khóa gợi ý (Tên công ty, thuật ngữ giúp nhận diện chuẩn hơn)</label>
+                  <input id="sttInitialPromptInput" type="text" placeholder="VD: Cuộc họp tiếng Việt về ERP, KPI, React, Microsoft Teams..." />
+                </div>
+              </div>
+
+              <div id="sttCustomEndpointGroup" class="grid-2 hidden">
+                <div class="form-group">
+                  <label for="customSttBaseUrl">Custom STT Base URL</label>
+                  <input id="customSttBaseUrl" type="text" placeholder="http://localhost:8000/v1" />
+                </div>
+                <div class="form-group">
+                  <label for="customSttApiKey">Custom STT API Key (nếu cần)</label>
+                  <input id="customSttApiKey" type="password" placeholder="Nhập API Key nếu server yêu cầu" />
+                </div>
+              </div>
+
+              <!-- LOCAL WHISPER MANAGER -->
+              <div id="localWhisperSection" class="whisper-box">
+                <div class="label-row">
+                  <h3>Quản lý Model Whisper Offline (GGML .bin)</h3>
+                  <button type="button" id="pickLocalWhisperBtn" class="btn btn-secondary btn-sm">
+                    Nạp file .bin từ máy tính...
+                  </button>
+                </div>
+                <div class="form-group">
+                  <label for="localWhisperPathInput">Đường dẫn file model Whisper đang dùng</label>
+                  <input id="localWhisperPathInput" type="text" placeholder="Chưa chọn model — bấm Tải model ở danh sách bên dưới hoặc Nạp file .bin" />
+                </div>
+
+                <div id="whisperDownloadBar" class="download-progress hidden">
+                  <div class="label-row">
+                    <span id="whisperDownloadText">Đang tải...</span>
+                    <button type="button" id="cancelWhisperDownloadBtn" class="btn btn-ghost-danger btn-xs">Hủy</button>
+                  </div>
+                  <div class="progress-track"><div id="whisperDownloadFill" class="progress-fill"></div></div>
+                </div>
+
+                <div id="whisperCatalogList" class="whisper-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SETTINGS TAB 3: PROMPT & SYSTEM -->
+          <div id="stabPrompt" class="settings-panel hidden">
+            <div class="card">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="defaultTemplateSelect">Mẫu tóm tắt mặc định</label>
+                  <select id="defaultTemplateSelect"></select>
+                </div>
+                <div class="form-group">
+                  <label for="summaryLanguageSelect">Ngôn ngữ bản tóm tắt</label>
+                  <select id="summaryLanguageSelect">
+                    <option value="vi">Tiếng Việt</option>
+                    <option value="en">Tiếng Anh (English)</option>
+                    <option value="same">Theo ngôn ngữ gốc của cuộc họp</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="customPromptInput">Prompt tóm tắt tuỳ chỉnh (dùng khi chọn "Mẫu Prompt tuỳ chỉnh")</label>
+                <textarea id="customPromptInput" rows="5" placeholder="Nhập yêu cầu tóm tắt riêng của bạn..."></textarea>
+              </div>
+
+              <div class="grid-2">
+                <div class="form-group">
+                  <div class="label-row">
+                    <label for="tempRange">Độ sáng tạo AI Cloud (Temperature)</label>
+                    <span id="tempValue" class="muted">0.20</span>
+                  </div>
+                  <input id="tempRange" type="range" min="0" max="100" value="20" />
+                </div>
+                <div class="form-group" style="display:flex; flex-direction:column; justify-content:center; gap:10px;">
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="minimizeTrayCheckbox" checked />
+                    <span>Thu nhỏ xuống khay hệ thống (System Tray) khi đóng cửa sổ</span>
+                  </label>
+                  <div class="btn-row">
+                    <button type="button" id="openRecordingsFolderBtn" class="btn btn-secondary btn-sm">
+                      Thư mục ghi âm
+                    </button>
+                    <button type="button" id="openLogsFolderBtn" class="btn btn-secondary btn-sm">
+                      Thư mục Log
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- PASTE TRANSCRIPT MODAL -->
+  <div id="pasteModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Tóm tắt từ văn bản / Transcript có sẵn</h3>
+        <button id="closePasteModalBtn" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div class="form-group">
+        <label for="pasteTitleInput">Tiêu đề cuộc họp</label>
+        <input id="pasteTitleInput" type="text" placeholder="VD: Họp kế hoạch Q1/2027" />
+      </div>
+      <div class="form-group">
+        <label for="pasteTranscriptInput">Dán nội dung cuộc họp (từ Teams/Zoom transcript hoặc ghi chú)</label>
+        <textarea id="pasteTranscriptInput" rows="10" placeholder="Dán nội dung lời thoại cuộc họp vào đây..."></textarea>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelPasteBtn" class="btn btn-secondary">Hủy</button>
+        <button id="confirmPasteOfflineBtn" class="btn btn-offline">⚡ Tạo &amp; Xử lý cục bộ (Không API)</button>
+        <button id="confirmPasteBtn" class="btn btn-primary">Tạo &amp; Tóm tắt theo AI mặc định</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

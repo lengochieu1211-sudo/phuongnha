@@ -1,0 +1,205 @@
+using System.Text;
+using System.Text.Json;
+using MeetingAI.Core.Models;
+
+namespace MeetingAI.Core.Services;
+
+public sealed class MeetingRepository
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private readonly string _meetingsDir;
+    private readonly string _recordingsDir;
+    private readonly object _lock = new();
+
+    public string RecordingsDirectory => _recordingsDir;
+
+    public MeetingRepository(string? baseDirectory = null)
+    {
+        var root = baseDirectory ?? SettingsStore.GetDefaultAppDataDirectory();
+        _meetingsDir = Path.Combine(root, "meetings");
+        _recordingsDir = Path.Combine(root, "recordings");
+        Directory.CreateDirectory(_meetingsDir);
+        Directory.CreateDirectory(_recordingsDir);
+    }
+
+    public string CreateRecordingFilePath(string? prefix = null)
+    {
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var safePrefix = string.IsNullOrWhiteSpace(prefix) ? "meeting" : SanitizeFileName(prefix);
+        return Path.Combine(_recordingsDir, $"{safePrefix}_{stamp}_{Guid.NewGuid():N}.wav");
+    }
+
+    public IReadOnlyList<MeetingRecord> ListAll(string? searchQuery = null)
+    {
+        lock (_lock)
+        {
+            var list = new List<MeetingRecord>();
+            foreach (var file in Directory.EnumerateFiles(_meetingsDir, "*.json"))
+            {
+                try
+                {
+                    var json = File.ReadAllText(file, Encoding.UTF8);
+                    var rec = JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+                    if (rec != null)
+                    {
+                        list.Add(rec);
+                    }
+                }
+                catch
+                {
+                    // Skip corrupted entries
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(searchQuery))
+            {
+                var q = searchQuery.Trim();
+                list = list.Where(m =>
+                    m.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    m.FullTranscript.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    m.SummaryMarkdown.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    m.Notes.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    m.DetectedApp.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+
+            return list.OrderByDescending(m => m.CreatedAt).ToList();
+        }
+    }
+
+    public MeetingRecord? GetById(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        var path = GetMeetingPath(id);
+        lock (_lock)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var json = File.ReadAllText(path, Encoding.UTF8);
+                return JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    public MeetingRecord Save(MeetingRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (string.IsNullOrWhiteSpace(record.Id))
+            record.Id = Guid.NewGuid().ToString("N")[..12];
+
+        record.UpdatedAt = DateTimeOffset.Now;
+
+        if (!string.IsNullOrWhiteSpace(record.AudioFilePath) && File.Exists(record.AudioFilePath))
+        {
+            record.AudioFileSizeBytes = new FileInfo(record.AudioFilePath).Length;
+        }
+
+        var path = GetMeetingPath(record.Id);
+        lock (_lock)
+        {
+            var json = JsonSerializer.Serialize(record, JsonOptions);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, json, Encoding.UTF8);
+            File.Move(temp, path, overwrite: true);
+        }
+
+        return record;
+    }
+
+    /// <summary>
+    /// Atomically reads, mutates, and persists a MeetingRecord under lock so concurrent background jobs
+    /// never overwrite Title/Notes edits made by the user while STT/LLM is running.
+    /// </summary>
+    public MeetingRecord? Update(string id, Action<MeetingRecord> mutator)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        ArgumentNullException.ThrowIfNull(mutator);
+
+        var path = GetMeetingPath(id);
+        lock (_lock)
+        {
+            if (!File.Exists(path)) return null;
+            MeetingRecord? record;
+            try
+            {
+                var json = File.ReadAllText(path, Encoding.UTF8);
+                record = JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+            }
+            catch
+            {
+                return null;
+            }
+            if (record == null) return null;
+
+            mutator(record);
+            record.UpdatedAt = DateTimeOffset.Now;
+
+            if (!string.IsNullOrWhiteSpace(record.AudioFilePath) && File.Exists(record.AudioFilePath))
+            {
+                record.AudioFileSizeBytes = new FileInfo(record.AudioFilePath).Length;
+            }
+
+            var updatedJson = JsonSerializer.Serialize(record, JsonOptions);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, updatedJson, Encoding.UTF8);
+            File.Move(temp, path, overwrite: true);
+            return record;
+        }
+    }
+
+    public bool Delete(string id, bool deleteAudioFile = true)
+    {
+        var existing = GetById(id);
+        if (existing == null) return false;
+
+        var path = GetMeetingPath(id);
+        lock (_lock)
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+
+            if (deleteAudioFile &&
+                !string.IsNullOrWhiteSpace(existing.AudioFilePath) &&
+                File.Exists(existing.AudioFilePath) &&
+                IsOwnedRecordingPath(existing.AudioFilePath))
+            {
+                try { File.Delete(existing.AudioFilePath); } catch { /* ignore if file locked */ }
+            }
+        }
+        return true;
+    }
+
+    private bool IsOwnedRecordingPath(string path)
+    {
+        var root = Path.GetFullPath(_recordingsDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(path);
+        return full.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
+    private string GetMeetingPath(string id)
+    {
+        var safeId = SanitizeFileName(id);
+        return Path.Combine(_meetingsDir, $"{safeId}.json");
+    }
+
+    private static string SanitizeFileName(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            sb.Append(invalid.Contains(ch) ? '_' : ch);
+        }
+        return sb.ToString();
+    }
+}

@@ -1,0 +1,16 @@
+bin/
+obj/
+dist/
+TestResults/
+*.user
+*.suo
+*.pfx
+*.key
+*.pem
+*.bin
+settings.json
+recordings/
+meetings/
+models/
+logs/
+WebView2Data/

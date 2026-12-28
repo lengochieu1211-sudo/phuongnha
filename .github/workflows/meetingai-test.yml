@@ -1,0 +1,77 @@
+name: MeetingAI isolated Windows TEST
+on:
+  push:
+    branches: [meetingai/audit-20261229]
+    paths: ['MeetingAI/**', '.github/workflows/meetingai-test.yml']
+permissions:
+  contents: read
+jobs:
+  verify-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: MeetingAI
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Static UI gate
+        shell: pwsh
+        run: node --check src/MeetingAI.App/wwwroot/app.js
+      - name: Core tests without external requests
+        shell: pwsh
+        run: dotnet test tests/MeetingAI.Core.Tests/MeetingAI.Core.Tests.csproj -c Release --filter "FullyQualifiedName!~OfflinePipelineRealModel" --logger "trx;LogFileName=core.trx"
+      - name: Prepare pinned local Whisper model and synthetic speech
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $model = Join-Path $env:RUNNER_TEMP 'ggml-tiny.bin'
+          curl.exe --fail --location --retry 3 --output $model 'https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin'
+          if ($LASTEXITCODE -ne 0) { throw 'Model download failed' }
+          if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21') { throw 'Model hash mismatch' }
+          Add-Type -AssemblyName System.Speech
+          $wav = Join-Path $env:RUNNER_TEMP 'meetingai-synthetic.wav'
+          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $synth.SetOutputToWaveFile($wav)
+          $synth.Speak('We agreed to finish the project by Friday. Alice will send the project report tomorrow.')
+          $synth.Dispose()
+          if (!(Test-Path $wav)) { throw 'Synthetic speech missing' }
+          "MEETINGAI_TEST_WHISPER_MODEL=$model" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MEETINGAI_TEST_SPEECH_WAV=$wav" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real offline speech-to-text then summary (no cloud)
+        shell: pwsh
+        run: |
+          dotnet test tests/MeetingAI.Core.Tests/MeetingAI.Core.Tests.csproj -c Release --filter "FullyQualifiedName~OfflinePipelineRealModel" --logger "trx;LogFileName=real-whisper.trx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$trx = Get-Content tests/MeetingAI.Core.Tests/TestResults/real-whisper.trx
+          $counter = $trx.TestRun.ResultSummary.Counters
+          if ($counter.passed -ne '1' -or $counter.failed -ne '0') { throw 'Real offline test did not pass exactly once' }
+      - name: Publish self-contained TEST EXE
+        shell: pwsh
+        run: |
+          dotnet publish src/MeetingAI.App/MeetingAI.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist/win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item dist/win-x64/MeetingAI.exe
+          if ($exe.Length -lt 10000000) { throw 'Unexpected EXE size' }
+          (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() + '  MeetingAI.exe' | Set-Content dist/win-x64/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-1.0.1-TEST-win-x64
+          path: |
+            MeetingAI/dist/win-x64/MeetingAI.exe
+            MeetingAI/dist/win-x64/SHA256SUMS.txt
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MeetingAI-TEST-results
+          path: MeetingAI/tests/MeetingAI.Core.Tests/TestResults/*.trx
+          if-no-files-found: warn

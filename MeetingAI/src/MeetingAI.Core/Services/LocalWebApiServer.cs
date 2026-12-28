@@ -1,0 +1,1368 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using MeetingAI.Core.Interfaces;
+using MeetingAI.Core.Models;
+
+namespace MeetingAI.Core.Services;
+
+public sealed class JobStatus
+{
+    public string JobId { get; set; } = string.Empty;
+    public string MeetingId { get; set; } = string.Empty;
+    public string Type { get; set; } = string.Empty; // transcribe | summarize | pipeline
+    public string State { get; set; } = "running"; // running | completed | failed | cancelled
+    public string Message { get; set; } = string.Empty;
+    public string? Error { get; set; }
+}
+
+public sealed class LocalWebApiServer : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private readonly SettingsStore _settingsStore;
+    private readonly MeetingRepository _repo;
+    private readonly IAudioRecorder _recorder;
+    private readonly LlmService _llm;
+    private readonly SttService _stt;
+    private readonly LocalWhisperManager _whisperManager;
+    private readonly IDesktopDialogService? _dialogs;
+    private readonly Func<string, (byte[] Bytes, string ContentType)?> _staticAssetResolver;
+
+    private static readonly HashSet<string> AllowedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm", ".mp4", ".wma", ".aac", ".opus"
+    };
+
+    private readonly HttpListener _listener = new();
+    private readonly CancellationTokenSource _cts = new();
+    private readonly ConcurrentDictionary<string, JobStatus> _jobs = new();
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _jobTokens = new();
+    private readonly ConcurrentDictionary<string, string> _activeJobByMeeting = new();
+    private readonly object _recordingFinalizeLock = new();
+    private readonly object _jobStartLock = new();
+    private Task? _listenTask;
+    private string? _activeRecordingMeetingTitle;
+    private string? _activeRecordingDetectedApp;
+    private string? _activeRecordingFilePath;
+
+    public int Port { get; }
+    public string BaseUrl => $"http://127.0.0.1:{Port}";
+    // Random per-process capability, never sent in a query string or written to disk.
+    private readonly string _sessionToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    public string LaunchUrl => BaseUrl + "/#session=" + _sessionToken;
+    private string SessionCookieName => $"MeetingAI_{Port}";
+    private bool ValidSession(string? candidate) => candidate?.Length == _sessionToken.Length &&
+        CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(candidate), Encoding.ASCII.GetBytes(_sessionToken));
+    private static bool IsMediaRead(string method, string path) => method == "GET" &&
+        path.StartsWith("/api/meetings/", StringComparison.Ordinal) &&
+        (path.EndsWith("/audio", StringComparison.Ordinal) || path.EndsWith("/export", StringComparison.Ordinal));
+
+    public LocalWebApiServer(
+        SettingsStore settingsStore,
+        MeetingRepository repo,
+        IAudioRecorder recorder,
+        LlmService llm,
+        SttService stt,
+        LocalWhisperManager whisperManager,
+        Func<string, (byte[] Bytes, string ContentType)?> staticAssetResolver,
+        IDesktopDialogService? dialogs = null,
+        int? preferredPort = null)
+    {
+        _settingsStore = settingsStore;
+        _repo = repo;
+        _recorder = recorder;
+        _llm = llm;
+        _stt = stt;
+        _whisperManager = whisperManager;
+        _staticAssetResolver = staticAssetResolver;
+        _dialogs = dialogs;
+
+        Port = preferredPort ?? GetFreeTcpPort();
+        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+    }
+
+    public void Start()
+    {
+        _listener.Start();
+        _listenTask = Task.Run(() => ListenLoopAsync(_cts.Token));
+    }
+
+    private async Task ListenLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && _listener.IsListening)
+        {
+            HttpListenerContext ctx;
+            try
+            {
+                ctx = await _listener.GetContextAsync();
+            }
+            catch (HttpListenerException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
+            _ = Task.Run(() => HandleRequestAsync(ctx), ct);
+        }
+    }
+
+    private bool IsAllowedLocalRequest(HttpListenerRequest req)
+    {
+        // Guard against DNS rebinding and cross-site requests from external web tabs
+        var host = req.UserHostName ?? string.Empty;
+        if (!string.Equals(host, $"127.0.0.1:{Port}", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(host, $"localhost:{Port}", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var origin = req.Headers["Origin"];
+        if (!string.IsNullOrWhiteSpace(origin))
+        {
+            if (!string.Equals(origin, BaseUrl, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(origin, $"http://localhost:{Port}", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private async Task HandleRequestAsync(HttpListenerContext ctx)
+    {
+        var req = ctx.Request;
+        var res = ctx.Response;
+        res.Headers.Add("Cache-Control", "no-store");
+        res.Headers.Add("Referrer-Policy", "no-referrer");
+        res.Headers.Add("X-Content-Type-Options", "nosniff");
+        res.Headers.Add("X-Frame-Options", "DENY");
+
+        try
+        {
+            if (!IsAllowedLocalRequest(req))
+            {
+                await WriteErrorAsync(res, 403, "Yêu cầu từ nguồn bên ngoài bị từ chối vì lý do bảo mật.");
+                return;
+            }
+
+            var path = req.Url?.AbsolutePath ?? "/";
+            var method = req.HttpMethod.ToUpperInvariant();
+
+            if (!path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            {
+                ServeStaticAsset(path, res);
+                return;
+            }
+
+            // Browser requests from other origins, including other loopback ports, cannot use a session.
+            var fetchSite = req.Headers["Sec-Fetch-Site"];
+            if (!string.IsNullOrEmpty(fetchSite) && fetchSite != "same-origin" && fetchSite != "none")
+            {
+                await WriteErrorAsync(res, 403, "Yêu cầu ngoài phiên MeetingAI bị từ chối.");
+                return;
+            }
+            var authorized = ValidSession(req.Headers["X-MeetingAI-Session"]);
+            if (method == "POST" && path == "/api/session")
+            {
+                if (!authorized) { await WriteErrorAsync(res, 401, "Phiên MeetingAI không hợp lệ."); return; }
+                // Media elements/downloads cannot attach a request header. Only those GET routes accept this cookie.
+                res.Headers.Add("Set-Cookie", $"{SessionCookieName}={_sessionToken}; Path=/api/meetings/; HttpOnly; SameSite=Strict");
+                await WriteJsonAsync(res, new { ok = true });
+                return;
+            }
+            if (!authorized && !(IsMediaRead(method, path) && ValidSession(req.Cookies[SessionCookieName]?.Value)))
+            {
+                await WriteErrorAsync(res, 401, "Mở MeetingAI từ ứng dụng để xác thực phiên.");
+                return;
+            }
+
+            // API routing
+            if (method == "GET" && path == "/api/bootstrap")
+            {
+                var settings = _settingsStore.GetSnapshot();
+                await WriteJsonAsync(res, new
+                {
+                    settings,
+                    templates = SummaryTemplates.All,
+                    providers = Enum.GetValues<LlmProviderType>().Select(p => new
+                    {
+                        id = p.ToString(),
+                        name = ProviderConfig.GetDisplayName(p),
+                        defaultBaseUrl = ProviderConfig.GetDefaultBaseUrl(p),
+                        defaultModel = ProviderConfig.GetDefaultModel(p),
+                        isLocal = ProviderConfig.IsLocalProvider(p)
+                    }),
+                    outputDevices = _recorder.GetOutputDevices(),
+                    inputDevices = _recorder.GetInputDevices(),
+                    detectedMeetingApp = _recorder.DetectActiveMeetingApp(),
+                    recorderStatus = _recorder.GetStatus(),
+                    whisperModels = _whisperManager.GetCatalog(),
+                    whisperDownload = _whisperManager.GetDownloadProgress(),
+                    meetings = _repo.ListAll(),
+                    recordingsDir = _repo.RecordingsDirectory,
+                    modelsDir = _whisperManager.ModelsDirectory
+                });
+                return;
+            }
+
+            if (method == "GET" && path == "/api/settings")
+            {
+                await WriteJsonAsync(res, _settingsStore.GetSnapshot());
+                return;
+            }
+
+            if (method == "POST" && path == "/api/settings")
+            {
+                var incoming = await ReadJsonAsync<AppSettings>(req);
+                if (incoming == null)
+                {
+                    await WriteErrorAsync(res, 400, "Dữ liệu cài đặt không hợp lệ.");
+                    return;
+                }
+                _settingsStore.Save(incoming);
+                await WriteJsonAsync(res, new { ok = true, settings = _settingsStore.GetSnapshot() });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/models/load")
+            {
+                var body = await ReadJsonAsync<LoadModelsRequest>(req);
+                if (body == null)
+                {
+                    await WriteErrorAsync(res, 400, "Thiếu thông tin nhà cung cấp AI.");
+                    return;
+                }
+
+                var cfg = new ProviderConfig
+                {
+                    Provider = body.Provider,
+                    ApiKey = body.ApiKey ?? string.Empty,
+                    BaseUrl = body.BaseUrl ?? string.Empty
+                };
+
+                var models = await _llm.LoadModelsAsync(cfg, _cts.Token);
+
+                string selectedModel = string.Empty;
+                _settingsStore.Update(settings =>
+                {
+                    var storedCfg = settings.GetProviderConfig(body.Provider);
+                    if (!string.IsNullOrWhiteSpace(body.ApiKey)) storedCfg.ApiKey = body.ApiKey;
+                    if (!string.IsNullOrWhiteSpace(body.BaseUrl)) storedCfg.BaseUrl = body.BaseUrl;
+                    storedCfg.CachedModels = models;
+                    if (models.Count > 0 && !models.Any(m => string.Equals(m.Id, storedCfg.SelectedModel, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        storedCfg.SelectedModel = models[0].Id;
+                    }
+                    selectedModel = storedCfg.SelectedModel;
+                });
+
+                await WriteJsonAsync(res, new
+                {
+                    ok = true,
+                    count = models.Count,
+                    models,
+                    selectedModel,
+                    message = $"Đã tải thành công {models.Count} model từ {ProviderConfig.GetDisplayName(body.Provider)}."
+                });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/models/test")
+            {
+                var body = await ReadJsonAsync<LoadModelsRequest>(req);
+                if (body == null)
+                {
+                    await WriteErrorAsync(res, 400, "Thiếu thông tin kiểm tra.");
+                    return;
+                }
+
+                var cfg = new ProviderConfig
+                {
+                    Provider = body.Provider,
+                    ApiKey = body.ApiKey ?? string.Empty,
+                    BaseUrl = body.BaseUrl ?? string.Empty
+                };
+
+                var (ok, message, models) = await _llm.TestConnectionAsync(cfg, _cts.Token);
+                await WriteJsonAsync(res, new { ok, message, count = models.Count, models });
+                return;
+            }
+
+            // Whisper Offline Model Management
+            if (method == "GET" && path == "/api/whisper/models")
+            {
+                await WriteJsonAsync(res, new
+                {
+                    models = _whisperManager.GetCatalog(),
+                    download = _whisperManager.GetDownloadProgress(),
+                    modelsDir = _whisperManager.ModelsDirectory
+                });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/whisper/download")
+            {
+                var body = await ReadJsonAsync<WhisperDownloadRequest>(req);
+                if (body == null || string.IsNullOrWhiteSpace(body.ModelId))
+                {
+                    await WriteErrorAsync(res, 400, "Thiếu modelId.");
+                    return;
+                }
+
+                var dlProgress = _whisperManager.BeginDownload(body.ModelId, filePath =>
+                {
+                    _settingsStore.Update(s => s.LocalWhisperModelPath = filePath);
+                });
+
+                await WriteJsonAsync(res, new { ok = true, download = dlProgress });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/whisper/cancel")
+            {
+                _whisperManager.CancelDownload();
+                await WriteJsonAsync(res, new { ok = true });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/whisper/delete")
+            {
+                var body = await ReadJsonAsync<WhisperDownloadRequest>(req);
+                if (body == null || string.IsNullOrWhiteSpace(body.ModelId))
+                {
+                    await WriteErrorAsync(res, 400, "Thiếu modelId.");
+                    return;
+                }
+
+                var catalogBefore = _whisperManager.GetCatalog();
+                var target = catalogBefore.FirstOrDefault(m => string.Equals(m.Id, body.ModelId, StringComparison.OrdinalIgnoreCase));
+                var deleted = _whisperManager.DeleteModel(body.ModelId);
+
+                if (deleted && target?.LocalPath != null)
+                {
+                    _settingsStore.Update(s =>
+                    {
+                        if (string.Equals(s.LocalWhisperModelPath, target.LocalPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            s.LocalWhisperModelPath = string.Empty;
+                        }
+                    });
+                }
+
+                await WriteJsonAsync(res, new { ok = deleted, models = _whisperManager.GetCatalog() });
+                return;
+            }
+
+            if (method == "GET" && path == "/api/whisper/progress")
+            {
+                await WriteJsonAsync(res, new
+                {
+                    download = _whisperManager.GetDownloadProgress(),
+                    models = _whisperManager.GetCatalog()
+                });
+                return;
+            }
+
+            // Audio Recorder endpoints
+            if (method == "GET" && path == "/api/recorder/devices")
+            {
+                await WriteJsonAsync(res, new
+                {
+                    outputDevices = _recorder.GetOutputDevices(),
+                    inputDevices = _recorder.GetInputDevices(),
+                    detectedMeetingApp = _recorder.DetectActiveMeetingApp()
+                });
+                return;
+            }
+
+            if (method == "GET" && path == "/api/recorder/status")
+            {
+                var status = _recorder.GetStatus();
+                if (!status.IsRecording)
+                {
+                    status.DetectedMeetingApp = _recorder.DetectActiveMeetingApp();
+                }
+                await WriteJsonAsync(res, status);
+                return;
+            }
+
+            if (method == "POST" && path == "/api/recorder/gains")
+            {
+                var body = await ReadJsonAsync<GainUpdateRequest>(req);
+                if (body != null)
+                {
+                    _recorder.UpdateGains(body.SystemGain, body.MicGain);
+                }
+                await WriteJsonAsync(res, new { ok = true });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/recorder/start")
+            {
+                var body = await ReadJsonAsync<StartRecordingRequest>(req) ?? new StartRecordingRequest();
+                RecordingMode mode = RecordingMode.Both;
+                string? outDev = null;
+                string? micDev = null;
+                float sysGain = 1.0f;
+                float micGain = 1.15f;
+
+                // Atomically persist Studio audio preferences so users don't lose device/gain selection on restart
+                _settingsStore.Update(settings =>
+                {
+                    mode = body.Mode ?? settings.RecordingMode;
+                    outDev = body.OutputDeviceId ?? settings.SelectedOutputDeviceId;
+                    micDev = body.MicDeviceId ?? settings.SelectedMicDeviceId;
+                    sysGain = body.SystemGain ?? settings.SystemGain;
+                    micGain = body.MicGain ?? settings.MicGain;
+
+                    settings.RecordingMode = mode;
+                    settings.SelectedOutputDeviceId = outDev;
+                    settings.SelectedMicDeviceId = micDev;
+                    settings.SystemGain = sysGain;
+                    settings.MicGain = micGain;
+                });
+
+                var detectedApp = _recorder.DetectActiveMeetingApp();
+                var title = !string.IsNullOrWhiteSpace(body.Title)
+                    ? body.Title.Trim()
+                    : $"{(string.IsNullOrWhiteSpace(detectedApp) ? "Cuộc họp" : detectedApp)} - {DateTime.Now:dd/MM HH:mm}";
+
+                bool started = false;
+                RecordingStatusSnapshot? status = null;
+                string? activeApp = null;
+                lock (_recordingFinalizeLock)
+                {
+                    if (!_recorder.IsRecording && string.IsNullOrWhiteSpace(_activeRecordingFilePath))
+                    {
+                        var wavPath = _repo.CreateRecordingFilePath("meeting");
+                        _recorder.StartRecording(wavPath, mode, outDev, micDev, sysGain, micGain);
+                        AppLogger.Info($"Started recording mode={mode}");
+                        _activeRecordingMeetingTitle = title;
+                        _activeRecordingDetectedApp = string.IsNullOrWhiteSpace(detectedApp) ? "Ghi âm trực tiếp" : detectedApp;
+                        _activeRecordingFilePath = wavPath;
+                        activeApp = _activeRecordingDetectedApp;
+                        status = _recorder.GetStatus();
+                        started = true;
+                    }
+                }
+                if (!started)
+                {
+                    await WriteErrorAsync(res, 409, "Đang ghi âm hoặc còn bản ghi chưa được lưu. Hãy dừng và lưu trước.");
+                    return;
+                }
+
+                await WriteJsonAsync(res, new { ok = true, title, detectedApp = activeApp, status });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/recorder/pause")
+            {
+                _recorder.PauseRecording();
+                await WriteJsonAsync(res, new { ok = true, status = _recorder.GetStatus() });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/recorder/resume")
+            {
+                _recorder.ResumeRecording();
+                await WriteJsonAsync(res, new { ok = true, status = _recorder.GetStatus() });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/recorder/stop")
+            {
+                var meeting = FinalizeActiveRecordingIfAny();
+                string? silentWarning = null;
+                if (meeting != null && !string.IsNullOrWhiteSpace(meeting.AudioFilePath) && File.Exists(meeting.AudioFilePath))
+                {
+                    if (meeting.DurationSeconds < 1.0)
+                    {
+                        silentWarning = "Bản ghi âm rất ngắn (< 1 giây).";
+                    }
+                    else if (meeting.AudioFilePath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) &&
+                             WavUtils.IsLikelySilentWav(meeting.AudioFilePath))
+                    {
+                        silentWarning = "Cảnh báo: Bản ghi âm gần như im lặng! Hãy kiểm tra xem thiết bị Loa / Tai nghe & Micro bạn chọn có trùng với thiết bị đang dùng trong Microsoft Teams / Zoom không.";
+                    }
+                }
+                await WriteJsonAsync(res, new { ok = true, meeting, silentWarning });
+                return;
+            }
+
+            // Native Windows Dialogs
+            if (method == "POST" && path == "/api/dialogs/pick-audio")
+            {
+                if (_dialogs == null)
+                {
+                    await WriteErrorAsync(res, 501, "Hộp thoại chọn file hệ thống không khả dụng.");
+                    return;
+                }
+                var picked = _dialogs.PickAudioFile();
+                if (string.IsNullOrWhiteSpace(picked) || !File.Exists(picked))
+                {
+                    await WriteJsonAsync(res, new { ok = false, cancelled = true });
+                    return;
+                }
+
+                var imported = ImportAudioFileToMeeting(picked);
+                await WriteJsonAsync(res, new { ok = true, meeting = imported });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/dialogs/pick-whisper-model")
+            {
+                if (_dialogs == null)
+                {
+                    await WriteErrorAsync(res, 501, "Hộp thoại chọn file hệ thống không khả dụng.");
+                    return;
+                }
+                var picked = _dialogs.PickWhisperModelFile();
+                if (string.IsNullOrWhiteSpace(picked) || !File.Exists(picked))
+                {
+                    await WriteJsonAsync(res, new { ok = false, cancelled = true });
+                    return;
+                }
+
+                _settingsStore.Update(settings => settings.LocalWhisperModelPath = picked);
+                await WriteJsonAsync(res, new { ok = true, path = picked });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/dialogs/open-recordings")
+            {
+                _dialogs?.OpenFolderInExplorer(_repo.RecordingsDirectory);
+                await WriteJsonAsync(res, new { ok = true, path = _repo.RecordingsDirectory });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/dialogs/open-logs")
+            {
+                _dialogs?.OpenFolderInExplorer(AppLogger.LogsDirectory);
+                await WriteJsonAsync(res, new { ok = true, path = AppLogger.LogsDirectory });
+                return;
+            }
+
+            // Meetings CRUD
+            if (method == "GET" && path == "/api/meetings")
+            {
+                var q = req.QueryString["q"];
+                await WriteJsonAsync(res, _repo.ListAll(q));
+                return;
+            }
+
+            if (method == "POST" && path == "/api/meetings/import-upload")
+            {
+                const long maxUploadBytes = 1024L * 1024 * 1024; // 1 GB safety limit
+                if (req.ContentLength64 > maxUploadBytes)
+                {
+                    await WriteErrorAsync(res, 413, "File tải lên vượt quá giới hạn tối đa 1 GB.");
+                    return;
+                }
+
+                var fileName = req.Headers["X-File-Name"];
+                if (string.IsNullOrWhiteSpace(fileName)) fileName = $"imported_{DateTime.Now:yyyyMMdd_HHmmss}.wav";
+                fileName = Path.GetFileName(Uri.UnescapeDataString(fileName));
+                var ext = Path.GetExtension(fileName);
+                if (string.IsNullOrWhiteSpace(ext)) ext = ".wav";
+                if (!AllowedAudioExtensions.Contains(ext))
+                {
+                    await WriteErrorAsync(res, 400, $"Định dạng file '{ext}' không được hỗ trợ. Hỗ trợ: WAV, MP3, M4A, OGG, FLAC, WEBM, MP4, WMA, AAC.");
+                    return;
+                }
+
+                var destPath = Path.Combine(_repo.RecordingsDirectory, $"import_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
+                long written = 0;
+                var copyBuf = new byte[81920];
+                MeetingRecord meeting;
+                var committed = false;
+                try
+                {
+                    await using (var fs = new FileStream(destPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        int read;
+                        while ((read = await req.InputStream.ReadAsync(copyBuf, _cts.Token)) > 0)
+                        {
+                            written += read;
+                            if (written > maxUploadBytes)
+                            {
+                                await WriteErrorAsync(res, 413, "File tải lên vượt quá giới hạn tối đa 1 GB.");
+                                return;
+                            }
+                            await fs.WriteAsync(copyBuf.AsMemory(0, read), _cts.Token);
+                        }
+                    }
+                    if (written == 0 || (req.ContentLength64 >= 0 && written != req.ContentLength64))
+                    {
+                        await WriteErrorAsync(res, 400, "File ghi âm rỗng hoặc tải lên chưa đầy đủ.");
+                        return;
+                    }
+                    var duration = _recorder.GetAudioDurationSeconds(destPath);
+                    if (duration <= 0 && ext.Equals(".wav", StringComparison.OrdinalIgnoreCase))
+                        duration = WavUtils.GetDurationSeconds(destPath);
+                    if (!double.IsFinite(duration) || duration <= 0)
+                    {
+                        await WriteErrorAsync(res, 400, "Không đọc được thời lượng file ghi âm.");
+                        return;
+                    }
+                    meeting = new MeetingRecord
+                    {
+                        Title = Path.GetFileNameWithoutExtension(fileName),
+                        DetectedApp = "File ghi âm tải lên",
+                        AudioFilePath = destPath,
+                        DurationSeconds = duration,
+                        Status = MeetingStatus.Recorded,
+                        TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
+                    };
+                    _repo.Save(meeting);
+                    committed = true;
+                }
+                finally
+                {
+                    if (!committed) try { File.Delete(destPath); } catch { }
+                }
+                await WriteJsonAsync(res, new { ok = true, meeting });
+                return;
+            }
+
+            if (method == "POST" && path == "/api/meetings/create-text")
+            {
+                var body = await ReadJsonAsync<CreateTextMeetingRequest>(req);
+                if (body == null || string.IsNullOrWhiteSpace(body.Transcript))
+                {
+                    await WriteErrorAsync(res, 400, "Vui lòng dán nội dung văn bản cuộc họp.");
+                    return;
+                }
+
+                var trimmed = body.Transcript.Trim();
+                var meeting = new MeetingRecord
+                {
+                    Title = string.IsNullOrWhiteSpace(body.Title) ? $"Văn bản họp - {DateTime.Now:dd/MM HH:mm}" : body.Title.Trim(),
+                    DetectedApp = "Dán văn bản / Transcript",
+                    FullTranscript = trimmed,
+                    Segments = SttService.ParseEditedTranscriptToSegments(trimmed),
+                    Status = MeetingStatus.Transcribed,
+                    TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
+                };
+                _repo.Save(meeting);
+                await WriteJsonAsync(res, new { ok = true, meeting });
+                return;
+            }
+
+            // Jobs status & cancellation
+            if (path.StartsWith("/api/jobs/", StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = path["/api/jobs/".Length..].Trim('/');
+                var jParts = rest.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (jParts.Length == 0)
+                {
+                    await WriteErrorAsync(res, 404, "Thiếu mã tiến trình.");
+                    return;
+                }
+                var jobId = jParts[0];
+                var jAction = jParts.Length > 1 ? jParts[1].ToLowerInvariant() : string.Empty;
+
+                if (method == "POST" && jAction == "cancel")
+                {
+                    if (_jobTokens.TryGetValue(jobId, out var jCts))
+                    {
+                        jCts.Cancel();
+                        if (_jobs.TryGetValue(jobId, out var j))
+                        {
+                            j.Message = "Đang hủy tiến trình...";
+                        }
+                        await WriteJsonAsync(res, new { ok = true });
+                    }
+                    else
+                    {
+                        await WriteJsonAsync(res, new { ok = false, message = "Tiến trình đã kết thúc." });
+                    }
+                    return;
+                }
+
+                if (_jobs.TryGetValue(jobId, out var job))
+                {
+                    var meeting = _repo.GetById(job.MeetingId);
+                    await WriteJsonAsync(res, new { job, meeting });
+                }
+                else
+                {
+                    await WriteErrorAsync(res, 404, "Không tìm thấy tiến trình.");
+                }
+                return;
+            }
+
+            // /api/meetings/{id}...
+            if (path.StartsWith("/api/meetings/", StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = path["/api/meetings/".Length..].Trim('/');
+                var parts = rest.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0)
+                {
+                    await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp.");
+                    return;
+                }
+
+                var meetingId = Uri.UnescapeDataString(parts[0]);
+                var action = parts.Length > 1 ? parts[1].ToLowerInvariant() : string.Empty;
+
+                if (string.IsNullOrEmpty(action))
+                {
+                    if (method == "GET")
+                    {
+                        var m = _repo.GetById(meetingId);
+                        if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                        await WriteJsonAsync(res, m);
+                        return;
+                    }
+                    if (method == "PUT")
+                    {
+                        var update = await ReadJsonAsync<UpdateMeetingRequest>(req);
+                        var updated = _repo.Update(meetingId, existing =>
+                        {
+                            if (update == null) return;
+                            if (update.Title != null) existing.Title = update.Title;
+                            if (update.FullTranscript != null)
+                            {
+                                existing.FullTranscript = update.FullTranscript;
+                                existing.Segments = SttService.ParseEditedTranscriptToSegments(update.FullTranscript, existing.DurationSeconds);
+                            }
+                            if (update.SummaryMarkdown != null) existing.SummaryMarkdown = update.SummaryMarkdown;
+                            if (update.Notes != null) existing.Notes = update.Notes;
+                        });
+                        if (updated == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                        await WriteJsonAsync(res, new { ok = true, meeting = updated });
+                        return;
+                    }
+                    if (method == "DELETE")
+                    {
+                        // Cancel any running AI job for this meeting before deleting
+                        if (_activeJobByMeeting.TryGetValue(meetingId, out var activeJobId) &&
+                            _jobTokens.TryGetValue(activeJobId, out var activeCts))
+                        {
+                            try { activeCts.Cancel(); } catch { }
+                        }
+                        var deleted = _repo.Delete(meetingId);
+                        await WriteJsonAsync(res, new { ok = deleted });
+                        return;
+                    }
+                }
+                else if (action == "active-job" && method == "GET")
+                {
+                    if (_activeJobByMeeting.TryGetValue(meetingId, out var activeJobId) &&
+                        _jobs.TryGetValue(activeJobId, out var activeJob) &&
+                        activeJob.State == "running")
+                    {
+                        await WriteJsonAsync(res, new { active = true, job = activeJob });
+                    }
+                    else
+                    {
+                        await WriteJsonAsync(res, new { active = false, job = (JobStatus?)null });
+                    }
+                    return;
+                }
+                else if (action == "audio" && method == "GET")
+                {
+                    var m = _repo.GetById(meetingId);
+                    if (m == null || string.IsNullOrWhiteSpace(m.AudioFilePath) || !File.Exists(m.AudioFilePath))
+                    {
+                        res.StatusCode = 404;
+                        res.Close();
+                        return;
+                    }
+                    await StreamAudioWithRangeAsync(req, res, m.AudioFilePath);
+                    return;
+                }
+                else if ((action == "transcribe" || action == "summarize" || action == "pipeline") && method == "POST")
+                {
+                    var m = _repo.GetById(meetingId);
+                    if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+
+                    var body = await ReadJsonAsync<AiActionRequest>(req) ?? new AiActionRequest();
+                    var chosenProvider = body.Provider ?? _settingsStore.GetSnapshot().ActiveLlmProvider;
+                    // Local summary of a recording is a full speech-to-text + summary flow.
+                    // An existing transcript is retained; a text-only meeting never invokes STT.
+                    if (action == "summarize" && chosenProvider == LlmProviderType.OfflineBuiltIn &&
+                        string.IsNullOrWhiteSpace(m.FullTranscript) && !string.IsNullOrWhiteSpace(m.AudioFilePath))
+                        action = "pipeline";
+                    var (job, alreadyRunning) = StartOrGetBackgroundAiJob(m.Id, action, body);
+                    await WriteJsonAsync(res, new { ok = true, job, alreadyRunning });
+                    return;
+                }
+                else if (action == "chat" && method == "DELETE")
+                {
+                    var updated = _repo.Update(meetingId, m => m.ChatHistory.Clear());
+                    if (updated == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                    await WriteJsonAsync(res, new { ok = true, meeting = updated });
+                    return;
+                }
+                else if (action == "chat" && method == "POST")
+                {
+                    var m = _repo.GetById(meetingId);
+                    if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                    var body = await ReadJsonAsync<ChatRequest>(req);
+                    if (body == null || string.IsNullOrWhiteSpace(body.Question))
+                    {
+                        await WriteErrorAsync(res, 400, "Vui lòng nhập câu hỏi.");
+                        return;
+                    }
+
+                    var settings = _settingsStore.GetSnapshot();
+                    var provider = body.Provider ?? settings.ActiveLlmProvider;
+                    var cfg = settings.GetProviderConfig(provider);
+                    if (!string.IsNullOrWhiteSpace(body.Model)) cfg.SelectedModel = body.Model;
+
+                    var question = body.Question.Trim();
+                    var answer = await _llm.ChatAboutMeetingAsync(cfg, m, question, settings.Temperature, _cts.Token);
+                    var updated = _repo.Update(meetingId, rec =>
+                    {
+                        rec.ChatHistory.Add(new MeetingChatMessage { Role = "user", Content = question, Timestamp = DateTimeOffset.Now });
+                        rec.ChatHistory.Add(new MeetingChatMessage { Role = "assistant", Content = answer, Timestamp = DateTimeOffset.Now });
+                    }) ?? m;
+
+                    await WriteJsonAsync(res, new { ok = true, answer, meeting = updated });
+                    return;
+                }
+                else if (action == "export-save" && method == "POST")
+                {
+                    var m = _repo.GetById(meetingId);
+                    if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                    if (_dialogs == null)
+                    {
+                        await WriteErrorAsync(res, 501, "Hộp thoại lưu file không khả dụng.");
+                        return;
+                    }
+                    var body = await ReadJsonAsync<ExportSaveRequest>(req) ?? new ExportSaveRequest();
+                    var fmt = body.Format ?? "md";
+                    var (content, _, ext) = ExportService.Export(m, fmt);
+                    var safeTitle = string.Concat(m.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                    if (string.IsNullOrWhiteSpace(safeTitle)) safeTitle = m.Id;
+                    var filter = fmt.ToLowerInvariant() switch
+                    {
+                        "doc" => "Microsoft Word (*.doc)|*.doc|All files (*.*)|*.*",
+                        "html" => "HTML Web Page (*.html)|*.html|All files (*.*)|*.*",
+                        "txt" => "Plain Text (*.txt)|*.txt|All files (*.*)|*.*",
+                        "srt" => "SubRip Subtitle (*.srt)|*.srt|All files (*.*)|*.*",
+                        _ => "Markdown (*.md)|*.md|All files (*.*)|*.*"
+                    };
+
+                    var targetPath = _dialogs.PickSaveFile(safeTitle + ext, filter);
+                    if (string.IsNullOrWhiteSpace(targetPath))
+                    {
+                        await WriteJsonAsync(res, new { ok = false, cancelled = true });
+                        return;
+                    }
+
+                    await File.WriteAllTextAsync(targetPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                    await WriteJsonAsync(res, new { ok = true, path = targetPath });
+                    return;
+                }
+                else if (action == "export" && method == "GET")
+                {
+                    var m = _repo.GetById(meetingId);
+                    if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
+                    var format = req.QueryString["format"] ?? "md";
+                    var (content, contentType, ext) = ExportService.Export(m, format);
+                    var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(content);
+                    var safeTitle = string.Concat(m.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                    if (string.IsNullOrWhiteSpace(safeTitle)) safeTitle = m.Id;
+                    var asciiFallback = string.Concat(safeTitle.Select(c => c >= 32 && c < 127 && c != '"' && c != '\\' ? c : '_')).Trim('_');
+                    if (string.IsNullOrWhiteSpace(asciiFallback)) asciiFallback = m.Id;
+
+                    res.ContentType = contentType;
+                    res.Headers.Add("Content-Disposition", $"attachment; filename=\"{asciiFallback + ext}\"; filename*=UTF-8''{Uri.EscapeDataString(safeTitle + ext)}");
+                    res.ContentLength64 = bytes.Length;
+                    await res.OutputStream.WriteAsync(bytes, _cts.Token);
+                    res.Close();
+                    return;
+                }
+            }
+
+            await WriteErrorAsync(res, 404, $"Không tìm thấy endpoint {method} {path}");
+        }
+        catch (RequestTooLargeException)
+        {
+            try { await WriteErrorAsync(res, 413, "Dữ liệu văn bản vượt quá 32 MB."); } catch { }
+        }
+        catch (JsonException)
+        {
+            try { await WriteErrorAsync(res, 400, "Dữ liệu JSON không hợp lệ."); } catch { }
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await WriteErrorAsync(res, 500, ex.Message);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Thread-safely stops any active recording and persists it into MeetingRepository.
+    /// Called by both POST /api/recorder/stop and graceful Windows app shutdown so recordings are never lost.
+    /// </summary>
+    public MeetingRecord? FinalizeActiveRecordingIfAny()
+    {
+        lock (_recordingFinalizeLock)
+        {
+            if (!_recorder.IsRecording && string.IsNullOrWhiteSpace(_activeRecordingFilePath))
+                return null;
+
+            var snap = _recorder.StopRecording();
+            var wavPath = snap.ActiveFilePath ?? _activeRecordingFilePath;
+            var duration = snap.ElapsedSeconds;
+            if (duration <= 0 && !string.IsNullOrWhiteSpace(wavPath) && File.Exists(wavPath))
+            {
+                duration = _recorder.GetAudioDurationSeconds(wavPath);
+            }
+
+            MeetingRecord? meeting = null;
+            if (!string.IsNullOrWhiteSpace(wavPath) && File.Exists(wavPath))
+            {
+                meeting = new MeetingRecord
+                {
+                    Title = _activeRecordingMeetingTitle ?? $"Cuộc họp {DateTime.Now:dd/MM/yyyy HH:mm}",
+                    DetectedApp = _activeRecordingDetectedApp ?? "Ghi âm trực tiếp",
+                    AudioFilePath = wavPath,
+                    DurationSeconds = duration,
+                    Status = MeetingStatus.Recorded,
+                    TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
+                };
+                _repo.Save(meeting);
+            }
+
+            _activeRecordingMeetingTitle = null;
+            _activeRecordingDetectedApp = null;
+            _activeRecordingFilePath = null;
+            return meeting;
+        }
+    }
+
+    private MeetingRecord ImportAudioFileToMeeting(string sourcePath)
+    {
+        var ext = Path.GetExtension(sourcePath);
+        var destPath = Path.Combine(_repo.RecordingsDirectory, $"import_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
+        File.Copy(sourcePath, destPath, overwrite: true);
+
+        double duration = _recorder.GetAudioDurationSeconds(destPath);
+        if (duration <= 0 && ext.Equals(".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            duration = WavUtils.GetDurationSeconds(destPath);
+        }
+
+        var meeting = new MeetingRecord
+        {
+            Title = Path.GetFileNameWithoutExtension(sourcePath),
+            DetectedApp = "Nhập file âm thanh",
+            AudioFilePath = destPath,
+            DurationSeconds = duration,
+            Status = MeetingStatus.Recorded,
+            TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
+        };
+        return _repo.Save(meeting);
+    }
+
+    private (JobStatus Job, bool AlreadyRunning) StartOrGetBackgroundAiJob(string meetingId, string action, AiActionRequest body)
+    {
+        lock (_jobStartLock)
+        {
+        // Prevent duplicate simultaneous AI jobs on the same meeting
+        if (_activeJobByMeeting.TryGetValue(meetingId, out var existingJobId) &&
+            _jobs.TryGetValue(existingJobId, out var existingJob) &&
+            existingJob.State == "running")
+        {
+            return (existingJob, true);
+        }
+
+        // Prune old finished jobs so _jobs never grows unbounded in long-running sessions
+        if (_jobs.Count > 100)
+        {
+            foreach (var kv in _jobs)
+            {
+                if (kv.Value.State != "running")
+                    _jobs.TryRemove(kv.Key, out _);
+            }
+        }
+
+        var job = new JobStatus
+        {
+            JobId = Guid.NewGuid().ToString("N")[..10],
+            MeetingId = meetingId,
+            Type = action,
+            State = "running",
+            Message = action == "summarize" ? "Đang chuẩn bị tóm tắt cuộc họp..." : "Đang chuẩn bị chuyển giọng nói sang văn bản..."
+        };
+        var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _jobs[job.JobId] = job;
+        _jobTokens[job.JobId] = jobCts;
+        _activeJobByMeeting[meetingId] = job.JobId;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var ct = jobCts.Token;
+                var settings = _settingsStore.GetSnapshot();
+
+                if (action is "transcribe" or "pipeline")
+                {
+                    var snapshot = _repo.GetById(meetingId) ?? throw new InvalidOperationException("Không tìm thấy cuộc họp.");
+                    if (string.IsNullOrWhiteSpace(snapshot.AudioFilePath) || !File.Exists(snapshot.AudioFilePath))
+                        throw new InvalidOperationException("Cuộc họp này không có file ghi âm để chuyển sang văn bản.");
+
+                    var audioPath = snapshot.AudioFilePath;
+                    _repo.Update(meetingId, m =>
+                    {
+                        m.Status = MeetingStatus.Transcribing;
+                        m.LastError = null;
+                    });
+
+                    if (body.SttProvider.HasValue) settings.ActiveSttProvider = body.SttProvider.Value;
+                    if (action == "pipeline" && (body.Provider ?? settings.ActiveLlmProvider) == LlmProviderType.OfflineBuiltIn)
+                        settings.ActiveSttProvider = SttProviderType.LocalWhisper;
+                    if (settings.ActiveSttProvider == SttProviderType.LocalWhisper)
+                        settings.LocalWhisperModelPath = _whisperManager.ResolveInstalledModel(settings.LocalWhisperModelPath);
+                    if (!string.IsNullOrWhiteSpace(body.SttLanguage)) settings.SttLanguage = body.SttLanguage;
+
+                    var result = await _stt.TranscribeAsync(
+                        audioPath,
+                        settings,
+                        _recorder,
+                        msg => job.Message = msg,
+                        ct);
+
+                    if (string.IsNullOrWhiteSpace(result.FullText))
+                        throw new InvalidOperationException("Không nhận diện được lời nói. Kiểm tra file ghi âm hoặc ngôn ngữ; bản ghi gốc và biên bản cũ vẫn được giữ.");
+                    _repo.Update(meetingId, m =>
+                    {
+                        m.Segments = result.Segments;
+                        m.FullTranscript = result.FullText;
+                        m.SttEngineUsed = result.EngineDescription;
+                        m.TranscriptLanguage = result.Language;
+                        if (m.DurationSeconds <= 0 && result.Segments.Count > 0)
+                        {
+                            m.DurationSeconds = result.Segments.Max(s => s.EndSeconds);
+                        }
+                        m.Status = MeetingStatus.Transcribed;
+                    });
+                }
+
+                if (action is "summarize" or "pipeline")
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var snapshot = _repo.GetById(meetingId) ?? throw new InvalidOperationException("Không tìm thấy cuộc họp.");
+                    if (string.IsNullOrWhiteSpace(snapshot.FullTranscript))
+                        throw new InvalidOperationException("Chưa có văn bản cuộc họp (transcript) để tóm tắt.");
+
+                    var transcriptToSummarize = snapshot.FullTranscript;
+                    var provider = body.Provider ?? settings.ActiveLlmProvider;
+                    var cfg = settings.GetProviderConfig(provider);
+                    if (!string.IsNullOrWhiteSpace(body.Model)) cfg.SelectedModel = body.Model;
+                    var templateId = !string.IsNullOrWhiteSpace(body.TemplateId) ? body.TemplateId : settings.DefaultTemplateId;
+
+                    _repo.Update(meetingId, m =>
+                    {
+                        m.Status = MeetingStatus.Summarizing;
+                        m.LastError = null;
+                    });
+
+                    job.Message = $"Đang tóm tắt bằng {ProviderConfig.GetDisplayName(provider)} ({cfg.SelectedModel})...";
+
+                    var summary = await _llm.SummarizeMeetingAsync(
+                        cfg,
+                        transcriptToSummarize,
+                        templateId,
+                        settings.CustomSummaryPrompt,
+                        settings.SummaryLanguage,
+                        settings.Temperature,
+                        ct,
+                        msg => job.Message = msg);
+
+                    _repo.Update(meetingId, m =>
+                    {
+                        m.SummaryMarkdown = summary;
+                        m.SummaryTemplateId = templateId;
+                        m.SummaryProviderUsed = ProviderConfig.GetDisplayName(provider);
+                        m.SummaryModelUsed = cfg.SelectedModel;
+                        m.Status = MeetingStatus.Completed;
+                    });
+                }
+
+                job.State = "completed";
+                job.Message = "Hoàn thành!";
+            }
+            catch (OperationCanceledException)
+            {
+                job.State = "cancelled";
+                job.Message = "Đã hủy tiến trình theo yêu cầu.";
+
+                _repo.Update(meetingId, m =>
+                {
+                    if (m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing)
+                    {
+                        m.Status = !string.IsNullOrWhiteSpace(m.SummaryMarkdown)
+                            ? MeetingStatus.Completed
+                            : (!string.IsNullOrWhiteSpace(m.FullTranscript) ? MeetingStatus.Transcribed : MeetingStatus.Recorded);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                job.State = "failed";
+                job.Error = ex.Message;
+                job.Message = $"Lỗi: {ex.Message}";
+
+                _repo.Update(meetingId, m =>
+                {
+                    m.Status = MeetingStatus.Error;
+                    m.LastError = ex.Message;
+                });
+            }
+            finally
+            {
+                _activeJobByMeeting.TryRemove(new KeyValuePair<string, string>(meetingId, job.JobId));
+                if (_jobTokens.TryRemove(job.JobId, out var ctsToDispose))
+                {
+                    ctsToDispose.Dispose();
+                }
+            }
+        });
+
+        return (job, false);
+        }
+    }
+
+    private void ServeStaticAsset(string requestPath, HttpListenerResponse res)
+    {
+        var normalized = string.IsNullOrWhiteSpace(requestPath) || requestPath == "/"
+            ? "index.html"
+            : requestPath.TrimStart('/');
+
+        var asset = _staticAssetResolver(normalized);
+        if (asset == null)
+        {
+            res.StatusCode = 404;
+            var msg = Encoding.UTF8.GetBytes("Not found");
+            res.OutputStream.Write(msg, 0, msg.Length);
+            res.Close();
+            return;
+        }
+
+        res.StatusCode = 200;
+        res.ContentType = asset.Value.ContentType;
+        res.ContentLength64 = asset.Value.Bytes.Length;
+        res.OutputStream.Write(asset.Value.Bytes, 0, asset.Value.Bytes.Length);
+        res.Close();
+    }
+
+    private static async Task StreamAudioWithRangeAsync(HttpListenerRequest req, HttpListenerResponse res, string filePath)
+    {
+        var fileInfo = new FileInfo(filePath);
+        long totalLength = fileInfo.Length;
+        if (totalLength <= 0)
+        {
+            res.StatusCode = 204;
+            res.Close();
+            return;
+        }
+
+        var ext = Path.GetExtension(filePath).ToLowerInvariant();
+        res.ContentType = ext switch
+        {
+            ".wav" => "audio/wav",
+            ".mp3" => "audio/mpeg",
+            ".m4a" => "audio/mp4",
+            ".ogg" => "audio/ogg",
+            ".webm" => "audio/webm",
+            _ => "application/octet-stream"
+        };
+        res.Headers.Add("Accept-Ranges", "bytes");
+
+        long start = 0;
+        long end = totalLength - 1;
+        var rangeHeader = req.Headers["Range"];
+
+        if (!string.IsNullOrWhiteSpace(rangeHeader) && rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+        {
+            var rangeParts = rangeHeader["bytes=".Length..].Split('-');
+            if (long.TryParse(rangeParts[0], out var parsedStart))
+            {
+                if (parsedStart >= totalLength || parsedStart < 0)
+                {
+                    res.StatusCode = 416;
+                    res.Headers.Add("Content-Range", $"bytes */{totalLength}");
+                    res.Close();
+                    return;
+                }
+                start = parsedStart;
+            }
+            if (rangeParts.Length > 1 && long.TryParse(rangeParts[1], out var parsedEnd))
+            {
+                end = Math.Clamp(parsedEnd, start, totalLength - 1);
+            }
+            res.StatusCode = 206;
+            res.Headers.Add("Content-Range", $"bytes {start}-{end}/{totalLength}");
+        }
+        else
+        {
+            res.StatusCode = 200;
+        }
+
+        long lengthToSend = end - start + 1;
+        res.ContentLength64 = lengthToSend;
+
+        try
+        {
+            await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            fs.Position = start;
+            var buffer = new byte[65536];
+            long remaining = lengthToSend;
+            while (remaining > 0)
+            {
+                int toRead = (int)Math.Min(buffer.Length, remaining);
+                int read = await fs.ReadAsync(buffer.AsMemory(0, toRead));
+                if (read <= 0) break;
+                await res.OutputStream.WriteAsync(buffer.AsMemory(0, read));
+                remaining -= read;
+            }
+        }
+        catch (HttpListenerException) { /* Client aborted seek mid-stream */ }
+        catch (IOException) { /* Client closed socket */ }
+        finally
+        {
+            try { res.Close(); } catch { }
+        }
+    }
+
+    private sealed class RequestTooLargeException : Exception { }
+
+    private static async Task<T?> ReadJsonAsync<T>(HttpListenerRequest req)
+    {
+        const int maxBytes = 32 * 1024 * 1024;
+        if (req.ContentLength64 > maxBytes) throw new RequestTooLargeException();
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await req.InputStream.ReadAsync(chunk)) > 0)
+        {
+            if (buffer.Length + read > maxBytes) throw new RequestTooLargeException();
+            buffer.Write(chunk, 0, read);
+        }
+        var text = (req.ContentEncoding ?? Encoding.UTF8).GetString(buffer.ToArray()).TrimStart('\uFEFF');
+        if (string.IsNullOrWhiteSpace(text)) return default;
+        return JsonSerializer.Deserialize<T>(text, JsonOptions);
+    }
+
+    private static async Task WriteJsonAsync(HttpListenerResponse res, object data, int statusCode = 200)
+    {
+        var json = JsonSerializer.Serialize(data, JsonOptions);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        res.StatusCode = statusCode;
+        res.ContentType = "application/json; charset=utf-8";
+        res.ContentLength64 = bytes.Length;
+        await res.OutputStream.WriteAsync(bytes);
+        res.Close();
+    }
+
+    private static Task WriteErrorAsync(HttpListenerResponse res, int statusCode, string message)
+        => WriteJsonAsync(res, new { ok = false, error = message }, statusCode);
+
+    private static int GetFreeTcpPort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        foreach (var kv in _jobTokens)
+        {
+            try { kv.Value.Cancel(); kv.Value.Dispose(); } catch { }
+        }
+        _jobTokens.Clear();
+        try { _listener.Stop(); } catch { }
+        try { _listener.Close(); } catch { }
+        _cts.Dispose();
+    }
+
+    private sealed class LoadModelsRequest
+    {
+        public LlmProviderType Provider { get; set; }
+        public string? ApiKey { get; set; }
+        public string? BaseUrl { get; set; }
+    }
+
+    private sealed class WhisperDownloadRequest
+    {
+        public string ModelId { get; set; } = string.Empty;
+    }
+
+    private sealed class GainUpdateRequest
+    {
+        public float SystemGain { get; set; } = 1.0f;
+        public float MicGain { get; set; } = 1.15f;
+    }
+
+    private sealed class ExportSaveRequest
+    {
+        public string? Format { get; set; }
+    }
+
+    private sealed class StartRecordingRequest
+    {
+        public string? Title { get; set; }
+        public RecordingMode? Mode { get; set; }
+        public string? OutputDeviceId { get; set; }
+        public string? MicDeviceId { get; set; }
+        public float? SystemGain { get; set; }
+        public float? MicGain { get; set; }
+    }
+
+    private sealed class UpdateMeetingRequest
+    {
+        public string? Title { get; set; }
+        public string? FullTranscript { get; set; }
+        public string? SummaryMarkdown { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    private sealed class CreateTextMeetingRequest
+    {
+        public string? Title { get; set; }
+        public string? Transcript { get; set; }
+    }
+
+    private sealed class AiActionRequest
+    {
+        public LlmProviderType? Provider { get; set; }
+        public string? Model { get; set; }
+        public string? TemplateId { get; set; }
+        public SttProviderType? SttProvider { get; set; }
+        public string? SttLanguage { get; set; }
+    }
+
+    private sealed class ChatRequest
+    {
+        public string? Question { get; set; }
+        public LlmProviderType? Provider { get; set; }
+        public string? Model { get; set; }
+    }
+}

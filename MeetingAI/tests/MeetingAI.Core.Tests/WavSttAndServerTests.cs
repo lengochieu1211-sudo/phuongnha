@@ -1,0 +1,627 @@
+using System.Net;
+using System.Text;
+using MeetingAI.Core.Interfaces;
+using MeetingAI.Core.Models;
+using MeetingAI.Core.Services;
+using Xunit;
+
+namespace MeetingAI.Core.Tests;
+
+public sealed class WavSttAndServerTests : IDisposable
+{
+    private readonly string _tempRoot;
+
+    public WavSttAndServerTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), "MeetingAI_Tests_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }
+    }
+
+    private sealed class StubHttpHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _fn;
+        public StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) => _fn = fn;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(_fn(request));
+    }
+
+    private sealed class DummyRecorder : IAudioRecorder
+    {
+        public bool IsRecording => false;
+        public bool IsPaused => false;
+        public float LastSysGain { get; private set; }
+        public float LastMicGain { get; private set; }
+        public IReadOnlyList<AudioDeviceInfo> GetOutputDevices() => new List<AudioDeviceInfo> { new() { Id = "out1", Name = "Speakers", IsDefault = true, IsLoopback = true } };
+        public IReadOnlyList<AudioDeviceInfo> GetInputDevices() => new List<AudioDeviceInfo> { new() { Id = "in1", Name = "Mic", IsDefault = true } };
+        public string DetectActiveMeetingApp() => "Microsoft Teams";
+        public void StartRecording(string outputWavPath, RecordingMode mode, string? outputDeviceId, string? micDeviceId, float systemGain, float micGain) { }
+        public void UpdateGains(float systemGain, float micGain) { LastSysGain = systemGain; LastMicGain = micGain; }
+        public void PauseRecording() { }
+        public void ResumeRecording() { }
+        public RecordingStatusSnapshot StopRecording() => new();
+        public RecordingStatusSnapshot GetStatus() => new() { DetectedMeetingApp = "Microsoft Teams" };
+        public double GetAudioDurationSeconds(string filePath) => WavUtils.GetDurationSeconds(filePath);
+        public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error) { error = null; return false; }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void WavUtils_WritesReadsAndSplitsLongWavAccurately()
+    {
+        var wavPath = Path.Combine(_tempRoot, "sample_10s.wav");
+        var samples = new float[16000 * 10];
+        for (int i = 0; i < samples.Length; i++)
+            samples[i] = MathF.Sin(2f * MathF.PI * 440f * i / 16000f) * 0.3f;
+
+        WavUtils.Write16kMonoPcmWav(wavPath, samples);
+        var header = WavUtils.ReadHeader(wavPath);
+        Assert.NotNull(header);
+        Assert.Equal(16000, header!.SampleRate);
+        Assert.Equal(1, header.Channels);
+        Assert.Equal(16, header.BitsPerSample);
+        Assert.InRange(header.DurationSeconds, 9.95, 10.05);
+
+        var chunkDir = Path.Combine(_tempRoot, "chunks");
+        var chunks = WavUtils.SplitWavIntoChunks(wavPath, chunkDir, maxChunkBytes: 100_000);
+        Assert.True(chunks.Count >= 3);
+        Assert.Equal(0, chunks[0].StartOffsetSeconds);
+        Assert.True(chunks[1].StartOffsetSeconds > 2.5);
+        Assert.InRange(chunks.Sum(c => c.DurationSeconds), 9.95, 10.05);
+    }
+
+    [Fact]
+    public void WavUtils_StreamingResample48kStereoTo16kMono_PreservesExactDuration()
+    {
+        var srcPath = Path.Combine(_tempRoot, "stereo_48k.wav");
+        var dstPath = Path.Combine(_tempRoot, "mono_16k.wav");
+
+        // Write a 3-second 48kHz Stereo 16-bit WAV file
+        const int sr = 48000;
+        const int seconds = 3;
+        const int frames = sr * seconds;
+        const int dataBytes = frames * 2 * 2;
+        using (var fs = File.Create(srcPath))
+        using (var bw = new BinaryWriter(fs, Encoding.ASCII))
+        {
+            bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+            bw.Write(36 + dataBytes);
+            bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+            bw.Write(Encoding.ASCII.GetBytes("fmt "));
+            bw.Write(16);
+            bw.Write((short)1); // PCM
+            bw.Write((short)2); // Stereo
+            bw.Write(sr);
+            bw.Write(sr * 4);
+            bw.Write((short)4);
+            bw.Write((short)16);
+            bw.Write(Encoding.ASCII.GetBytes("data"));
+            bw.Write(dataBytes);
+            for (int i = 0; i < frames; i++)
+            {
+                short v = (short)(Math.Sin(2 * Math.PI * 440 * i / sr) * 12000);
+                bw.Write(v);
+                bw.Write(v);
+            }
+        }
+
+        WavUtils.ConvertWavTo16kMono(srcPath, dstPath);
+
+        var outHeader = WavUtils.ReadHeader(dstPath);
+        Assert.NotNull(outHeader);
+        Assert.Equal(16000, outHeader!.SampleRate);
+        Assert.Equal(1, outHeader.Channels);
+        Assert.Equal(16, outHeader.BitsPerSample);
+        Assert.InRange(outHeader.DurationSeconds, 2.95, 3.05);
+    }
+
+    [Fact]
+    public async Task SttService_OpenAiAndGeminiAudio_ReturnNonOverlappingSegments()
+    {
+        var wavPath = Path.Combine(_tempRoot, "meeting.wav");
+        WavUtils.Write16kMonoPcmWav(wavPath, new float[16000 * 2]);
+
+        var openAiHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                {
+                  "text": "Xin chào mọi người. Bắt đầu họp nhé.",
+                  "segments": [
+                    { "start": 0.0, "end": 1.2, "text": "Xin chào mọi người." },
+                    { "start": 1.2, "end": 2.0, "text": "Bắt đầu họp nhé." }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+        });
+
+        var settings = new AppSettings { ActiveSttProvider = SttProviderType.OpenAIWhisper, SttModel = "gemini-2.5-flash", SttLanguage = "vi" };
+        settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "sk-test";
+
+        var stt = new SttService(new HttpClient(openAiHandler));
+        var res = await stt.TranscribeAsync(wavPath, settings);
+        Assert.Equal(2, res.Segments.Count);
+        Assert.Contains("whisper-1", res.EngineDescription); // Auto-sanitized incompatible model name!
+
+        var geminiHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                {
+                  "candidates": [{
+                    "content": {
+                      "parts": [{
+                        "text": "[00:00] Người nói 1: Chào team.\n[00:02] Người nói 2: Mình bắt đầu review sprint nhé."
+                      }]
+                    }
+                  }]
+                }
+                """, Encoding.UTF8, "application/json")
+        });
+
+        settings.ActiveSttProvider = SttProviderType.GeminiAudio;
+        settings.GetProviderConfig(LlmProviderType.Gemini).ApiKey = "AIza-test";
+        var geminiStt = new SttService(new HttpClient(geminiHandler));
+        var gRes = await geminiStt.TranscribeAsync(wavPath, settings);
+        Assert.Equal(2, gRes.Segments.Count);
+        Assert.Equal(2, gRes.Segments[0].EndSeconds); // Non-overlapping!
+        Assert.Equal(2, gRes.Segments[1].StartSeconds);
+    }
+
+    [Fact]
+    public void ExportService_GeneratesAllFormatsCleanly()
+    {
+        var rec = new MeetingRecord
+        {
+            Title = "Họp Sprint 12",
+            DetectedApp = "Microsoft Teams",
+            DurationSeconds = 125,
+            SummaryProviderUsed = "Google Gemini",
+            SummaryModelUsed = "gemini-2.5-flash",
+            SummaryMarkdown = "## Tổng quan\n- Đã chốt tiến độ.\n\n| Việc | Người làm |\n|---|---|\n| Deploy | Minh |",
+            FullTranscript = "[00:00] Bắt đầu cuộc họp.",
+            Notes = "Nhớ gửi slide cho khách hàng.",
+            Segments = new List<TranscriptSegment>
+            {
+                new() { StartSeconds = 0, EndSeconds = 4.5, Text = "Bắt đầu cuộc họp." }
+            }
+        };
+
+        var md = ExportService.Export(rec, "md");
+        Assert.Contains("# Họp Sprint 12", md.Content);
+        Assert.Contains("Nhớ gửi slide", md.Content);
+        Assert.Equal(".md", md.Extension);
+
+        var doc = ExportService.Export(rec, "doc");
+        Assert.Contains("<table>", doc.Content);
+        Assert.Contains("Nhớ gửi slide", doc.Content);
+        Assert.Equal(".doc", doc.Extension);
+
+        var txt = ExportService.Export(rec, "txt");
+        Assert.Contains("Nhớ gửi slide", txt.Content);
+        Assert.Equal(".txt", txt.Extension);
+
+        var srt = ExportService.Export(rec, "srt");
+        Assert.Contains("00:00:00,000 --> 00:00:04,500", srt.Content);
+        Assert.Equal(".srt", srt.Extension);
+    }
+
+    [Fact]
+    public async Task LocalWebApiServer_SecurityLiveGainsUploadGuardAndAtomicUpdatesWorkEndToEnd()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder();
+        var llm = new LlmService();
+        var stt = new SttService();
+        var whisper = new LocalWhisperManager(_tempRoot);
+
+        using var server = new LocalWebApiServer(
+            store, repo, recorder, llm, stt, whisper,
+            path => path == "index.html" ? (Encoding.UTF8.GetBytes("<h1>MeetingAI</h1>"), "text/html") : null);
+        server.Start();
+
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+
+        // Anonymous localhost requests must never expose stored settings or start recording.
+        using var anonymous = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/recorder/start", new StringContent("{}"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/session", null)).StatusCode);
+        // Session cookie is restricted to media/export GET, not settings or mutations.
+        var session = await client.PostAsync("/api/session", null);
+        session.EnsureSuccessStatusCode();
+        Assert.Contains(session.Headers.GetValues("Set-Cookie"), v => v.Contains("HttpOnly") && v.Contains("SameSite=Strict"));
+        var media = repo.Save(new MeetingRecord { Title = "Media test" });
+        using var mediaOnly = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        mediaOnly.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").Single().Split(';')[0]);
+        Assert.Equal(HttpStatusCode.OK, (await mediaOnly.GetAsync($"/api/meetings/{media.Id}/export?format=txt")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await mediaOnly.GetAsync("/api/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await mediaOnly.DeleteAsync($"/api/meetings/{media.Id}")).StatusCode);
+        using var unrelatedLoopback = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
+        unrelatedLoopback.Headers.Add("Sec-Fetch-Site", "same-site");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(unrelatedLoopback)).StatusCode);
+        // 1. CSRF / Cross-Origin protection check
+        using var evilReq = new HttpRequestMessage(HttpMethod.Get, "/api/settings");
+        evilReq.Headers.Add("Origin", "https://evil-site.example");
+        var evilResp = await client.SendAsync(evilReq);
+        Assert.Equal(HttpStatusCode.Forbidden, evilResp.StatusCode);
+
+        // 2. Upload extension allowlist check (.exe rejected with HTTP 400)
+        using var badUpload = new HttpRequestMessage(HttpMethod.Post, "/api/meetings/import-upload")
+        {
+            Content = new ByteArrayContent(new byte[] { 1, 2, 3, 4 })
+        };
+        badUpload.Headers.Add("X-File-Name", "malware.exe");
+        var badUploadResp = await client.SendAsync(badUpload);
+        Assert.Equal(HttpStatusCode.BadRequest, badUploadResp.StatusCode);
+
+        var beforeUpload = Directory.GetFiles(repo.RecordingsDirectory).Length;
+        using var emptyUpload = new HttpRequestMessage(HttpMethod.Post, "/api/meetings/import-upload")
+        { Content = new ByteArrayContent(Array.Empty<byte>()) };
+        emptyUpload.Headers.Add("X-File-Name", "empty.wav");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(emptyUpload)).StatusCode);
+        Assert.Equal(beforeUpload, Directory.GetFiles(repo.RecordingsDirectory).Length);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/api/settings", new StringContent("{broken", Encoding.UTF8, "application/json"))).StatusCode);
+        // 3. Live gain updates
+        var gainResp = await client.PostAsync("/api/recorder/gains",
+            new StringContent("""{"systemGain":1.4,"micGain":0.8}""", Encoding.UTF8, "application/json"));
+        gainResp.EnsureSuccessStatusCode();
+        Assert.Equal(1.4f, recorder.LastSysGain, 2);
+        Assert.Equal(0.8f, recorder.LastMicGain, 2);
+
+        // 4. Create meeting + edit transcript -> verifies segments stay synchronized!
+        var createResp = await client.PostAsync("/api/meetings/create-text",
+            new StringContent("""{"title":"Họp Test API","transcript":"[00:00] Xin chào\n[00:10] Nội dung cũ"}""", Encoding.UTF8, "application/json"));
+        createResp.EnsureSuccessStatusCode();
+        var createdBody = await createResp.Content.ReadAsStringAsync();
+        Assert.Contains("Họp Test API", createdBody);
+
+        var meetings = repo.ListAll();
+        var id = meetings[0].Id;
+        Assert.Equal(2, meetings[0].Segments.Count);
+
+        var editResp = await client.PutAsync($"/api/meetings/{id}",
+            new StringContent("""{"fullTranscript":"[00:00] Xin chào\n[00:15] Nội dung đã sửa mới","notes":"Ghi chú test"}""", Encoding.UTF8, "application/json"));
+        editResp.EnsureSuccessStatusCode();
+
+        // 5. Atomic Update preserves user's Notes while updating Summary separately
+        repo.Update(id, m =>
+        {
+            m.SummaryMarkdown = "## Tóm tắt AI";
+            m.ChatHistory.Add(new MeetingChatMessage { Role = "user", Content = "Hỏi thử" });
+        });
+        var updated = repo.GetById(id)!;
+        Assert.Equal("Ghi chú test", updated.Notes);
+        Assert.Equal("## Tóm tắt AI", updated.SummaryMarkdown);
+        Assert.Single(updated.ChatHistory);
+        Assert.Equal(2, updated.Segments.Count);
+        Assert.Equal(15, updated.Segments[1].StartSeconds);
+        Assert.Equal("Nội dung đã sửa mới", updated.Segments[1].Text);
+
+        // 6. Active job check & Clear Chat History endpoint
+        var activeJobJson = await client.GetStringAsync($"/api/meetings/{id}/active-job");
+        Assert.Contains("\"active\":false", activeJobJson);
+
+        var clearChatResp = await client.DeleteAsync($"/api/meetings/{id}/chat");
+        clearChatResp.EnsureSuccessStatusCode();
+        Assert.Empty(repo.GetById(id)!.ChatHistory);
+
+        // 7. 0-byte audio file must return 204 instead of crashing Math.Clamp(0,0,-1)
+        var emptyWav = Path.Combine(repo.RecordingsDirectory, "empty.wav");
+        File.WriteAllBytes(emptyWav, Array.Empty<byte>());
+        var emptyMeeting = repo.Save(new MeetingRecord { Title = "Empty Audio", AudioFilePath = emptyWav });
+        var emptyAudioResp = await client.GetAsync($"/api/meetings/{emptyMeeting.Id}/audio");
+        Assert.Equal(HttpStatusCode.NoContent, emptyAudioResp.StatusCode);
+
+        // 8. Out-of-bounds Range header must return 416
+        var validWav = Path.Combine(repo.RecordingsDirectory, "valid.wav");
+        WavUtils.Write16kMonoPcmWav(validWav, new float[1600]);
+        var validMeeting = repo.Save(new MeetingRecord { Title = "Valid Audio", AudioFilePath = validWav });
+        using var badRangeReq = new HttpRequestMessage(HttpMethod.Get, $"/api/meetings/{validMeeting.Id}/audio");
+        badRangeReq.Headers.Add("Range", "bytes=9999999-");
+        var badRangeResp = await client.SendAsync(badRangeReq);
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, badRangeResp.StatusCode);
+    }
+
+    [Fact]
+    public void WavUtils_IsLikelySilentWav_DistinguishesSilentFromAudible()
+    {
+        var silentPath = Path.Combine(_tempRoot, "silent.wav");
+        var loudPath = Path.Combine(_tempRoot, "loud.wav");
+
+        WavUtils.Write16kMonoPcmWav(silentPath, new float[16000]);
+        var tone = Enumerable.Range(0, 16000).Select(i => MathF.Sin(2f * MathF.PI * 440f * i / 16000f) * 0.25f).ToArray();
+        WavUtils.Write16kMonoPcmWav(loudPath, tone);
+
+        Assert.True(WavUtils.IsLikelySilentWav(silentPath));
+        Assert.False(WavUtils.IsLikelySilentWav(loudPath));
+    }
+
+    [Fact]
+    public void ExportService_RendersOrderedListBlockquoteAndHr_AndWhisperManagerDeletesModel()
+    {
+        var rec = new MeetingRecord
+        {
+            Title = "Markdown Rich Test",
+            SummaryMarkdown = "1. Bước một\n2. Bước hai\n\n> Ghi chú quan trọng\n\n---"
+        };
+        var html = ExportService.Export(rec, "doc").Content;
+        Assert.Contains("<ol>", html);
+        Assert.Contains("<blockquote>Ghi chú quan trọng</blockquote>", html);
+        Assert.Contains("<hr/>", html);
+
+        var mgr = new LocalWhisperManager(_tempRoot);
+        var fakeModel = Path.Combine(mgr.ModelsDirectory, "ggml-tiny.bin");
+        File.WriteAllBytes(fakeModel, new byte[2 * 1024 * 1024]); // >1MB so catalog marks downloaded
+        Assert.True(mgr.GetCatalog().First(m => m.Id == "tiny").IsDownloaded);
+        Assert.True(mgr.DeleteModel("tiny"));
+        Assert.False(File.Exists(fakeModel));
+    }
+
+    [Fact]
+    public async Task LocalWebApiServer_DefaultSettingsSummarizeAndChatOfflineWithoutApiKey()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder();
+        var llm = new LlmService();
+        var stt = new SttService();
+        var whisper = new LocalWhisperManager(_tempRoot);
+
+        // Fresh default settings must default to OfflineBuiltIn (no API key needed)
+        Assert.Equal(LlmProviderType.OfflineBuiltIn, store.GetSnapshot().ActiveLlmProvider);
+
+        using var server = new LocalWebApiServer(
+            store, repo, recorder, llm, stt, whisper,
+            _ => null);
+        server.Start();
+
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+
+        // Bootstrap exposes isLocal metadata
+        var bootstrapJson = await client.GetStringAsync("/api/bootstrap");
+        Assert.Contains("\"isLocal\":true", bootstrapJson);
+        Assert.Contains("OfflineBuiltIn", bootstrapJson);
+
+        // Create a text meeting
+        var createResp = await client.PostAsync("/api/meetings/create-text",
+            new StringContent("""{"title":"Họp Nhanh Không API","transcript":"[00:00] Anh Nam: Hôm nay chốt kế hoạch marketing tháng 6.\n[00:25] Chị Hoa: Em sẽ phụ trách gửi proposal trước thứ 5.\n[00:50] Anh Nam: Lưu ý rủi ro ngân sách quảng cáo có thể tăng 15%."}""", Encoding.UTF8, "application/json"));
+        createResp.EnsureSuccessStatusCode();
+        var meetingId = repo.ListAll()[0].Id;
+
+        // Summarize with default provider (no API key configured anywhere!)
+        var sumResp = await client.PostAsync($"/api/meetings/{meetingId}/summarize",
+            new StringContent("""{"templateId":"standard"}""", Encoding.UTF8, "application/json"));
+        sumResp.EnsureSuccessStatusCode();
+
+        // Poll until summary is persisted
+        MeetingRecord? done = null;
+        for (int i = 0; i < 40; i++)
+        {
+            await Task.Delay(100);
+            var rec = repo.GetById(meetingId);
+            if (!string.IsNullOrWhiteSpace(rec?.SummaryMarkdown))
+            {
+                done = rec;
+                break;
+            }
+        }
+        Assert.NotNull(done);
+        Assert.Contains("Action Items", done!.SummaryMarkdown);
+        Assert.Contains("Nội bộ Offline", done.SummaryProviderUsed);
+
+        // Chat offline about the meeting
+        var chatResp = await client.PostAsync($"/api/meetings/{meetingId}/chat",
+            new StringContent("""{"question":"Ai phụ trách gửi proposal?"}""", Encoding.UTF8, "application/json"));
+        chatResp.EnsureSuccessStatusCode();
+        var chatBody = await chatResp.Content.ReadAsStringAsync();
+        Assert.Contains("Chị Hoa", chatBody);
+    }
+
+    [Fact]
+    public async Task SttService_GeminiAudio_SkipsThoughtPartsAndReportsSafetyBlockCleanly()
+    {
+        var wavPath = Path.Combine(_tempRoot, "gemini_thought.wav");
+        WavUtils.Write16kMonoPcmWav(wavPath, new float[16000]);
+
+        var thoughtHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                {
+                  "candidates": [{
+                    "content": {
+                      "parts": [
+                        { "thought": true, "text": "Internal reasoning that must never leak" },
+                        { "text": "[00:00] Xin chào cả nhóm." }
+                      ]
+                    }
+                  }]
+                }
+                """, Encoding.UTF8, "application/json")
+        });
+
+        var settings = new AppSettings { ActiveSttProvider = SttProviderType.GeminiAudio, SttLanguage = "vi" };
+        settings.GetProviderConfig(LlmProviderType.Gemini).ApiKey = "AIza-test";
+        var stt = new SttService(new HttpClient(thoughtHandler));
+        var res = await stt.TranscribeAsync(wavPath, settings);
+        Assert.DoesNotContain("Internal reasoning", res.FullText);
+        Assert.Contains("Xin chào cả nhóm.", res.FullText);
+
+        var blockedHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                { "candidates": [{ "finishReason": "SAFETY" }] }
+                """, Encoding.UTF8, "application/json")
+        });
+        var blockedStt = new SttService(new HttpClient(blockedHandler));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => blockedStt.TranscribeAsync(wavPath, settings));
+        Assert.Contains("SAFETY", ex.Message);
+    }
+
+    private sealed class OfflineModelFactAttribute : FactAttribute
+    {
+        public OfflineModelFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")) ||
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")))
+                Skip = "Real model + synthetic speech fixture are prepared by the dedicated CI step.";
+        }
+    }
+
+    [OfflineModelFact]
+    public async Task OfflinePipelineRealModel_TranscribesAndSummarizesWithoutHttp()
+    {
+        var model = Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL");
+        var audio = Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV");
+        Assert.True(File.Exists(model), "Verified real Whisper model required");
+        Assert.True(File.Exists(audio), "Synthetic speech fixture required");
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s =>
+        {
+            s.ActiveLlmProvider = LlmProviderType.OfflineBuiltIn;
+            s.ActiveSttProvider = SttProviderType.OpenAIWhisper; // Old saved cloud choice must not leak audio.
+            s.LocalWhisperModelPath = model!;
+            s.SttLanguage = "en";
+            s.SummaryLanguage = "en";
+            s.SttInitialPrompt = string.Empty;
+        });
+        var calls = 0;
+        using var fakeHttp = new HttpClient(new StubHttpHandler(_ => { Interlocked.Increment(ref calls); throw new InvalidOperationException("External requests forbidden"); }));
+        var repo = new MeetingRepository(_tempRoot);
+        var record = repo.Save(new MeetingRecord { Title = "Synthetic meeting", AudioFilePath = audio!, DurationSeconds = WavUtils.GetDurationSeconds(audio!) });
+        using var recorder = new DummyRecorder();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(fakeHttp), new SttService(fakeHttp), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        using var request = await client.PostAsync($"/api/meetings/{record.Id}/summarize", new StringContent("""{"provider":"OfflineBuiltIn"}""", Encoding.UTF8, "application/json"));
+        request.EnsureSuccessStatusCode();
+        using var response = System.Text.Json.JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+        var jobId = response.RootElement.GetProperty("job").GetProperty("jobId").GetString();
+        Assert.Equal("pipeline", response.RootElement.GetProperty("job").GetProperty("type").GetString());
+        string state = "", error = "";
+        for (int i = 0; i < 300; i++)
+        {
+            await Task.Delay(1000);
+            using var result = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{jobId}"));
+            var job = result.RootElement.GetProperty("job");
+            state = job.GetProperty("state").GetString() ?? "";
+            if (state != "running") { error = job.TryGetProperty("error", out var e) ? e.ToString() : ""; break; }
+        }
+        Assert.True(state == "completed", state + ": " + error);
+        var done = repo.GetById(record.Id)!;
+        Assert.Contains("Whisper Offline", done.SttEngineUsed);
+        Assert.False(string.IsNullOrWhiteSpace(done.FullTranscript));
+        Assert.Contains("project", done.FullTranscript, StringComparison.OrdinalIgnoreCase);
+        Assert.False(string.IsNullOrWhiteSpace(done.SummaryMarkdown));
+        Assert.NotEmpty(done.Segments);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task Round6_OfflineMissingModelAnd401NeverExposeKeyOrSendUnexpectedHttp()
+    {
+        var store = new SettingsStore(_tempRoot);
+        Assert.Equal(SttProviderType.LocalWhisper, store.GetSnapshot().ActiveSttProvider);
+        var wavPath = Path.Combine(_tempRoot, "fixture.wav");
+        WavUtils.Write16kMonoPcmWav(wavPath, new float[16000]);
+        var calls = 0;
+        using var http = new HttpClient(new StubHttpHandler(_ => {
+            Interlocked.Increment(ref calls);
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("invalid-key-secret-fixture") };
+        }));
+        var settings = store.GetSnapshot();
+        var stt = new SttService(http);
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => stt.TranscribeAsync(wavPath, settings));
+        Assert.Contains("Whisper Offline", missing.Message);
+        Assert.Equal(0, calls);
+        settings.ActiveSttProvider = SttProviderType.OpenAIWhisper;
+        settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "synthetic-test";
+        var denied = await Assert.ThrowsAsync<HttpRequestException>(() => stt.TranscribeAsync(wavPath, settings));
+        Assert.Contains("HTTP 401", denied.Message);
+        Assert.Contains("API Key", denied.Message);
+        Assert.DoesNotContain("invalid-key-secret-fixture", denied.Message);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void Round6_RecordingPathsAndSettingsCommitAreSafe()
+    {
+        var repo = new MeetingRepository(_tempRoot);
+        Assert.NotEqual(repo.CreateRecordingFilePath(), repo.CreateRecordingFilePath());
+        var sibling = repo.RecordingsDirectory + "-outside";
+        Directory.CreateDirectory(sibling);
+        var outside = Path.Combine(sibling, "keep.wav");
+        File.WriteAllText(outside, "do not delete");
+        var entry = repo.Save(new MeetingRecord { Title = "External fixture", AudioFilePath = outside });
+        Assert.True(repo.Delete(entry.Id));
+        Assert.True(File.Exists(outside));
+
+        var settings = new SettingsStore(_tempRoot);
+        settings.Update(x => x.Theme = "dark");
+        Assert.Throws<InvalidOperationException>(() => settings.Update(x => { x.Theme = "light"; throw new InvalidOperationException("test"); }));
+        Assert.Equal("dark", settings.GetSnapshot().Theme);
+        // Failed atomic replace must preserve the last committed in-memory settings.
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "settings.json.tmp"));
+        Assert.ThrowsAny<Exception>(() => settings.Update(x => x.Theme = "light"));
+        Assert.Equal("dark", settings.GetSnapshot().Theme);
+    }
+
+    [Fact]
+    public async Task Round5_AtomicSettings_NotesSearch_ItalicExport_JobsGuard_AndRfc5987Header()
+    {
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s =>
+        {
+            s.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "sk-keep-me";
+            s.LocalWhisperModelPath = "/tmp/model.bin";
+        });
+        store.Update(s => s.RecordingMode = RecordingMode.MicOnly);
+
+        var snap = store.GetSnapshot();
+        Assert.Equal("sk-keep-me", snap.GetProviderConfig(LlmProviderType.OpenAI).ApiKey);
+        Assert.Equal("/tmp/model.bin", snap.LocalWhisperModelPath);
+        Assert.Equal(RecordingMode.MicOnly, snap.RecordingMode);
+
+        var repo = new MeetingRepository(_tempRoot);
+        var rec = repo.Save(new MeetingRecord
+        {
+            Title = "Họp Chiến Lược Quý 3",
+            SummaryMarkdown = "## Điểm nhấn\n- *Ưu tiên cao* và **khẩn cấp**.",
+            Notes = "Từ khóa bí mật: Phoenix-2026"
+        });
+
+        // Search must match personal Notes
+        var found = repo.ListAll("Phoenix-2026");
+        Assert.Single(found);
+        Assert.Equal(rec.Id, found[0].Id);
+
+        // Export HTML/Word must render *italic* cleanly
+        var docHtml = ExportService.Export(rec, "doc").Content;
+        Assert.Contains("<em>Ưu tiên cao</em>", docHtml);
+        Assert.Contains("<strong>khẩn cấp</strong>", docHtml);
+
+        using var recorder = new DummyRecorder();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+
+        // Empty /api/jobs/ must return 404, not 500 IndexOutOfRangeException
+        var emptyJobResp = await client.GetAsync("/api/jobs/");
+        Assert.Equal(HttpStatusCode.NotFound, emptyJobResp.StatusCode);
+
+        // Export endpoint must emit RFC 5987 UTF-8 filename* for Vietnamese titles
+        var exportResp = await client.GetAsync($"/api/meetings/{rec.Id}/export?format=doc");
+        exportResp.EnsureSuccessStatusCode();
+        var cd = exportResp.Content.Headers.ContentDisposition?.ToString() ?? string.Empty;
+        Assert.Contains("filename*=UTF-8''", cd, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+
