@@ -14,3 +14,5 @@ ZIP CRC verified. Preserve original backup and EXE.
 
 ## Verification
 JS parse and 139 DOM references checked locally. CI must run .NET Core tests, real synthetic speech + verified Whisper model on Windows, and publish self-contained TEST EXE. No actual microphone/Teams/Zoom, WebView2 or provider API account has been verified. First model download required if no local model exists; no audio is uploaded in local mode. Not a release.
+
+- Follow-up 04:48: Gemini quick selection routes STT to Gemini Audio (not OpenAI); OpenAI/Groq route to their own audio engines. Other providers retain explicit STT settings. Regression sends only mock Gemini requests and verifies key isolation.

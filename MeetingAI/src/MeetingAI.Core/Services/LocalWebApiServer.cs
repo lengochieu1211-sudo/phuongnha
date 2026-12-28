@@ -976,6 +976,15 @@ public sealed class LocalWebApiServer : IDisposable
         return _repo.Save(meeting);
     }
 
+    public static SttProviderType ResolveSpeechProvider(LlmProviderType? selectedProvider, SttProviderType configured) => selectedProvider switch
+    {
+        LlmProviderType.OfflineBuiltIn => SttProviderType.LocalWhisper,
+        LlmProviderType.Gemini => SttProviderType.GeminiAudio,
+        LlmProviderType.OpenAI => SttProviderType.OpenAIWhisper,
+        LlmProviderType.Groq => SttProviderType.GroqWhisper,
+        _ => configured
+    };
+
     private (JobStatus Job, bool AlreadyRunning) StartOrGetBackgroundAiJob(string meetingId, string action, AiActionRequest body)
     {
         lock (_jobStartLock)
@@ -1031,9 +1040,10 @@ public sealed class LocalWebApiServer : IDisposable
                         m.LastError = null;
                     });
 
-                    if (body.SttProvider.HasValue) settings.ActiveSttProvider = body.SttProvider.Value;
-                    if (action == "pipeline" && (body.Provider ?? settings.ActiveLlmProvider) == LlmProviderType.OfflineBuiltIn)
-                        settings.ActiveSttProvider = SttProviderType.LocalWhisper;
+                    // The quick provider selection is authoritative for providers that support audio.
+                    // A saved OpenAI STT setting must never send a Gemini/offline recording to OpenAI.
+                    var selectedProvider = body.Provider ?? (action == "pipeline" ? settings.ActiveLlmProvider : (LlmProviderType?)null);
+                    settings.ActiveSttProvider = ResolveSpeechProvider(selectedProvider, body.SttProvider ?? settings.ActiveSttProvider);
                     if (settings.ActiveSttProvider == SttProviderType.LocalWhisper)
                         settings.LocalWhisperModelPath = _whisperManager.ResolveInstalledModel(settings.LocalWhisperModelPath);
                     if (!string.IsNullOrWhiteSpace(body.SttLanguage)) settings.SttLanguage = body.SttLanguage;

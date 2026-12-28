@@ -524,6 +524,66 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Round7_GeminiPipelineUsesOnlyGeminiDespiteOldOpenAiSetting()
+    {
+        Assert.Equal(SttProviderType.LocalWhisper, LocalWebApiServer.ResolveSpeechProvider(LlmProviderType.OfflineBuiltIn, SttProviderType.OpenAIWhisper));
+        Assert.Equal(SttProviderType.GeminiAudio, LocalWebApiServer.ResolveSpeechProvider(LlmProviderType.Gemini, SttProviderType.OpenAIWhisper));
+        Assert.Equal(SttProviderType.GroqWhisper, LocalWebApiServer.ResolveSpeechProvider(LlmProviderType.Groq, SttProviderType.OpenAIWhisper));
+        Assert.Equal(SttProviderType.OpenAIWhisper, LocalWebApiServer.ResolveSpeechProvider(LlmProviderType.OpenAI, SttProviderType.GeminiAudio));
+        Assert.Equal(SttProviderType.LocalWhisper, LocalWebApiServer.ResolveSpeechProvider(LlmProviderType.Claude, SttProviderType.LocalWhisper));
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s =>
+        {
+            s.ActiveSttProvider = SttProviderType.OpenAIWhisper;
+            s.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "old-key-fixture";
+            s.GetProviderConfig(LlmProviderType.Gemini).ApiKey = "gemini-key-fixture";
+        });
+        var wavPath = Path.Combine(_tempRoot, "synthetic-gemini.wav");
+        WavUtils.Write16kMonoPcmWav(wavPath, new float[16000]);
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var http = new HttpClient(new StubHttpHandler(req =>
+        {
+            Assert.Equal("generativelanguage.googleapis.com", req.RequestUri!.Host);
+            Assert.Equal("gemini-key-fixture", req.Headers.GetValues("x-goog-api-key").Single());
+            Assert.Null(req.Headers.Authorization);
+            var payload = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            bool audio = payload.Contains("inlineData");
+            calls.Enqueue(audio ? "audio" : "summary");
+            var text = audio ? "[00:00] We agreed to finish the project." : "The team agreed to finish the project.";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { candidates = new[] { new { content = new { parts = new[] { new { text } } } } } }), Encoding.UTF8, "application/json")
+            };
+        }));
+        using var recorder = new DummyRecorder();
+        var repo = new MeetingRepository(_tempRoot);
+        var record = repo.Save(new MeetingRecord { Title = "Fixture", AudioFilePath = wavPath, DurationSeconds = 1 });
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(http), new SttService(http), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        var start = await client.PostAsync($"/api/meetings/{record.Id}/pipeline", new StringContent("""{"provider":"Gemini","model":"gemini-2.5-flash"}""", Encoding.UTF8, "application/json"));
+        start.EnsureSuccessStatusCode();
+        using var initial = System.Text.Json.JsonDocument.Parse(await start.Content.ReadAsStringAsync());
+        var jobId = initial.RootElement.GetProperty("job").GetProperty("jobId").GetString();
+        string state = "", error = "";
+        for (int i = 0; i < 100; i++)
+        {
+            await Task.Delay(100);
+            using var result = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{jobId}"));
+            var job = result.RootElement.GetProperty("job");
+            state = job.GetProperty("state").GetString() ?? "";
+            if (state != "running") { error = job.TryGetProperty("error", out var e) ? e.ToString() : ""; break; }
+        }
+        Assert.True(state == "completed", state + ": " + error);
+        Assert.Equal(new[] { "audio", "summary" }, calls.ToArray());
+        var done = repo.GetById(record.Id)!;
+        Assert.Contains("project", done.FullTranscript, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("project", done.SummaryMarkdown, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Gemini", done.SttEngineUsed);
+    }
+
+    [Fact]
     public async Task Round6_OfflineMissingModelAnd401NeverExposeKeyOrSendUnexpectedHttp()
     {
         var store = new SettingsStore(_tempRoot);
