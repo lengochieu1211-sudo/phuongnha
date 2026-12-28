@@ -1,5 +1,6 @@
 #if MEETINGAI_CI_CAPTURE
 using System.Text.Json;
+using MeetingAI.Core.Services;
 using Microsoft.Web.WebView2.Core;
 
 namespace MeetingAI.App;
