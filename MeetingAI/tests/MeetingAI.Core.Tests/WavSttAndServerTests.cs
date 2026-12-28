@@ -214,7 +214,7 @@ public sealed class WavSttAndServerTests : IDisposable
         var store = new SettingsStore(_tempRoot);
         var repo = new MeetingRepository(_tempRoot);
         using var recorder = new DummyRecorder();
-        var m = repo.Save(new MeetingRecord { Segments = new() {
+        var m = repo.Save(new MeetingRecord { SummaryMarkdown = "Biên bản cũ", Segments = new() {
             new() { StartSeconds = 1.75, EndSeconds = 3.125, Text = "Kiểm tra", Speaker = "Người nói 1", SpeakerInferred = true },
             new() { StartSeconds = 3.5, EndSeconds = 5.2, Text = "Số liệu", Speaker = "Người nói 1", SpeakerInferred = true }
         }});
@@ -232,6 +232,8 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(3.125, updated.Segments[0].EndSeconds);
         Assert.True(updated.Segments[0].NeedsReview);
         Assert.False(updated.Segments[1].NeedsReview);
+        Assert.True(updated.SummaryNeedsReview);
+        Assert.Equal("Biên bản cũ", updated.SummaryMarkdown);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"))).StatusCode);
     }
 

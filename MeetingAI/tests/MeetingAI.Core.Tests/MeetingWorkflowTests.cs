@@ -70,6 +70,24 @@ public class MeetingWorkflowTests
     }
 
     [Fact]
+    public void OfflineDraftDoesNotAssignEveryActionToSpeakerOrTreatUnconfirmedDecisionAsFinal()
+    {
+        var input = """
+            [00:01] Minh: Cần kiểm tra bản vẽ trước ngày 30/12.
+            [00:15] Minh: Chưa thống nhất phương án A.
+            [00:20] Minh: Đã thống nhất phương án B.
+            [00:25] Lan: Tôi sẽ gửi bản vẽ ngày mai.
+            """;
+        var result = LocalExtractiveSummarizer.Summarize(input, "standard");
+        var actions = result.Split("## 4.")[1].Split("## 5.")[0];
+        Assert.Contains("Chưa chỉ định", actions);
+        Assert.Contains("| Lan |", actions);
+        var decisions = result.Split("## 3.")[1].Split("## 4.")[0];
+        Assert.DoesNotContain("Chưa thống nhất phương án A", decisions);
+        Assert.Contains("Đã thống nhất phương án B", decisions);
+    }
+
+    [Fact]
     public void ReviewMarkerAndTentativeSpeakerAreRetainedForSummary()
     {
         var segment = new TranscriptSegment { StartSeconds = 12, EndSeconds = 14, Speaker = "Người nói 1", SpeakerInferred = true, NeedsReview = true, Text = "kiểm tra khối lượng" };

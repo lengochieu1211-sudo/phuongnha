@@ -731,18 +731,30 @@ public sealed class LocalWebApiServer : IDisposable
                     if (method == "PUT")
                     {
                         var update = await ReadJsonAsync<UpdateMeetingRequest>(req);
-                        var updated = _repo.Update(meetingId, existing =>
+                        MeetingRecord? updated = null;
+                        bool busy;
+                        lock (_jobStartLock)
                         {
-                            if (update == null) return;
-                            if (update.Title != null) existing.Title = update.Title;
-                            if (update.FullTranscript != null)
+                            busy = (update?.FullTranscript != null || update?.SummaryMarkdown != null) && _activeJobByMeeting.ContainsKey(meetingId);
+                            if (!busy)
                             {
-                                existing.FullTranscript = update.FullTranscript;
-                                existing.Segments = SttService.ParseEditedTranscriptToSegments(update.FullTranscript, existing.DurationSeconds);
+                                updated = _repo.Update(meetingId, existing =>
+                                {
+                                    if (update == null) return;
+                                    if (update.Title != null) existing.Title = update.Title;
+                                    if (update.FullTranscript != null)
+                                    {
+                                        if (existing.FullTranscript != update.FullTranscript && !string.IsNullOrWhiteSpace(existing.SummaryMarkdown))
+                                            existing.SummaryNeedsReview = true;
+                                        existing.FullTranscript = update.FullTranscript;
+                                        existing.Segments = SttService.ParseEditedTranscriptToSegments(update.FullTranscript, existing.DurationSeconds);
+                                    }
+                                    if (update.SummaryMarkdown != null) { existing.SummaryMarkdown = update.SummaryMarkdown; existing.SummaryNeedsReview = false; }
+                                    if (update.Notes != null) existing.Notes = update.Notes;
+                                });
                             }
-                            if (update.SummaryMarkdown != null) existing.SummaryMarkdown = update.SummaryMarkdown;
-                            if (update.Notes != null) existing.Notes = update.Notes;
-                        });
+                        }
+                        if (busy) { await WriteErrorAsync(res, 409, "Chờ xử lý AI hoàn tất trước khi sửa lời thoại hoặc biên bản."); return; }
                         if (updated == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
                         await WriteJsonAsync(res, new { ok = true, meeting = updated });
                         return;
@@ -788,6 +800,7 @@ public sealed class LocalWebApiServer : IDisposable
                                 else { seg.Speaker = edit.Speaker?.Trim(); seg.SpeakerInferred = false; }
                                 seg.NeedsReview = edit.NeedsReview;
                                 m.FullTranscript = SttService.FormatSegmentsToTranscript(m.Segments, Array.Empty<string>());
+                                if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown)) m.SummaryNeedsReview = true;
                             });
                         }
                     }
@@ -1111,6 +1124,7 @@ public sealed class LocalWebApiServer : IDisposable
                         throw new InvalidOperationException("Không nhận diện được lời nói. Kiểm tra file ghi âm hoặc ngôn ngữ; bản ghi gốc và biên bản cũ vẫn được giữ.");
                     _repo.Update(meetingId, m =>
                     {
+                        if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown)) m.SummaryNeedsReview = true;
                         m.Segments = result.Segments;
                         m.FullTranscript = result.FullText;
                         m.SttEngineUsed = result.EngineDescription;
@@ -1158,6 +1172,7 @@ public sealed class LocalWebApiServer : IDisposable
                     _repo.Update(meetingId, m =>
                     {
                         m.SummaryMarkdown = summary;
+                        m.SummaryNeedsReview = false;
                         m.SummaryTemplateId = templateId;
                         m.SummaryProviderUsed = ProviderConfig.GetDisplayName(provider);
                         m.SummaryModelUsed = cfg.SelectedModel;

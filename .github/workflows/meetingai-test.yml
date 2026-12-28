@@ -64,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: MeetingAI-1.0.2-TEST-win-x64
+          name: MeetingAI-1.0.3-TEST-win-x64
           path: |
             MeetingAI/dist/win-x64/MeetingAI.exe
             MeetingAI/dist/win-x64/SHA256SUMS.txt
@@ -85,32 +85,56 @@ jobs:
           } finally { $inputStream.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.2-part-0
+          name: MeetingAI-1.0.3-part-0
           path: MeetingAI/dist/win-x64/part-0.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.2-part-1
+          name: MeetingAI-1.0.3-part-1
           path: MeetingAI/dist/win-x64/part-1.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.2-part-2
+          name: MeetingAI-1.0.3-part-2
           path: MeetingAI/dist/win-x64/part-2.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.2-part-3
+          name: MeetingAI-1.0.3-part-3
           path: MeetingAI/dist/win-x64/part-3.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.2-checksum
+          name: MeetingAI-1.0.3-checksum
           path: MeetingAI/dist/win-x64/SHA256SUMS.txt
+      - name: Launch actual EXE and test WebView2 UI
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:MEETINGAI_WEBVIEW_DEBUG_PORT='9222'
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222 --remote-allow-origins=*'
+          New-Item -ItemType Directory -Force dist/native-evidence | Out-Null
+          $p = Start-Process -FilePath (Resolve-Path dist/win-x64/MeetingAI.exe) -PassThru
+          try {
+            node tests/ui/native-smoke.mjs dist/native-evidence
+            if ($LASTEXITCODE -ne 0) { throw 'Native EXE smoke failed; inspect evidence' }
+            if ($p.HasExited) { throw 'EXE exited unexpectedly' }
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            $log = Join-Path $env:LOCALAPPDATA 'MeetingAI/logs/meetingai.log'
+            if (Test-Path $log) { Copy-Item $log dist/native-evidence/startup.log }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MeetingAI-1.0.3-native-evidence
+          path: MeetingAI/dist/native-evidence/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

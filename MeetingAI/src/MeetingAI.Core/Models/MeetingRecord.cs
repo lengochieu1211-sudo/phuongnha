@@ -53,6 +53,7 @@ public sealed class MeetingRecord
     public string? SummaryProviderUsed { get; set; }
     public string? SummaryModelUsed { get; set; }
     public string SummaryMarkdown { get; set; } = string.Empty;
+    public bool SummaryNeedsReview { get; set; }
 
     public List<MeetingChatMessage> ChatHistory { get; set; } = new();
     public string Notes { get; set; } = string.Empty;

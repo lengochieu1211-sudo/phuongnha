@@ -80,6 +80,7 @@ internal static class Program
             dialogBridge);
 
         apiServer.Start();
+        AppLogger.Info("Local server ready: " + apiServer.BaseUrl);
 
         mainForm = new MainForm(
             apiServer.LaunchUrl,

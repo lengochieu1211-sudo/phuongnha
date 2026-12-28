@@ -622,6 +622,17 @@ public sealed class SttService
         {
             return new List<TranscriptSegment>();
         }
+        // Pasted timestamped transcripts may already have user-supplied speaker labels.
+        // Do not infer identity from free unlabelled audio or capture common section headings.
+        foreach (var seg in result)
+        {
+            var match = Regex.Match(seg.Text, @"^([\p{L}\d][\p{L}\d .]{0,39})\s*:\s+(.+)$");
+            if (!match.Success) continue;
+            var label = match.Groups[1].Value.Trim();
+            if (Regex.IsMatch(label, @"^(ghi chú|lưu ý|kết luận|nội dung|đề xuất|note|summary|action item|decision|bước|phần|mục)\b", RegexOptions.IgnoreCase)) continue;
+            seg.Speaker = label;
+            seg.Text = match.Groups[2].Value.Trim();
+        }
         NormalizeSegmentEndTimes(result);
         return result;
     }

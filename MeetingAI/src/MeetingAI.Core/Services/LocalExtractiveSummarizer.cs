@@ -592,6 +592,11 @@ public static class LocalExtractiveSummarizer
         {
             var lower = s.CleanText.ToLowerInvariant();
             if (!signals.Any(sig => lower.Contains(sig))) continue;
+            // Negated/question/proposed decisions are not finalized decisions.
+            if (ReferenceEquals(signals, DecisionSignals) &&
+                (lower.Contains('?') || Regex.IsMatch(lower, @"(?:chưa|không|chẳng|đề xuất|dự kiến|cân nhắc|có thể|nếu|not|never|proposed|proposal|maybe|could|should|whether|if)\s+(?:\p{L}+\s+){0,3}(?:chốt|thống nhất|quyết định|đồng ý|phê duyệt|duyệt|xác nhận|agreed|approved|decided|confirmed|finalized|decision|approve|agree)", RegexOptions.IgnoreCase)
+                || lower.Contains("[cần xác minh]") || lower.Contains("[nhãn giọng dự kiến]")))
+                continue;
             if (matches.Any(m => JaccardSimilarity(m.Tokens, s.Tokens) > 0.65)) continue;
             matches.Add(s);
             if (matches.Count >= maxCount) break;
@@ -619,14 +624,22 @@ public static class LocalExtractiveSummarizer
             }
             else
             {
-                var assigneeMatch = AssigneeRx.Match(s.CleanText);
-                assignee = assigneeMatch.Success
-                    ? assigneeMatch.Value.Trim()
-                    : (!string.IsNullOrWhiteSpace(s.Speaker) ? s.Speaker! : "Chưa chỉ định");
+                // Mentioning someone or speaking about a task is not an assignment.
+                // Accept only an explicit name immediately before a commitment phrase,
+                // or an explicit assignment verb; everything else remains unspecified.
+                var explicitAssignment = Regex.Match(s.CleanText,
+                    @"(?:giao\s+cho\s+|phân\s+công\s+cho\s+)(?<name>(?:anh|chị|em|bạn|nhóm|phòng|team)\s+[\p{L}\d]+(?:\s+(?-i:[\p{Lu}])[\p{L}]+)?)|(?<name>(?:anh|chị|em|bạn|nhóm|phòng|team)\s+[\p{L}\d]+(?:\s+(?-i:[\p{Lu}])[\p{L}]+)?)\s+(?:sẽ|phụ trách|chịu trách nhiệm)",
+                    RegexOptions.IgnoreCase);
+                assignee = explicitAssignment.Success
+                    ? explicitAssignment.Groups["name"].Value.Trim()
+                    : "Chưa chỉ định";
             }
 
+            var uncertain = s.RawText.Contains("[Cần xác minh]", StringComparison.OrdinalIgnoreCase) ||
+                s.RawText.Contains("[Nhãn giọng dự kiến]", StringComparison.OrdinalIgnoreCase);
+            if (uncertain) assignee = "Cần xác minh";
             var deadlineMatch = DeadlineRx.Match(s.CleanText);
-            var deadline = deadlineMatch.Success ? deadlineMatch.Value.Trim() : "Chưa nêu rõ";
+            var deadline = uncertain ? "Cần xác minh" : deadlineMatch.Success ? deadlineMatch.Value.Trim() : "Chưa nêu rõ";
 
             var ts = !string.IsNullOrWhiteSpace(s.Timestamp) ? $"`[{s.Timestamp}]`" : "—";
             rows.Add((s.CleanText, assignee, deadline, ts));

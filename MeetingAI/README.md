@@ -71,3 +71,8 @@ Yêu cầu: [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (ho�
 - Từ khóa gợi ý của STT có mẫu thuật ngữ xây dựng; mẫu biên bản An Phú và yêu cầu kiểm chứng số liệu, quy trách nhiệm.
 - Whisper cục bộ chia khoảng 5 phút, lưu tiến độ theo hash âm thanh, model và cấu hình; chạy lại cùng thông số để tiếp tục. Không công bố transcript dở dang. Chưa nghiệm thu giọng thật nhiều giờ hoặc giọng trộn.
 - Xuất DOCX/XLSX chuẩn OpenXML; danh sách công việc lấy bảng phân công từ dự thảo, không tạo dữ liệu giả. PDF từ WebView2 trên Windows nếu môi trường hỗ trợ. Các file xuất là dự thảo cần đối chiếu.
+
+## 1.0.3 TEST – audit độ tin cậy
+- Không tự gán người nói thành người phụ trách khi chỉ đang nhắc việc; câu phủ định/chưa thống nhất không là quyết định đã chốt. Đoạn chưa rõ hoặc giọng dự kiến cần xác minh.
+- Khi thay đổi lời thoại/nhãn, giữ biên bản trước nhưng cảnh báo cần cập nhật, kể cả khi xuất; chặn sửa lời thoại/biên bản đồng thời với job AI.
+- Bài smoke Windows chạy EXE thật, WebView2 thật, dữ liệu tổng hợp và API nội bộ; ảnh chứng cứ riêng. Không dùng API key hoặc dữ liệu cuộc họp thực.

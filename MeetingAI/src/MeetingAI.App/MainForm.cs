@@ -138,6 +138,11 @@ public sealed class MainForm : Form, IDesktopDialogService
                 }
             };
 
+            _webView.CoreWebView2.NavigationCompleted += (_, e) =>
+            {
+                if (e.IsSuccess) AppLogger.Info("Embedded interface loaded.");
+                else AppLogger.Warn("Embedded interface navigation failed: " + e.WebErrorStatus);
+            };
             _webView.Source = new Uri(_appUrl);
         }
         catch (Exception ex)

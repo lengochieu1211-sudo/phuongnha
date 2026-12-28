@@ -604,6 +604,7 @@
     $('summarySourceInfo').textContent = m.summaryModelUsed
       ? `Tạo bởi ${m.summaryProviderUsed} (${m.summaryModelUsed})`
       : 'Chưa có bản tóm tắt';
+    if (m.summaryNeedsReview) $('summarySourceInfo').textContent += ' · Lời thoại đã thay đổi, cần cập nhật biên bản';
     const summaryEl = $('summaryRendered');
     summaryEl.innerHTML = renderMarkdown(m.summaryMarkdown);
     const emptyOffBtn = summaryEl.querySelector('[data-empty-offline]');
@@ -1352,6 +1353,7 @@
   async function exportCurrentMeeting(fmt) {
     const m = state.currentMeeting;
     if (!m) return;
+    if (m.summaryNeedsReview && !confirm('Lời thoại đã thay đổi từ lần tạo biên bản. Tiếp tục với bản tóm tắt cũ?')) return;
     if (fmt === 'copy') {
       await navigator.clipboard.writeText(m.summaryMarkdown || m.fullTranscript || '');
       toast('Đã sao chép nội dung vào Clipboard!', 'success');
@@ -1390,6 +1392,9 @@
     const m = state.currentMeeting;
     if (!m) return;
     const val = $('transcriptEditor').value;
+    if (val === (m.fullTranscript || '')) { renderCurrentMeeting(); return; }
+    if (m.segments?.some(s => s.speaker || s.needsReview || s.speakerInferred) &&
+      !confirm('Sửa toàn bộ lời thoại có thể thay đổi nhãn và mốc đoạn. Anh có muốn tiếp tục?')) return;
     const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
       method: 'PUT',
       body: JSON.stringify({ fullTranscript: val })
