@@ -40,6 +40,29 @@ public static class SummaryTemplates
         },
         new()
         {
+            Id = "phanvu",
+            Name = "Biên bản họp Phan Vũ (dự thảo)",
+            Description = "Mẫu dự thảo họp nội bộ/công trường: sản xuất, thi công, chất lượng, tiến độ, an toàn, phân công.",
+            SystemPrompt = """
+                Tạo dự thảo biên bản họp Phan Vũ để người dùng đối chiếu, không nhận là biểu mẫu chính thức đã duyệt.
+                Chỉ dùng dữ liệu được phát biểu trong cuộc họp. Không điền thay tên, chức danh, mã dự án, số liệu, ngày, người phụ trách, chữ ký.
+                ## I. Thông tin cuộc họp
+                - Chủ đề, dự án/đơn vị, thời gian, địa điểm, chủ trì, thư ký và thành phần.
+                - Nội dung nào không có nguồn ghi Chưa ghi nhận.
+                ## II. Nội dung thảo luận
+                - Tiến độ, sản xuất/thi công, chất lượng, kỹ thuật, vật tư, nhân lực, an toàn, chi phí nếu được nhắc.
+                ## III. Kết luận và quyết định
+                - Chỉ ghi điều đã chốt. Kèm mốc lời thoại.
+                ## IV. Bảng phân công và theo dõi
+                | STT | Đầu việc cụ thể | Người phụ trách | Thời hạn | Mốc |
+                |---|---|---|---|---|
+                ## V. Vướng mắc, kiến nghị và nội dung cần xác minh
+                ## VI. Cuộc họp tiếp theo (nếu đã hẹn)
+                - Các trường chưa nêu giữ Chưa ghi nhận. Không tạo chữ ký hoặc xác nhận thay người tham dự.
+                """
+        },
+        new()
+        {
             Id = "construction",
             Name = "Biên bản họp công trường – An Phú",
             Description = "Tiến độ, chất lượng, vật tư, an toàn, nghiệm thu và phân công.",

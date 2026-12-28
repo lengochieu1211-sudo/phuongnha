@@ -57,6 +57,7 @@ public static class OfficeExportService
             return new XElement(W+"p", new XElement(W+"r", prop, new XElement(W+"t", new XAttribute(XNamespace.Xml+"space","preserve"), Clean(text))));
         }
         var body = new XElement(W+"body");
+        if (m.SummaryTemplateId == "phanvu") body.Add(Para("PHAN VŨ – MẪU DỰ THẢO", true, 24, "08294D"));
         if (m.SummaryTemplateId == "construction") body.Add(Para("CÔNG TY CỔ PHẦN CÔNG NGHIỆP AN PHÚ", true, 22, "005AA8"));
         body.Add(Para("BIÊN BẢN CUỘC HỌP", true, 34, "08294D"), Para(m.Title,true,28),
             Para($"Ngày: {m.CreatedAt:dd/MM/yyyy HH:mm} • Thời lượng: {SttService.FormatTimestamp(m.DurationSeconds)}"),

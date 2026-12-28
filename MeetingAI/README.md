@@ -76,3 +76,6 @@ Yêu cầu: [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (ho�
 - Không tự gán người nói thành người phụ trách khi chỉ đang nhắc việc; câu phủ định/chưa thống nhất không là quyết định đã chốt. Đoạn chưa rõ hoặc giọng dự kiến cần xác minh.
 - Khi thay đổi lời thoại/nhãn, giữ biên bản trước nhưng cảnh báo cần cập nhật, kể cả khi xuất; chặn sửa lời thoại/biên bản đồng thời với job AI.
 - Bài smoke Windows chạy EXE thật, WebView2 thật, dữ liệu tổng hợp và API nội bộ; ảnh chứng cứ riêng. Không dùng API key hoặc dữ liệu cuộc họp thực.
+
+## 1.0.4 TEST – Phan Vũ
+Mẫu biên bản dự thảo Phan Vũ là mặc định cho cấu hình mới; giữ mẫu An Phú và các cài đặt cũ. Chưa có biểu mẫu nội bộ được duyệt nên không tự dựng logo, số hiệu biểu mẫu hay chữ ký. Có mục thông tin cuộc họp, kết luận, bảng phân công, vướng mắc và cuộc họp tiếp theo.

@@ -288,6 +288,16 @@ public static class LocalExtractiveSummarizer
     {
         var sb = new StringBuilder();
         var tplName = SummaryTemplates.GetById(templateId).Name;
+        bool phanvu = string.Equals(templateId, "phanvu", StringComparison.OrdinalIgnoreCase);
+        if (phanvu)
+        {
+            sb.AppendLine("# BIÊN BẢN HỌP – PHAN VŨ (DỰ THẢO)");
+            sb.AppendLine("> Mẫu tham khảo, chưa đối chiếu biểu mẫu chính thức. Bổ sung thông tin và duyệt trước khi phát hành.");
+            sb.AppendLine("## I. Thông tin cuộc họp");
+            sb.AppendLine("- Dự án/đơn vị, địa điểm, chủ trì, thư ký: Chưa xác nhận.");
+            sb.AppendLine("- Thành phần: đối chiếu danh sách tham dự, không suy từ nhãn giọng.");
+            sb.AppendLine();
+        }
 
         sb.AppendLine(isEnglish
             ? $"> **Offline Local Summary ({tplName})** — Generated 100% locally without API key · {totalWords:N0} words · {totalSentences} segments."
@@ -308,17 +318,17 @@ public static class LocalExtractiveSummarizer
             sb.AppendLine();
         }
 
-        sb.AppendLine(isEnglish ? "## 1. Executive Summary" : "## 1. Tóm tắt tổng quan");
+        sb.AppendLine(phanvu ? "## II. Tóm tắt và nội dung thảo luận" : isEnglish ? "## 1. Executive Summary" : "## 1. Tóm tắt tổng quan");
         foreach (var s in overview)
             sb.AppendLine($"- {FormatSentenceCitation(s)}");
         sb.AppendLine();
 
-        sb.AppendLine(isEnglish ? "## 2. Key Discussion Points" : "## 2. Các nội dung thảo luận chính");
+        sb.AppendLine(phanvu ? "### Nội dung chi tiết" : isEnglish ? "## 2. Key Discussion Points" : "## 2. Các nội dung thảo luận chính");
         foreach (var s in highlights)
             sb.AppendLine($"- {FormatSentenceCitation(s)}");
         sb.AppendLine();
 
-        sb.AppendLine(isEnglish ? "## 3. Decisions Made" : "## 3. Các quyết định đã thống nhất");
+        sb.AppendLine(phanvu ? "## III. Kết luận và quyết định" : isEnglish ? "## 3. Decisions Made" : "## 3. Các quyết định đã thống nhất");
         if (decisions.Count > 0)
         {
             foreach (var d in decisions) sb.AppendLine($"- {FormatSentenceCitation(d)}");
@@ -331,7 +341,7 @@ public static class LocalExtractiveSummarizer
         }
         sb.AppendLine();
 
-        sb.AppendLine(isEnglish ? "## 4. Action Items" : "## 4. Danh sách công việc cần làm (Action Items)");
+        sb.AppendLine(phanvu ? "## IV. Bảng phân công và theo dõi" : isEnglish ? "## 4. Action Items" : "## 4. Danh sách công việc cần làm (Action Items)");
         if (actions.Count > 0)
         {
             sb.AppendLine(isEnglish
@@ -352,7 +362,7 @@ public static class LocalExtractiveSummarizer
         }
         sb.AppendLine();
 
-        sb.AppendLine(isEnglish ? "## 5. Risks, Blockers & Open Questions" : "## 5. Vấn đề tồn đọng / Rủi ro / Câu hỏi mở");
+        sb.AppendLine(phanvu ? "## V. Vướng mắc, kiến nghị và nội dung cần xác minh" : isEnglish ? "## 5. Risks, Blockers & Open Questions" : "## 5. Vấn đề tồn đọng / Rủi ro / Câu hỏi mở");
         if (risks.Count > 0)
         {
             foreach (var r in risks) sb.AppendLine($"- {FormatSentenceCitation(r)}");
@@ -364,6 +374,14 @@ public static class LocalExtractiveSummarizer
                 : "- *Không ghi nhận rủi ro hoặc vướng mắc nổi bật.*");
         }
 
+        if (phanvu)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## VI. Cuộc họp tiếp theo");
+            sb.AppendLine("- Chưa xác nhận; đối chiếu nếu có lịch hẹn trong lời thoại.");
+            sb.AppendLine();
+            sb.AppendLine("Chủ trì: __________________    Thư ký: __________________");
+        }
         return sb.ToString().Trim();
     }
 

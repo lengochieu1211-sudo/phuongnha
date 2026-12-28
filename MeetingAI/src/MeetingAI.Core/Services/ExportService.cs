@@ -162,7 +162,7 @@ public static class ExportService
             </head>
             <body>
               <h1>{{HtmlEscape(m.Title)}}</h1>
-              {{(m.SummaryTemplateId == "construction" ? "<p><strong>CÔNG TY CỔ PHẦN CÔNG NGHIỆP AN PHÚ</strong></p>" : "")}}
+              {{(m.SummaryTemplateId == "phanvu" ? "<p><strong>PHAN VŨ – MẪU DỰ THẢO</strong></p>" : m.SummaryTemplateId == "construction" ? "<p><strong>CÔNG TY CỔ PHẦN CÔNG NGHIỆP AN PHÚ</strong></p>" : "")}}
               <p style="color:#725315;font-size:12px;">Dự thảo – đối chiếu lời thoại, số liệu và phân công trước khi phát hành.</p>
               {{(m.SummaryNeedsReview ? "<p style='color:#A30000'><strong>Lời thoại đã thay đổi; biên bản cần cập nhật.</strong></p>" : "")}}
               <div class="meta">

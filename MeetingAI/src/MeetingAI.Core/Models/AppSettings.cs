@@ -22,7 +22,7 @@ public sealed class AppSettings
     public float MicGain { get; set; } = 1.15f;
 
     // Summary settings
-    public string DefaultTemplateId { get; set; } = "standard";
+    public string DefaultTemplateId { get; set; } = "phanvu";
     public string CustomSummaryPrompt { get; set; } = string.Empty;
     public string SummaryLanguage { get; set; } = "vi";
     public double Temperature { get; set; } = 0.2;

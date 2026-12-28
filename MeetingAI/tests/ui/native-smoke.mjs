@@ -42,7 +42,7 @@ async function screenshot(name){
 try {
  await until("!!sessionStorage.getItem('meetingai.session') && document.querySelector('#quickSttLanguage')?.value === 'auto' && !document.querySelector('#viewStudio').classList.contains('hidden')",'boot');
  const check=await evaluate(`(async()=>{const t=sessionStorage.getItem('meetingai.session');const a=await fetch('/api/bootstrap',{headers:{'X-MeetingAI-Session':t}});const b=await a.json();return {ok:a.ok,provider:b.settings?.activeLlmProvider,language:b.settings?.sttLanguage,templates:b.templates?.map(t=>t.id)};})()`);
- assert.equal(check.ok,true);assert.equal(check.provider,'OfflineBuiltIn');assert.ok(check.templates.includes('construction'));
+ assert.equal(check.ok,true);assert.equal(check.provider,'OfflineBuiltIn');assert.ok(check.templates.includes('phanvu'));
  await screenshot('01-studio');
  // Actual text creation through the UI.
  await evaluate(`(()=>{document.querySelector('#pasteTextBtn').click();document.querySelector('#pasteTitleInput').value='Kiểm thử cuộc họp công trường';document.querySelector('#pasteTranscriptInput').value='[00:01] Minh: Cần kiểm tra bản vẽ trước ngày 30/12.\\n[00:10] Minh: Chưa thống nhất phương án A.\\n[00:20] Lan: Tôi sẽ gửi bản vẽ ngày mai.';document.querySelector('#confirmPasteOfflineBtn').click();return true;})()`);
