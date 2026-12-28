@@ -1253,3 +1253,6 @@ mark.hl {
 .quick-tips-note { margin:6px 0 10px; }
 .quick-tips-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 @media(max-width:600px) { .quick-tips-panel { padding:12px; } .quick-tips-header h2 { font-size:16px; } .quick-tips-footer .btn-row { flex-wrap:wrap; justify-content:flex-end; } }
+
+.quick-tips-header > .chip { flex-shrink:0; min-width:54px; white-space:nowrap; text-align:center; }
+.quick-tips-header > div { min-width:0; }

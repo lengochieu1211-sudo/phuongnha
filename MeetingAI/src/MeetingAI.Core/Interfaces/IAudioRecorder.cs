@@ -46,5 +46,5 @@ public interface IAudioRecorder : IDisposable
     /// <summary>
     /// Converts any supported audio file (mp3, m4a, aac, wma, wav, etc.) to 16kHz 16-bit mono WAV if supported by the host OS.
     /// </summary>
-    bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error);
+    bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error, CancellationToken ct = default);
 }

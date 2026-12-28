@@ -43,6 +43,7 @@ public sealed partial class MainForm
 
             await Wait("!!sessionStorage.getItem('meetingai.session') && document.querySelector('#quickSttLanguage')?.value === 'auto' && document.querySelector('#quickTemplateSelect')?.options.length > 1", "bootstrap");
             await Wait("document.querySelector('#quickTipsDialog').open && document.querySelector('#quickTipsImage').complete && document.querySelector('#quickTipsImage').naturalWidth>0", "first-launch quick guide with real image");
+            await Wait("getComputedStyle(document.querySelector('#quickTipsCounter')).whiteSpace==='nowrap' && getComputedStyle(document.querySelector('#quickTipsCounter')).flexShrink==='0'", "tip counter single-line layout");
             await Capture("09-first-launch");
             await Eval("document.querySelector('#quickTipsNext').click();true");
             await Wait("document.querySelector('#quickTipsCounter').textContent==='2 / 6' && document.querySelector('#quickTipsImage').naturalWidth>0", "tip next");

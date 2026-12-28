@@ -30,6 +30,17 @@ public sealed class WavSttAndServerTests : IDisposable
             => Task.FromResult(_fn(request));
     }
 
+    private sealed class BlockingHttpHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("Impossible");
+        }
+    }
+
     private sealed class DummyRecorder : IAudioRecorder
     {
         public bool IsRecording => false;
@@ -46,7 +57,7 @@ public sealed class WavSttAndServerTests : IDisposable
         public RecordingStatusSnapshot StopRecording() => new();
         public RecordingStatusSnapshot GetStatus() => new() { DetectedMeetingApp = "Microsoft Teams" };
         public double GetAudioDurationSeconds(string filePath) => WavUtils.GetDurationSeconds(filePath);
-        public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error) { error = null; return false; }
+        public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); error = null; return false; }
         public void Dispose() { }
     }
 
@@ -72,6 +83,30 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(0, chunks[0].StartOffsetSeconds);
         Assert.True(chunks[1].StartOffsetSeconds > 2.5);
         Assert.InRange(chunks.Sum(c => c.DurationSeconds), 9.95, 10.05);
+    }
+
+    [Fact]
+    public void WavUtils_CancelledPreprocessingPreservesExistingOutputAndRejectsUnsupportedAudio()
+    {
+        var input = Path.Combine(_tempRoot, "original.wav");
+        var output = Path.Combine(_tempRoot, "existing.wav");
+        WavUtils.Write16kMonoPcmWav(input, new float[16000]);
+        var original = File.ReadAllBytes(input);
+        File.WriteAllText(output, "existing");
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.Throws<OperationCanceledException>(() => WavUtils.ConvertWavTo16kMono(input, output, cancellation.Token));
+        Assert.Equal("existing", File.ReadAllText(output));
+        Assert.Equal(original, File.ReadAllBytes(input));
+        Assert.Throws<OperationCanceledException>(() => WavUtils.SplitWavIntoChunks(input, Path.Combine(_tempRoot, "chunks"), 1000, cancellation.Token));
+        Assert.False(Directory.Exists(Path.Combine(_tempRoot, "chunks")));
+        Assert.Empty(Directory.GetFiles(_tempRoot, "*.part"));
+        var invalid = Path.Combine(_tempRoot, "invalid.wav");
+        File.WriteAllText(invalid, "not wave");
+        Assert.Throws<InvalidDataException>(() => WavUtils.SplitWavIntoChunks(invalid, Path.Combine(_tempRoot, "chunks"), 1000));
+        Assert.Throws<InvalidDataException>(() => WavUtils.ConvertWavTo16kMono(invalid, output));
+        Assert.Equal("existing", File.ReadAllText(output));
+        Assert.Throws<InvalidOperationException>(() => WavUtils.ConvertWavTo16kMono(input, input));
     }
 
     [Fact]
@@ -235,6 +270,105 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.True(updated.SummaryNeedsReview);
         Assert.Equal("Biên bản cũ", updated.SummaryMarkdown);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"))).StatusCode);
+    }
+
+    private sealed class FixedAudioDialog : IDesktopDialogService
+    {
+        public string? Picked { get; set; }
+        public string? PickAudioFile() => Picked;
+        public string? PickWhisperModelFile() => null;
+        public string? PickSaveFile(string suggestedFileName, string filter) => null;
+        public void OpenFolderInExplorer(string folderPath) { }
+    }
+
+    [Fact]
+    public async Task NativeImport_RejectsEmptyAndInvalidAudioBeforeLeavingCopy_ValidAudioPreservesOriginal()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder();
+        var dialogs = new FixedAudioDialog();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(),
+            new LocalWhisperManager(_tempRoot), _ => null, dialogs);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        foreach (var name in new[] { "invalid.wav", "empty.wav", "malware.exe" })
+        {
+            var p = Path.Combine(_tempRoot, name);
+            File.WriteAllText(p, name.StartsWith("empty") ? "" : "malformed");
+            dialogs.Picked = p;
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/api/dialogs/pick-audio", null)).StatusCode);
+            Assert.Empty(repo.ListAll());
+            Assert.Empty(Directory.GetFiles(repo.RecordingsDirectory));
+            Assert.True(File.Exists(p));
+        }
+        var valid = Path.Combine(_tempRoot, "valid.wav");
+        WavUtils.Write16kMonoPcmWav(valid, new float[16000]);
+        dialogs.Picked = valid;
+        (await client.PostAsync("/api/dialogs/pick-audio", null)).EnsureSuccessStatusCode();
+        var meeting = Assert.Single(repo.ListAll());
+        Assert.Equal(1, meeting.DurationSeconds, 2);
+        Assert.NotEqual(valid, meeting.AudioFilePath);
+        Assert.Equal(File.ReadAllBytes(valid), File.ReadAllBytes(meeting.AudioFilePath!));
+    }
+
+    [Fact]
+    public async Task JobCancellationAndNetworkTimeoutAreDistinctAndPreserveOldTranscript()
+    {
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s => s.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "synthetic-test");
+        var repo = new MeetingRepository(_tempRoot);
+        var audio = Path.Combine(_tempRoot, "speech.wav");
+        WavUtils.Write16kMonoPcmWav(audio, new float[16000]);
+        var meeting = repo.Save(new MeetingRecord { AudioFilePath = audio, DurationSeconds = 1,
+            Status = MeetingStatus.Completed, FullTranscript = "Bản cũ", SummaryMarkdown = "Biên bản cũ" });
+        using var recorder = new DummyRecorder();
+        using var blocking = new BlockingHttpHandler();
+        using var http = new HttpClient(blocking);
+        async Task<string> Start(HttpClient client)
+        {
+            using var response = await client.PostAsync($"/api/meetings/{meeting.Id}/transcribe", new StringContent(
+                """{"provider":"OpenAI","sttProvider":"OpenAIWhisper"}""", Encoding.UTF8, "application/json"));
+            response.EnsureSuccessStatusCode();
+            using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return json.RootElement.GetProperty("job").GetProperty("jobId").GetString()!;
+        }
+        async Task<string> Result(HttpClient client, string id)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{id}"));
+                var state = json.RootElement.GetProperty("job").GetProperty("state").GetString()!;
+                if (state != "running") return state;
+                await Task.Delay(40);
+            }
+            throw new TimeoutException("Job did not finish");
+        }
+        using (var server = new LocalWebApiServer(store, repo, recorder, new LlmService(http), new SttService(http), new LocalWhisperManager(_tempRoot), _ => null))
+        {
+            server.Start();
+            using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+            client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+            var id = await Start(client);
+            await blocking.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            (await client.PostAsync($"/api/jobs/{id}/cancel", null)).EnsureSuccessStatusCode();
+            Assert.Equal("cancelled", await Result(client, id));
+            Assert.Equal(MeetingStatus.Completed, repo.GetById(meeting.Id)!.Status);
+            Assert.Equal("Bản cũ", repo.GetById(meeting.Id)!.FullTranscript);
+            Assert.Equal("Biên bản cũ", repo.GetById(meeting.Id)!.SummaryMarkdown);
+        }
+        using var timeout = new HttpClient(new StubHttpHandler(_ => throw new TaskCanceledException("Synthetic provider timeout")));
+        using (var server = new LocalWebApiServer(store, repo, recorder, new LlmService(timeout), new SttService(timeout), new LocalWhisperManager(_tempRoot), _ => null))
+        {
+            server.Start();
+            using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+            client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+            var id = await Start(client);
+            Assert.Equal("failed", await Result(client, id));
+            Assert.Equal(MeetingStatus.Error, repo.GetById(meeting.Id)!.Status);
+            Assert.Equal("Bản cũ", repo.GetById(meeting.Id)!.FullTranscript);
+        }
     }
 
     [Fact]
@@ -580,6 +714,54 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Contains("project", done.FullTranscript, StringComparison.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(done.SummaryMarkdown));
         Assert.NotEmpty(done.Segments);
+        Assert.Equal(0, calls);
+    }
+
+    [OfflineModelFact]
+    public async Task OfflinePipelineRealModel_LongFileCancelsAfterFirstChunkThenResumesWithoutHttp()
+    {
+        var model = Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
+        var audio = Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
+        var normalized = Path.Combine(_tempRoot, "speech16.wav");
+        WavUtils.ConvertWavTo16kMono(audio, normalized);
+        var header = WavUtils.ReadHeader(normalized)!;
+        int count = checked((int)(header.DataLength / 2));
+        int boundary = 16000 * 300; // exact production chunk boundary
+        var samples = new float[boundary + count + 16000];
+        using (var input = File.OpenRead(normalized))
+        {
+            input.Position = header.DataOffset;
+            using var reader = new BinaryReader(input);
+            for (int i = 0; i < count; i++)
+            {
+                float sample = reader.ReadInt16() / 32768f;
+                samples[i] = sample;
+                samples[boundary + i] = sample;
+            }
+        }
+        var longAudio = Path.Combine(_tempRoot, "speech-long.wav");
+        WavUtils.Write16kMonoPcmWav(longAudio, samples);
+        var settings = new AppSettings { ActiveSttProvider = SttProviderType.LocalWhisper, LocalWhisperModelPath = model, SttLanguage = "en" };
+        var checkpointPath = Path.Combine(_tempRoot, "speech-progress.json");
+        int calls = 0;
+        using var handler = new HttpClient(new StubHttpHandler(_ => { Interlocked.Increment(ref calls); throw new InvalidOperationException("External request forbidden"); }));
+        var service = new SttService(handler);
+        using var cancel = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.TranscribeAsync(longAudio, settings, onProgress: s => { if (s.Contains("bắt đầu phần 2/2")) cancel.Cancel(); }, ct: cancel.Token, checkpointPath: checkpointPath));
+        var fingerprint = await SpeechCheckpoint.GetFingerprintAsync(longAudio, model, settings.SttLanguage, settings.SttInitialPrompt, CancellationToken.None);
+        var saved = SpeechCheckpoint.Load(checkpointPath, fingerprint, 2);
+        Assert.Equal(1, saved.CompletedChunks);
+        Assert.NotEmpty(saved.Segments);
+        Assert.Contains(saved.Segments, s => s.Text.Contains("project", StringComparison.OrdinalIgnoreCase));
+        var progress = new List<string>();
+        var result = await service.TranscribeAsync(longAudio, settings, onProgress: progress.Add, checkpointPath: checkpointPath);
+        Assert.Contains(progress, x => x.Contains("Tiếp tục từ phần 2/2"));
+        Assert.DoesNotContain(progress, x => x.Contains("bắt đầu phần 1/2"));
+        Assert.Contains(result.Segments, s => s.StartSeconds < 300 && s.Text.Contains("project", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Segments, s => s.StartSeconds >= 300 && s.Text.Contains("project", StringComparison.OrdinalIgnoreCase));
+        Assert.All(result.Segments, s => Assert.InRange(s.EndSeconds, s.StartSeconds, WavUtils.GetDurationSeconds(longAudio) + 1));
+        Assert.Equal(2, SpeechCheckpoint.Load(checkpointPath, fingerprint, 2).CompletedChunks);
         Assert.Equal(0, calls);
     }
 

@@ -330,25 +330,39 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
         }
     }
 
-    public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error)
+    public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error, CancellationToken ct = default)
     {
         error = null;
+        ct.ThrowIfCancellationRequested();
+        if (string.Equals(Path.GetFullPath(inputPath), Path.GetFullPath(outputWavPath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Không ghi đè file âm thanh gốc khi chuẩn hóa.");
+        string temp = outputWavPath + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(outputWavPath) ?? ".");
             using var reader = new MediaFoundationReader(inputPath);
-            using var resampler = new MediaFoundationResampler(reader, TargetPcmFormat)
+            using var resampler = new MediaFoundationResampler(reader, TargetPcmFormat) { ResamplerQuality = 60 };
+            using (var writer = new WaveFileWriter(temp, TargetPcmFormat))
             {
-                ResamplerQuality = 60
-            };
-            WaveFileWriter.CreateWaveFile(outputWavPath, resampler);
+                byte[] buffer = new byte[65536];
+                int read;
+                while ((read = resampler.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    writer.Write(buffer, 0, read);
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, outputWavPath, true);
             return true;
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             error = ex.Message;
             return false;
         }
+        finally { if (File.Exists(temp)) try { File.Delete(temp); } catch { } }
     }
 
     private void RunMixerLoop(CancellationToken ct)

@@ -164,20 +164,40 @@ public static class WavUtils
     /// Stream-converts any standard PCM (8/16/24/32-bit) or IEEE Float (32-bit) WAV into 16kHz 16-bit Mono PCM WAV
     /// using constant low memory (~1MB RAM) even for multi-hour 48kHz recordings.
     /// </summary>
-    public static void ConvertWavTo16kMono(string inputWavPath, string outputWavPath)
+    public static void ConvertWavTo16kMono(string inputWavPath, string outputWavPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.Equals(Path.GetFullPath(inputWavPath), Path.GetFullPath(outputWavPath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Không ghi đè file âm thanh gốc khi chuẩn hóa.");
+        Directory.CreateDirectory(Path.GetDirectoryName(outputWavPath) ?? ".");
+        string temp = outputWavPath + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            ConvertWavCore(inputWavPath, temp, ct);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, outputWavPath, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private static void ConvertWavCore(string inputWavPath, string outputWavPath, CancellationToken ct)
     {
         using var input = File.OpenRead(inputWavPath);
         var header = ReadHeader(input) ?? throw new InvalidDataException("File WAV không hợp lệ hoặc không được hỗ trợ.");
 
-        if (header.SampleRate <= 0 || header.Channels <= 0 || header.BitsPerSample < 8)
-            throw new InvalidDataException("Thông số định dạng WAV không hợp lệ.");
-
+        if (!IsSupportedPcm(header))
+            throw new InvalidDataException("WAV không hợp lệ hoặc không phải PCM 8/16/24/32-bit hay Float 32-bit. Hãy chuyển file WAV về PCM trước khi nhận diện.");
         if (header.AudioFormat == 1 && header.SampleRate == 16000 && header.Channels == 1 && header.BitsPerSample == 16)
         {
-            if (!string.Equals(Path.GetFullPath(inputWavPath), Path.GetFullPath(outputWavPath), StringComparison.OrdinalIgnoreCase))
+            // Copy in cancellable blocks; never leave a partial normalized output.
+            input.Position = 0;
+            using var output = File.Create(outputWavPath);
+            var buffer = new byte[65536];
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(outputWavPath) ?? ".");
-                File.Copy(inputWavPath, outputWavPath, overwrite: true);
+                ct.ThrowIfCancellationRequested();
+                output.Write(buffer, 0, read);
             }
             return;
         }
@@ -210,13 +230,14 @@ public static class WavUtils
         int outBufIdx = 0;
         while (remainingBytes > 0)
         {
+            ct.ThrowIfCancellationRequested();
             int toRead = (int)Math.Min(rawBuf.Length, remainingBytes);
             toRead -= toRead % frameBytes;
             if (toRead <= 0) break;
 
-            int read = input.Read(rawBuf, 0, toRead);
-            if (read <= 0) break;
-            int validBytes = read - (read % frameBytes);
+            input.ReadExactly(rawBuf.AsSpan(0, toRead));
+            int read = toRead;
+            int validBytes = read;
             remainingBytes -= read;
 
             int framesRead = validBytes / frameBytes;
@@ -250,6 +271,7 @@ public static class WavUtils
                 int idx1 = Math.Min(idx0 + 1, totalAvail - 1);
                 float frac = (float)(srcPos - idx0);
                 float sample = monoBlock[idx0] * (1f - frac) + monoBlock[idx1] * frac;
+                if (!float.IsFinite(sample)) sample = 0f;
 
                 short pcm = (short)Math.Round(Math.Clamp(sample, -1f, 1f) * 32767f);
                 outPcmBuf[outBufIdx++] = (byte)(pcm & 0xFF);
@@ -278,7 +300,8 @@ public static class WavUtils
 
         // Patch final RIFF & data chunk sizes
         long dataBytes = totalOutputSamples * 2;
-        uint safeDataBytes = (uint)Math.Min(dataBytes, uint.MaxValue - 36);
+        if (dataBytes > uint.MaxValue - 36) throw new IOException("File WAV chuẩn hóa vượt giới hạn định dạng RIFF.");
+        uint safeDataBytes = (uint)dataBytes;
         outFs.Position = 0;
         WriteWavHeader(bw, 16000, 1, 16, safeDataBytes);
         outFs.Flush();
@@ -318,16 +341,22 @@ public static class WavUtils
     /// Splits a WAV file into chunks smaller than maxChunkBytes (default 18MB ~ 9.5 minutes at 16kHz mono)
     /// so long 2-3 hour meetings never exceed OpenAI/Groq/Gemini upload limits.
     /// </summary>
-    public static List<AudioChunkInfo> SplitWavIntoChunks(string wavPath, string tempDir, long maxChunkBytes = 18 * 1024 * 1024)
+    private static bool IsSupportedPcm(WavHeaderInfo header)
     {
+        if (header.SampleRate is <= 0 or > 768000 || header.Channels is <= 0 or > 64) return false;
+        if (!(header.AudioFormat == 1 && (header.BitsPerSample is 8 or 16 or 24 or 32) || header.AudioFormat == 3 && header.BitsPerSample == 32)) return false;
+        int frameBytes = header.Channels * (header.BitsPerSample / 8);
+        return header.DataLength > 0 && header.DataLength % frameBytes == 0;
+    }
+
+    public static List<AudioChunkInfo> SplitWavIntoChunks(string wavPath, string tempDir, long maxChunkBytes = 18 * 1024 * 1024, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
         var header = ReadHeader(wavPath);
-        if (header == null)
-        {
-            return new List<AudioChunkInfo>
-            {
-                new() { FilePath = wavPath, StartOffsetSeconds = 0, DurationSeconds = 0, IsTemporary = false }
-            };
-        }
+        if (header == null || !IsSupportedPcm(header))
+            throw new InvalidDataException("Không thể chia file WAV không hợp lệ hoặc không có mẫu âm thanh.");
+        if (maxChunkBytes <= 44 + header.Channels * (header.BitsPerSample / 8) || maxChunkBytes > uint.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(maxChunkBytes));
 
         var fileSize = new FileInfo(wavPath).Length;
         if (fileSize <= maxChunkBytes)
@@ -357,26 +386,32 @@ public static class WavUtils
         long bytesProcessed = 0;
         int index = 0;
         var copyBuf = new byte[65536];
+        var created = new List<string>();
+        string token = Guid.NewGuid().ToString("N");
 
+        try
+        {
         while (remaining > 0)
         {
+            ct.ThrowIfCancellationRequested();
             long thisChunkBytes = Math.Min(remaining, chunkDataBytes);
             thisChunkBytes -= thisChunkBytes % blockAlign;
             if (thisChunkBytes <= 0) break;
 
-            var chunkPath = Path.Combine(tempDir, $"chunk_{index:D3}.wav");
-            using (var outFs = File.Create(chunkPath))
+            var chunkPath = Path.Combine(tempDir, $"chunk_{token}_{index:D3}.wav");
+            created.Add(chunkPath);
+            using (var outFs = new FileStream(chunkPath, FileMode.CreateNew, FileAccess.Write))
             using (var bw = new BinaryWriter(outFs, Encoding.ASCII))
             {
                 WriteWavHeader(bw, header.SampleRate, (short)header.Channels, (short)header.BitsPerSample, (uint)thisChunkBytes, header.AudioFormat);
                 long left = thisChunkBytes;
                 while (left > 0)
                 {
+                    ct.ThrowIfCancellationRequested();
                     int toRead = (int)Math.Min(copyBuf.Length, left);
-                    int read = input.Read(copyBuf, 0, toRead);
-                    if (read <= 0) break;
-                    outFs.Write(copyBuf, 0, read);
-                    left -= read;
+                    input.ReadExactly(copyBuf.AsSpan(0, toRead));
+                    outFs.Write(copyBuf, 0, toRead);
+                    left -= toRead;
                 }
             }
 
@@ -393,7 +428,14 @@ public static class WavUtils
             index++;
         }
 
+        ct.ThrowIfCancellationRequested();
         return chunks;
+        }
+        catch
+        {
+            foreach (var path in created) try { File.Delete(path); } catch { }
+            throw;
+        }
     }
 
     private static void WriteWavHeader(BinaryWriter bw, int sampleRate, short channels, short bitsPerSample, uint dataSize, ushort audioFormat = 1)

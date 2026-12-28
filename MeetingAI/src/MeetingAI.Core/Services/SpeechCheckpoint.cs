@@ -26,7 +26,7 @@ public sealed class SpeechCheckpoint
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)));
     }
 
-    public static SpeechCheckpoint Load(string? path, string fingerprint, int count)
+    public static SpeechCheckpoint Load(string? path, string fingerprint, int count, IReadOnlyList<AudioChunkInfo>? chunks = null)
     {
         if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
         {
@@ -35,12 +35,23 @@ public sealed class SpeechCheckpoint
                 var saved = JsonSerializer.Deserialize<SpeechCheckpoint>(File.ReadAllText(path));
                 if (saved != null && saved.Fingerprint == fingerprint && saved.ChunkCount == count &&
                     saved.CompletedChunks >= 0 && saved.CompletedChunks <= count &&
-                    saved.Segments != null && saved.Languages != null) return saved;
+                    saved.Segments != null && saved.Languages != null && IsValid(saved, chunks)) return saved;
             }
             catch (JsonException) { }
             catch (IOException) { }
         }
         return new SpeechCheckpoint { Fingerprint = fingerprint, ChunkCount = count };
+    }
+
+    private static bool IsValid(SpeechCheckpoint saved, IReadOnlyList<AudioChunkInfo>? chunks)
+    {
+        if (saved.CompletedChunks == 0) return saved.Segments.Count == 0;
+        if (chunks != null && chunks.Count != saved.ChunkCount) return false;
+        double limit = chunks == null ? double.PositiveInfinity :
+            chunks[saved.CompletedChunks - 1].StartOffsetSeconds + chunks[saved.CompletedChunks - 1].DurationSeconds;
+        return saved.Segments.All(s => s != null && !string.IsNullOrWhiteSpace(s.Text) &&
+            double.IsFinite(s.StartSeconds) && double.IsFinite(s.EndSeconds) &&
+            s.StartSeconds >= 0 && s.EndSeconds >= s.StartSeconds && s.EndSeconds <= limit + 1);
     }
 
     public void Save(string? path)

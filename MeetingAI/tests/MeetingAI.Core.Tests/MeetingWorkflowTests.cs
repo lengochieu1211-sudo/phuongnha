@@ -63,6 +63,13 @@ public class MeetingWorkflowTests
             Assert.Single(reopened.Segments);
             Assert.Equal(0, SpeechCheckpoint.Load(path, "two", 3).CompletedChunks);
             Assert.Equal(0, SpeechCheckpoint.Load(path, "one", 4).CompletedChunks);
+            var chunks = new List<AudioChunkInfo> {
+                new() { StartOffsetSeconds = 0, DurationSeconds = 2 },
+                new() { StartOffsetSeconds = 2, DurationSeconds = 2 },
+                new() { StartOffsetSeconds = 4, DurationSeconds = 5 }
+            };
+            // The claimed completed chunk cannot contain a segment ending seven seconds in.
+            Assert.Equal(0, SpeechCheckpoint.Load(path, "one", 3, chunks).CompletedChunks);
             File.WriteAllText(path, "{corrupt");
             Assert.Equal(0, SpeechCheckpoint.Load(path, "one", 3).CompletedChunks);
         }

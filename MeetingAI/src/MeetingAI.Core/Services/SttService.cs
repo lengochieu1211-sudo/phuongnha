@@ -142,7 +142,7 @@ public sealed class SttService
         var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_stt_" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 18 * 1024 * 1024, audioConverter, onProgress);
+            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 18 * 1024 * 1024, audioConverter, onProgress, ct);
             var allSegments = new List<TranscriptSegment>();
             var fullParts = new List<string>();
             var endpoint = $"{baseUrl.TrimEnd('/')}/audio/transcriptions";
@@ -258,7 +258,7 @@ public sealed class SttService
         var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_gemini_stt_" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 11 * 1024 * 1024, audioConverter, onProgress);
+            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 11 * 1024 * 1024, audioConverter, onProgress, ct);
             var allSegments = new List<TranscriptSegment>();
             var fallbackParts = new List<string>();
 
@@ -414,36 +414,29 @@ public sealed class SttService
             var wav16k = Path.Combine(tempDir, "input_16k.wav");
             onProgress?.Invoke("Đang chuẩn hóa âm thanh 16kHz cho Whisper Offline...");
 
-            bool isWav = string.Equals(Path.GetExtension(audioFilePath), ".wav", StringComparison.OrdinalIgnoreCase);
-            if (isWav)
-            {
-                WavUtils.ConvertWavTo16kMono(audioFilePath, wav16k);
-            }
-            else if (audioConverter != null && audioConverter.TryConvertToWhisperWav(audioFilePath, wav16k, out _))
-            {
-                // Converted via Windows Media Foundation
-            }
-            else
-            {
-                throw new InvalidOperationException("Whisper Offline yêu cầu định dạng WAV hoặc chuyển đổi qua Windows Media Foundation. Vui lòng chọn file WAV/MP3/M4A trên Windows.");
-            }
+            NormalizeInputWav(audioFilePath, wav16k, audioConverter, ct);
 
             const long chunkBytes = 9_600_044; // ~5 minutes at 16 kHz PCM16 mono
-            var chunks = WavUtils.SplitWavIntoChunks(wav16k, tempDir, chunkBytes);
+            var chunks = WavUtils.SplitWavIntoChunks(wav16k, tempDir, chunkBytes, ct);
             var fingerprint = await SpeechCheckpoint.GetFingerprintAsync(audioFilePath, modelPath, settings.SttLanguage, settings.SttInitialPrompt, ct);
-            var checkpoint = SpeechCheckpoint.Load(checkpointPath, fingerprint, chunks.Count);
+            var checkpoint = SpeechCheckpoint.Load(checkpointPath, fingerprint, chunks.Count, chunks);
             var segments = checkpoint.Segments;
             var detectedLanguages = new HashSet<string>(checkpoint.Languages, StringComparer.OrdinalIgnoreCase);
-            if (checkpoint.CompletedChunks > 0)
+            if (checkpoint.CompletedChunks == chunks.Count)
+                onProgress?.Invoke($"Đã nhận diện đủ {chunks.Count}/{chunks.Count} phần; đang khôi phục kết quả đã lưu.");
+            else if (checkpoint.CompletedChunks > 0)
                 onProgress?.Invoke($"Tiếp tục từ phần {checkpoint.CompletedChunks + 1}/{chunks.Count}; các phần đã lưu được giữ nguyên.");
-            onProgress?.Invoke($"Đang nạp model Whisper Offline ({Path.GetFileName(modelPath)})...");
-            using var factory = WhisperFactory.FromPath(modelPath);
+            if (checkpoint.CompletedChunks < chunks.Count)
+                onProgress?.Invoke($"Đang nạp model Whisper Offline ({Path.GetFileName(modelPath)})...");
+            using var factory = checkpoint.CompletedChunks < chunks.Count ? WhisperFactory.FromPath(modelPath) : null;
             int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 8);
             for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var chunk = chunks[i];
-                var builder = factory.CreateBuilder().WithThreads(threads);
+                onProgress?.Invoke($"Whisper Offline: bắt đầu phần {i + 1}/{chunks.Count}");
+                ct.ThrowIfCancellationRequested();
+                var builder = factory!.CreateBuilder().WithThreads(threads);
                 if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
                     !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
                     builder.WithLanguage(settings.SttLanguage.Trim());
@@ -459,11 +452,14 @@ public sealed class SttService
                     if (string.IsNullOrWhiteSpace(txt) ||
                         txt.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
                         txt.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase)) continue;
+                    double start = Math.Clamp(seg.Start.TotalSeconds, 0, chunk.DurationSeconds);
+                    double end = Math.Clamp(seg.End.TotalSeconds, start, chunk.DurationSeconds);
+                    if (end <= start) continue;
                     if (!string.IsNullOrWhiteSpace(seg.Language)) detectedLanguages.Add(seg.Language);
                     chunkSegments.Add(new TranscriptSegment
                     {
-                        StartSeconds = chunk.StartOffsetSeconds + seg.Start.TotalSeconds,
-                        EndSeconds = chunk.StartOffsetSeconds + seg.End.TotalSeconds,
+                        StartSeconds = chunk.StartOffsetSeconds + start,
+                        EndSeconds = chunk.StartOffsetSeconds + end,
                         Text = txt,
                         NeedsReview = Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
                     });
@@ -476,6 +472,7 @@ public sealed class SttService
                 checkpoint.Save(checkpointPath);
             }
 
+            ct.ThrowIfCancellationRequested();
             NormalizeSegmentEndTimes(segments);
             return new TranscriptionResult
             {
@@ -551,13 +548,36 @@ public sealed class SttService
         throw new HttpRequestException($"[{providerLabel}] Không thể kết nối sau {maxAttempts} lần thử.");
     }
 
+    private static void NormalizeInputWav(string audioFilePath, string outputPath, IAudioRecorder? audioConverter, CancellationToken ct)
+    {
+        if (string.Equals(Path.GetExtension(audioFilePath), ".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            try { WavUtils.ConvertWavTo16kMono(audioFilePath, outputPath, ct); return; }
+            catch (InvalidDataException) when (audioConverter != null)
+            {
+                // Let Windows handle other supported WAV layouts, e.g. WAVE_FORMAT_EXTENSIBLE.
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (audioConverter != null)
+        {
+            if (audioConverter.TryConvertToWhisperWav(audioFilePath, outputPath, out var error, ct)) return;
+            throw new InvalidDataException($"Không chuẩn hóa được âm thanh: {error ?? "Định dạng chưa được hỗ trợ."}");
+        }
+
+        throw new InvalidOperationException("Whisper Offline yêu cầu WAV PCM hoặc bộ chuyển đổi âm thanh của Windows. Vui lòng chọn file WAV/MP3/M4A hợp lệ.");
+    }
+
     private static List<AudioChunkInfo> PrepareChunksForUpload(
         string audioFilePath,
         string tempDir,
         long maxChunkBytes,
         IAudioRecorder? audioConverter,
-        Action<string>? onProgress)
+        Action<string>? onProgress,
+        CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var ext = Path.GetExtension(audioFilePath).ToLowerInvariant();
         var fileSize = new FileInfo(audioFilePath).Length;
 
@@ -580,8 +600,8 @@ public sealed class SttService
             Directory.CreateDirectory(tempDir);
             onProgress?.Invoke("File ghi âm dài — đang tối ưu 16kHz & tự động chia nhỏ đoạn để gửi AI...");
             var normalizedWav = Path.Combine(tempDir, "normalized_16k.wav");
-            WavUtils.ConvertWavTo16kMono(audioFilePath, normalizedWav);
-            return WavUtils.SplitWavIntoChunks(normalizedWav, tempDir, maxChunkBytes);
+            NormalizeInputWav(audioFilePath, normalizedWav, audioConverter, ct);
+            return WavUtils.SplitWavIntoChunks(normalizedWav, tempDir, maxChunkBytes, ct);
         }
 
         if (fileSize <= maxChunkBytes)
@@ -597,9 +617,9 @@ public sealed class SttService
             Directory.CreateDirectory(tempDir);
             onProgress?.Invoke("File âm thanh lớn (>18MB) — đang chuyển sang WAV 16kHz và chia nhỏ...");
             var converted = Path.Combine(tempDir, "converted_16k.wav");
-            if (audioConverter.TryConvertToWhisperWav(audioFilePath, converted, out var err))
+            if (audioConverter.TryConvertToWhisperWav(audioFilePath, converted, out var err, ct))
             {
-                return WavUtils.SplitWavIntoChunks(converted, tempDir, maxChunkBytes);
+                return WavUtils.SplitWavIntoChunks(converted, tempDir, maxChunkBytes, ct);
             }
             throw new InvalidOperationException($"File âm thanh lớn hơn {maxChunkBytes / (1024 * 1024)}MB và không thể tự động chia nhỏ: {err}");
         }

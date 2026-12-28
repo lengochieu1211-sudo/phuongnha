@@ -525,8 +525,15 @@ public sealed class LocalWebApiServer : IDisposable
                     return;
                 }
 
-                var imported = ImportAudioFileToMeeting(picked);
-                await WriteJsonAsync(res, new { ok = true, meeting = imported });
+                try
+                {
+                    var imported = await ImportAudioFileToMeetingAsync(picked, _cts.Token);
+                    await WriteJsonAsync(res, new { ok = true, meeting = imported });
+                }
+                catch (UploadRejectedException ex)
+                {
+                    await WriteErrorAsync(res, ex.StatusCode, ex.Message);
+                }
                 return;
             }
 
@@ -704,8 +711,13 @@ public sealed class LocalWebApiServer : IDisposable
                 {
                     if (_jobTokens.TryGetValue(jobId, out var jCts))
                     {
-                        jCts.Cancel();
-                        if (_jobs.TryGetValue(jobId, out var j))
+                        try { jCts.Cancel(); }
+                        catch (ObjectDisposedException)
+                        {
+                            await WriteJsonAsync(res, new { ok = false, message = "Tiến trình đã kết thúc." });
+                            return;
+                        }
+                        if (_jobs.TryGetValue(jobId, out var j) && j.State == "running")
                         {
                             j.Message = "Đang hủy tiến trình...";
                         }
@@ -1041,28 +1053,44 @@ public sealed class LocalWebApiServer : IDisposable
         }
     }
 
-    private MeetingRecord ImportAudioFileToMeeting(string sourcePath)
+    private async Task<MeetingRecord> ImportAudioFileToMeetingAsync(string sourcePath, CancellationToken ct)
     {
         var ext = Path.GetExtension(sourcePath);
-        var destPath = Path.Combine(_repo.RecordingsDirectory, $"import_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
-        File.Copy(sourcePath, destPath, overwrite: true);
-
-        double duration = _recorder.GetAudioDurationSeconds(destPath);
-        if (duration <= 0 && ext.Equals(".wav", StringComparison.OrdinalIgnoreCase))
+        if (!AllowedAudioExtensions.Contains(ext))
+            throw new UploadRejectedException(400, $"Định dạng file '{ext}' không được hỗ trợ.");
+        if (new FileInfo(sourcePath).Length == 0)
+            throw new UploadRejectedException(400, "File ghi âm rỗng.");
+        var destPath = Path.Combine(_repo.RecordingsDirectory, $"import_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext}");
+        bool committed = false;
+        try
         {
-            duration = WavUtils.GetDurationSeconds(destPath);
+            await using (var input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await using (var output = new FileStream(destPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await input.CopyToAsync(output, 81920, ct);
+            ct.ThrowIfCancellationRequested();
+            double duration = _recorder.GetAudioDurationSeconds(destPath);
+            if (duration <= 0 && ext.Equals(".wav", StringComparison.OrdinalIgnoreCase))
+                duration = WavUtils.GetDurationSeconds(destPath);
+            if (!double.IsFinite(duration) || duration <= 0)
+                throw new UploadRejectedException(400, "Không đọc được thời lượng file ghi âm.");
+            var meeting = new MeetingRecord
+            {
+                Title = Path.GetFileNameWithoutExtension(sourcePath),
+                DetectedApp = "Nhập file âm thanh",
+                AudioFilePath = destPath,
+                DurationSeconds = duration,
+                Status = MeetingStatus.Recorded,
+                TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
+            };
+            ct.ThrowIfCancellationRequested();
+            var saved = _repo.Save(meeting);
+            committed = true;
+            return saved;
         }
-
-        var meeting = new MeetingRecord
+        finally
         {
-            Title = Path.GetFileNameWithoutExtension(sourcePath),
-            DetectedApp = "Nhập file âm thanh",
-            AudioFilePath = destPath,
-            DurationSeconds = duration,
-            Status = MeetingStatus.Recorded,
-            TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
-        };
-        return _repo.Save(meeting);
+            if (!committed) try { File.Delete(destPath); } catch (Exception ex) { AppLogger.Error("Không thể xóa file nhập chưa hoàn chỉnh.", ex); }
+        }
     }
 
     public static SttProviderType ResolveSpeechProvider(LlmProviderType? selectedProvider, SttProviderType configured) => selectedProvider switch
@@ -1145,8 +1173,12 @@ public sealed class LocalWebApiServer : IDisposable
                         ct,
                         _repo.GetSpeechCheckpointPath(meetingId));
 
+                    ct.ThrowIfCancellationRequested();
                     if (string.IsNullOrWhiteSpace(result.FullText))
+                    {
+                        if (settings.ActiveSttProvider == SttProviderType.LocalWhisper) _repo.ClearSpeechCheckpoint(meetingId);
                         throw new InvalidOperationException("Không nhận diện được lời nói. Kiểm tra file ghi âm hoặc ngôn ngữ; bản ghi gốc và biên bản cũ vẫn được giữ.");
+                    }
                     _repo.Update(meetingId, m =>
                     {
                         if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown)) m.SummaryNeedsReview = true;
@@ -1194,6 +1226,7 @@ public sealed class LocalWebApiServer : IDisposable
                         ct,
                         msg => job.Message = msg);
 
+                    ct.ThrowIfCancellationRequested();
                     _repo.Update(meetingId, m =>
                     {
                         m.SummaryMarkdown = summary;
@@ -1208,11 +1241,8 @@ public sealed class LocalWebApiServer : IDisposable
                 job.State = "completed";
                 job.Message = "Hoàn thành!";
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (jobCts.IsCancellationRequested)
             {
-                job.State = "cancelled";
-                job.Message = "Đã hủy tiến trình theo yêu cầu.";
-
                 _repo.Update(meetingId, m =>
                 {
                     if (m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing)
@@ -1222,6 +1252,8 @@ public sealed class LocalWebApiServer : IDisposable
                             : (!string.IsNullOrWhiteSpace(m.FullTranscript) ? MeetingStatus.Transcribed : MeetingStatus.Recorded);
                     }
                 });
+                job.Message = "Đã hủy tiến trình theo yêu cầu.";
+                job.State = "cancelled";
             }
             catch (Exception ex)
             {
