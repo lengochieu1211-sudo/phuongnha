@@ -124,7 +124,7 @@ jobs:
             }
             if (!$loaded) { throw 'Shipping WebView2 did not load' }
             $info = Invoke-RestMethod "$url/build-info.json"
-            if ($info.version -notmatch '^1\.0\.11' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
+            if ($info.version -notmatch '^1\.0\.12' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
             $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme','09-first-launch')
             foreach ($name in $names) {
               $file = Join-Path $env:RUNNER_TEMP "$name.png"
