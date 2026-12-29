@@ -185,6 +185,34 @@ public static class WavUtils
         }
     }
 
+    // A constant PCM interval (including digital silence or DC) cannot carry
+    // intelligible speech. Deliberately do not threshold quiet, fluctuating
+    // signals: regional accents or very low mic levels must not be discarded.
+    // Pad imperfect model timestamps; retain any returned text for review.
+    public static bool HasConstantPcmInterval(string path, double start, double end, CancellationToken ct = default)
+    {
+        if (!double.IsFinite(start) || !double.IsFinite(end) || start < 0 || end <= start) return false;
+        using var fs = File.OpenRead(path);
+        var h = ReadHeader(fs);
+        if (h == null || h.AudioFormat != 1 || h.SampleRate != 16000 || h.Channels != 1 ||
+            h.BitsPerSample != 16 || h.DataLength <= 0 || h.DataLength % 2 != 0 || h.DataLength > 9_600_000)
+            return false;
+        long samples = h.DataLength / 2;
+        long first = (long)Math.Floor(Math.Clamp(start - 0.25, 0, h.DurationSeconds) * h.SampleRate);
+        long last = (long)Math.Ceiling(Math.Clamp(end + 0.25, 0, h.DurationSeconds) * h.SampleRate);
+        first = Math.Min(first, samples); last = Math.Min(last, samples);
+        if (last - first < h.SampleRate / 5) return false;
+        fs.Position = h.DataOffset + first * 2;
+        using var reader = new BinaryReader(fs, Encoding.ASCII, leaveOpen: true);
+        short value = reader.ReadInt16();
+        for (long i = first + 1; i < last; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            if (reader.ReadInt16() != value) return false;
+        }
+        return true;
+    }
+
     public sealed record SpeechGainProfile(double Peak, double Rms, double Gain)
     {
         public bool IsQuiet => Gain > 1.05;

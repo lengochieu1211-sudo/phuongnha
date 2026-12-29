@@ -1177,6 +1177,101 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(before, System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
     }
 
+    [Fact]
+    public void ConstantPcmInterval_FlagsSilenceButNotVeryQuietFluctuatingSpeech()
+    {
+        var path = Path.Combine(_tempRoot, "signal.wav");
+        var samples = new float[16000 * 4];
+        for (int i = 0; i < 16000; i++) samples[i] = (float)(0.0002 * Math.Sin(i * 0.05));
+        WavUtils.Write16kMonoPcmWav(path, samples);
+        var original = File.ReadAllBytes(path);
+        Assert.False(WavUtils.HasConstantPcmInterval(path, 0, 0.9));
+        Assert.False(WavUtils.HasConstantPcmInterval(path, 1, 1.2)); // timing padding
+        Assert.True(WavUtils.HasConstantPcmInterval(path, 2, 3));
+        Assert.False(WavUtils.HasConstantPcmInterval(path, double.NaN, 3));
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task SilentWhisperOutput_IsRetainedForReviewEvenWhenModelIsConfident()
+    {
+        var wav = Path.Combine(_tempRoot, "silence.wav");
+        WavUtils.Write16kMonoPcmWav(wav, new float[16000]);
+        var model = Path.Combine(_tempRoot, "synthetic-model.bin");
+        File.WriteAllBytes(model, new byte[] { 1, 2, 3 });
+        var settings = new AppSettings { ActiveSttProvider = SttProviderType.LocalWhisper, LocalWhisperModelPath = model, SttLanguage = "en" };
+        var result = await new SttService(localRunner: new ScriptedWhisperRunner()).TranscribeAsync(wav, settings);
+        var segment = Assert.Single(result.Segments);
+        Assert.True(segment.NeedsReview);
+        Assert.Contains("Verified test words", result.FullText);
+        var meeting = new MeetingRecord { FullTranscript = result.FullText, Segments = result.Segments };
+        Assert.True(string.IsNullOrWhiteSpace(MeetingEvidence.UsableTranscript(meeting)));
+    }
+
+    [Fact]
+    public async Task GeminiAudio_PreservesWrappedReviewAndRejectsTruncatedTranscript()
+    {
+        var wav = Path.Combine(_tempRoot, "gemini.wav");
+        WavUtils.Write16kMonoPcmWav(wav, new float[16000 * 4]);
+        var settings = new AppSettings { ActiveSttProvider = SttProviderType.GeminiAudio, SttLanguage = "vi" };
+        settings.GetProviderConfig(LlmProviderType.Gemini).ApiKey = "AIza-test";
+        var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"[00:00] Nội dung một.\nKhông rõ dòng tiếp.\n[00:03] Nội dung hai."}]}}]}
+                """, Encoding.UTF8, "application/json")
+        });
+        var result = await new SttService(new HttpClient(handler)).TranscribeAsync(wav, settings);
+        Assert.Equal(2, result.Segments.Count);
+        Assert.True(result.Segments[0].NeedsReview);
+        Assert.False(result.Segments[1].NeedsReview);
+        Assert.Contains("Không rõ dòng tiếp.", result.FullText);
+        var truncated = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                {"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"[00:00] Bản ghi chưa đầy đủ."}]}}]}
+                """, Encoding.UTF8, "application/json")
+        });
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new SttService(new HttpClient(truncated)).TranscribeAsync(wav, settings));
+        Assert.Contains("MAX_TOKENS", ex.Message);
+    }
+
+    [Fact]
+    public async Task AllReviewSegments_BlockSummaryThroughApiAndPreservePreviousDraft()
+    {
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s => { s.ActiveLlmProvider = LlmProviderType.OfflineBuiltIn; });
+        var repo = new MeetingRepository(_tempRoot);
+        var meeting = repo.Save(new MeetingRecord {
+            Title = "Review pending", FullTranscript = "[00:00] [Cần xác minh] Unknown quantity",
+            Segments = new() { new() { StartSeconds = 0, EndSeconds = 2, Text = "Unknown quantity", NeedsReview = true } },
+            SummaryMarkdown = "Previous draft", SummaryNeedsReview = true
+        });
+        using var recorder = new DummyRecorder();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        using var request = await client.PostAsync($"/api/meetings/{meeting.Id}/summarize", new StringContent("""{"provider":"OfflineBuiltIn"}""", Encoding.UTF8, "application/json"));
+        request.EnsureSuccessStatusCode();
+        using var response = System.Text.Json.JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+        string id = response.RootElement.GetProperty("job").GetProperty("jobId").GetString()!;
+        string state = "";
+        for (int i = 0; i < 100; i++)
+        {
+            await Task.Delay(50);
+            using var result = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{id}"));
+            state = result.RootElement.GetProperty("job").GetProperty("state").GetString()!;
+            if (state != "running") break;
+        }
+        Assert.Equal("failed", state);
+        var done = repo.GetById(meeting.Id)!;
+        Assert.Equal("Previous draft", done.SummaryMarkdown);
+        Assert.True(done.SummaryNeedsReview);
+        Assert.Contains("Unknown quantity", done.FullTranscript);
+    }
+
     private sealed class ReviewWhisperRunner : IWhisperChunkRunner
     {
         public Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
@@ -1190,7 +1285,9 @@ public sealed class WavSttAndServerTests : IDisposable
     public async Task FlaggedSpeech_IsRetainedButNotPromotedToSummaryOrQuestionAnswer()
     {
         string wav = Path.Combine(_tempRoot, "review.wav"), model = Path.Combine(_tempRoot, "fake.bin");
-        WavUtils.Write16kMonoPcmWav(wav, new float[48000]);
+        var reviewSamples = new float[48000];
+        for (int i = 0; i < 16000; i++) reviewSamples[i] = (float)(0.02 * Math.Sin(i * 0.03));
+        WavUtils.Write16kMonoPcmWav(wav, reviewSamples);
         File.WriteAllBytes(model, new byte[] { 1, 2, 3 });
         var store = new SettingsStore(_tempRoot);
         store.Update(s => { s.ActiveSttProvider = SttProviderType.LocalWhisper; s.ActiveLlmProvider = LlmProviderType.OfflineBuiltIn; s.LocalWhisperModelPath = model; s.SttLanguage = "en"; });

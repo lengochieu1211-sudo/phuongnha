@@ -343,6 +343,13 @@ public sealed class SttService
                     throw new InvalidOperationException("Gemini Audio không trả về kết quả (có thể do bộ lọc nội dung hoặc file âm thanh bị lỗi).");
 
                 var firstCandidate = candidates[0];
+                // A non-STOP finish can return partial text with HTTP 200. Never
+                // silently save that as the complete meeting transcript.
+                if (firstCandidate.TryGetProperty("finishReason", out var finish) &&
+                    finish.ValueKind == JsonValueKind.String &&
+                    finish.GetString() is string reasonCode &&
+                    reasonCode is not ("STOP" or "FINISH_REASON_UNSPECIFIED"))
+                    throw new InvalidOperationException($"Gemini Audio chưa hoàn tất nhận diện phần {i + 1}/{chunks.Count} (Lý do: {reasonCode}). Hãy thử lại hoặc chọn model khác. Bản ghi gốc vẫn được giữ.");
                 if (!firstCandidate.TryGetProperty("content", out var contentEl) ||
                     !contentEl.TryGetProperty("parts", out var parts) ||
                     parts.ValueKind != JsonValueKind.Array)
@@ -372,7 +379,7 @@ public sealed class SttService
                         segment.SpeakerInferred = true;
                         segment.Text = speaker.Groups[3].Value.Trim();
                     }
-                    segment.NeedsReview = Regex.IsMatch(segment.Text, @"\[(nghe không rõ|inaudible|unclear)\]", RegexOptions.IgnoreCase)
+                    segment.NeedsReview = segment.NeedsReview || Regex.IsMatch(segment.Text, @"\[(nghe không rõ|inaudible|unclear)\]", RegexOptions.IgnoreCase)
                         || chunks.Count > 1 && segment.SpeakerInferred;
                 }
             }
@@ -465,7 +472,7 @@ public sealed class SttService
                         StartSeconds = chunk.StartOffsetSeconds + start,
                         EndSeconds = chunk.StartOffsetSeconds + end,
                         Text = txt,
-                        NeedsReview = seg.NeedsReview || Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
+                        NeedsReview = seg.NeedsReview || WavUtils.HasConstantPcmInterval(chunk.FilePath, start, end, ct) || Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
                     });
                     onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End)}");
                 }
