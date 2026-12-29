@@ -1607,7 +1607,7 @@
     if (!m) return;
     if (m.summaryNeedsReview && !confirm('Lời thoại đã thay đổi từ lần tạo biên bản. Tiếp tục với bản tóm tắt cũ?')) return;
     if (fmt === 'copy') {
-      await navigator.clipboard.writeText(m.summaryMarkdown || m.fullTranscript || '');
+      await navigator.clipboard.writeText((m.summaryNeedsReview && m.summaryMarkdown ? 'CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.\n\n' : '') + (m.summaryMarkdown || m.fullTranscript || ''));
       toast('Đã sao chép nội dung vào Clipboard!', 'success');
       return;
     }
@@ -1622,8 +1622,7 @@
       }
       return;
     } catch (e) {
-      if (fmt === 'pdf') { toast(e.message || 'Không xuất được PDF. Có thể xuất HTML và in PDF.', 'error'); return; }
-      window.location.href = `/api/meetings/${encodeURIComponent(m.id)}/export?format=${fmt}`;
+      toast(e.message || 'Không xuất được file. Kiểm tra thư mục lưu rồi thử lại.', 'error');
     }
   }
 
@@ -1631,13 +1630,16 @@
     const m = state.currentMeeting;
     if (!m) return;
     const val = $('summaryEditor').value;
-    const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ summaryMarkdown: val })
-    });
-    state.currentMeeting = r.meeting;
-    renderCurrentMeeting();
-    toast('Đã lưu bản tóm tắt!', 'success');
+    if (val === (m.summaryMarkdown || '')) { renderCurrentMeeting(); return; }
+    const reviewed = m.summaryNeedsReview && confirm('Anh đã đối chiếu biên bản với lời thoại mới? Chọn Hủy để vẫn lưu bản sửa nhưng giữ cảnh báo.');
+    try {
+      const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ summaryMarkdown: val, expectedSummaryMarkdown: m.summaryMarkdown || '', expectedFullTranscript: m.fullTranscript || '', confirmSummaryReview: !!reviewed })
+      });
+      if (state.currentMeeting?.id === m.id) { state.currentMeeting = r.meeting; renderCurrentMeeting(); }
+      toast('Đã lưu bản tóm tắt!', 'success');
+    } catch (err) { toast(err.message, 'error'); }
   }
 
   async function saveTranscriptEdits() {
@@ -1647,13 +1649,14 @@
     if (val === (m.fullTranscript || '')) { renderCurrentMeeting(); return; }
     if (m.segments?.some(s => s.speaker || s.needsReview || s.speakerInferred) &&
       !confirm('Sửa toàn bộ lời thoại có thể thay đổi nhãn và mốc đoạn. Anh có muốn tiếp tục?')) return;
-    const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ fullTranscript: val })
-    });
-    state.currentMeeting = r.meeting;
-    renderCurrentMeeting();
-    toast('Đã lưu và đồng bộ văn bản lời thoại!', 'success');
+    try {
+      const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ fullTranscript: val, expectedFullTranscript: m.fullTranscript || '' })
+      });
+      if (state.currentMeeting?.id === m.id) { state.currentMeeting = r.meeting; renderCurrentMeeting(); }
+      toast('Đã lưu và đồng bộ văn bản lời thoại!', 'success');
+    } catch (err) { toast(err.message, 'error'); }
   }
 
   async function saveNotesEdits() {
@@ -1929,7 +1932,9 @@
 
     $('copySummaryBtn').addEventListener('click', async () => {
       if (state.currentMeeting?.summaryMarkdown) {
-        await navigator.clipboard.writeText(state.currentMeeting.summaryMarkdown);
+        const m = state.currentMeeting;
+        if (m.summaryNeedsReview && !confirm('Lời thoại đã thay đổi. Sao chép biên bản cũ kèm cảnh báo?')) return;
+        await navigator.clipboard.writeText((m.summaryNeedsReview ? 'CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.\n\n' : '') + m.summaryMarkdown);
         toast('Đã sao chép bản tóm tắt!', 'success');
       }
     });

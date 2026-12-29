@@ -38,6 +38,7 @@ public static class ExportService
         {
             sb.AppendLine("## Tóm tắt nội dung cuộc họp");
             sb.AppendLine();
+            if (m.SummaryNeedsReview) sb.AppendLine("**CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.**");
             sb.AppendLine(m.SummaryMarkdown.Trim());
             sb.AppendLine();
         }
@@ -73,6 +74,7 @@ public static class ExportService
         if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown))
         {
             sb.AppendLine("--- TÓM TẮT CUỘC HỌP ---");
+            if (m.SummaryNeedsReview) sb.AppendLine("CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.");
             sb.AppendLine(m.SummaryMarkdown.Trim());
             sb.AppendLine();
         }

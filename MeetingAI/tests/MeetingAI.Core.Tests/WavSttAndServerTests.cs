@@ -474,6 +474,65 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"))).StatusCode);
     }
 
+    [Fact]
+    public void MixedTranscript_PreservesWrappedAndLeadingTextAndReviewMarkers()
+    {
+        const string input = "Lời mở đầu chưa có mốc\n[00:10] Minh: Kiểm tra 12 tấm\nTrước thứ Sáu\n[00:20] [Cần xác minh] [Nhãn giọng dự kiến] Người nói 1: Số liệu";
+        var seg = SttService.ParseEditedTranscriptToSegments(input, 30);
+        Assert.Equal(2, seg.Count);
+        Assert.Contains("Lời mở đầu chưa có mốc", seg[0].Text);
+        Assert.Contains("Kiểm tra 12 tấm", seg[0].Text);
+        Assert.Contains("Trước thứ Sáu", seg[0].Text);
+        Assert.True(seg[0].NeedsReview);
+        Assert.True(seg[1].NeedsReview);
+        Assert.True(seg[1].SpeakerInferred);
+        Assert.Equal("Người nói 1", seg[1].Speaker);
+        Assert.Equal("Số liệu", seg[1].Text);
+        var formatted = SttService.FormatSegmentsToTranscript(seg, Array.Empty<string>());
+        Assert.Contains("Trước thứ Sáu", formatted);
+        Assert.Contains("Lời mở đầu chưa có mốc", formatted);
+        Assert.Contains("Trước thứ Sáu", ExportService.ToSrt(new MeetingRecord { Segments = seg }));
+        var roundTrip = SttService.ParseEditedTranscriptToSegments(formatted, 30);
+        Assert.Equal(2, roundTrip.Count);
+        Assert.Equal(seg[1].Text, roundTrip[1].Text);
+        Assert.True(roundTrip[1].SpeakerInferred);
+    }
+
+    [Fact]
+    public async Task MeetingEdit_RejectsStaleDraftAndKeepsReviewOnUnchangedOrUnconfirmedSave()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder();
+        var m = repo.Save(new MeetingRecord
+        {
+            FullTranscript = "[00:10] Số liệu cũ", SummaryMarkdown = "Biên bản cũ",
+            Segments = new() { new() { StartSeconds = 10.25, EndSeconds = 13.5, Text = "Số liệu cũ", NeedsReview = true } }
+        });
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        var url = $"/api/meetings/{m.Id}";
+        Task<HttpResponseMessage> Put(object value) => client.PutAsync(url, new StringContent(System.Text.Json.JsonSerializer.Serialize(value), Encoding.UTF8, "application/json"));
+        (await Put(new { fullTranscript = m.FullTranscript, expectedFullTranscript = m.FullTranscript })).EnsureSuccessStatusCode();
+        Assert.Equal(10.25, repo.GetById(m.Id)!.Segments[0].StartSeconds);
+        Assert.True(repo.GetById(m.Id)!.Segments[0].NeedsReview);
+        (await Put(new { fullTranscript = "[00:10] Số liệu mới", expectedFullTranscript = m.FullTranscript })).EnsureSuccessStatusCode();
+        Assert.True(repo.GetById(m.Id)!.SummaryNeedsReview);
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(new { summaryMarkdown = "Ghi đè cũ", expectedFullTranscript = m.FullTranscript })).StatusCode);
+        Assert.Equal("Biên bản cũ", repo.GetById(m.Id)!.SummaryMarkdown);
+        (await Put(new { summaryMarkdown = "Biên bản cũ" })).EnsureSuccessStatusCode();
+        Assert.True(repo.GetById(m.Id)!.SummaryNeedsReview);
+        (await Put(new { summaryMarkdown = "Bản sửa chưa xác nhận" })).EnsureSuccessStatusCode();
+        Assert.True(repo.GetById(m.Id)!.SummaryNeedsReview);
+        var draft = repo.GetById(m.Id)!;
+        Assert.Contains("biên bản cần cập nhật", ExportService.ToMarkdown(draft));
+        Assert.Contains("biên bản cần cập nhật", ExportService.ToPlainText(draft));
+        (await Put(new { summaryMarkdown = "Bản đã đối chiếu", expectedFullTranscript = draft.FullTranscript, expectedSummaryMarkdown = draft.SummaryMarkdown, confirmSummaryReview = true })).EnsureSuccessStatusCode();
+        Assert.False(repo.GetById(m.Id)!.SummaryNeedsReview);
+    }
+
     private sealed class FixedAudioDialog : IDesktopDialogService
     {
         public string? Picked { get; set; }

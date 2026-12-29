@@ -671,7 +671,19 @@ public sealed class SttService
         // Do not infer identity from free unlabelled audio or capture common section headings.
         foreach (var seg in result)
         {
-            var match = Regex.Match(seg.Text, @"^([\p{L}\d][\p{L}\d .]{0,39})\s*:\s+(.+)$");
+            const string reviewMarker = "[Cần xác minh]";
+            const string inferredMarker = "[Nhãn giọng dự kiến]";
+            if (seg.Text.StartsWith(reviewMarker, StringComparison.Ordinal))
+            {
+                seg.NeedsReview = true;
+                seg.Text = seg.Text[reviewMarker.Length..].TrimStart();
+            }
+            if (seg.Text.StartsWith(inferredMarker, StringComparison.Ordinal))
+            {
+                seg.SpeakerInferred = true;
+                seg.Text = seg.Text[inferredMarker.Length..].TrimStart();
+            }
+            var match = Regex.Match(seg.Text, @"^([\p{L}\d][\p{L}\d .]{0,39})\s*:\s+(.+)$", RegexOptions.Singleline);
             if (!match.Success) continue;
             var label = match.Groups[1].Value.Trim();
             if (Regex.IsMatch(label, @"^(ghi chú|lưu ý|kết luận|nội dung|đề xuất|note|summary|action item|decision|bước|phần|mục)\b", RegexOptions.IgnoreCase)) continue;
@@ -693,11 +705,20 @@ public sealed class SttService
 
         var lines = rawText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         int matched = 0;
+        var leading = new List<string>();
+        TranscriptSegment? previous = null;
 
         foreach (var line in lines)
         {
             var m = TimestampLineRegex.Match(line);
-            if (!m.Success) continue;
+            if (!m.Success)
+            {
+                // Providers and edited transcripts can wrap a timed utterance.
+                // Never discard the continuation or silently assign it a precise time.
+                if (previous == null) leading.Add(line);
+                else { previous.Text += "\n" + line; previous.NeedsReview = true; }
+                continue;
+            }
 
             double sec;
             if (m.Groups[3].Success)
@@ -717,12 +738,15 @@ public sealed class SttService
             var content = m.Groups[4].Value.Trim();
             if (string.IsNullOrWhiteSpace(content)) continue;
 
-            segments.Add(new TranscriptSegment
+            previous = new TranscriptSegment
             {
                 StartSeconds = offsetSeconds + sec,
                 EndSeconds = offsetSeconds + sec + 5,
-                Text = content
-            });
+                Text = leading.Count > 0 ? string.Join("\n", leading) + "\n" + content : content,
+                NeedsReview = leading.Count > 0
+            };
+            leading.Clear();
+            segments.Add(previous);
             matched++;
         }
 

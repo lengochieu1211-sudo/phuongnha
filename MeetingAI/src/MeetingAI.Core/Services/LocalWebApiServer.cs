@@ -824,27 +824,41 @@ public sealed class LocalWebApiServer : IDisposable
                         var update = await ReadJsonAsync<UpdateMeetingRequest>(req);
                         MeetingRecord? updated = null;
                         bool busy;
+                        bool stale = false;
                         lock (_jobStartLock)
                         {
                             busy = (update?.FullTranscript != null || update?.SummaryMarkdown != null) && _activeJobByMeeting.ContainsKey(meetingId);
                             if (!busy)
                             {
-                                updated = _repo.Update(meetingId, existing =>
+                                try
                                 {
-                                    if (update == null) return;
-                                    if (update.Title != null) existing.Title = update.Title;
-                                    if (update.FullTranscript != null)
+                                    updated = _repo.Update(meetingId, existing =>
                                     {
-                                        if (existing.FullTranscript != update.FullTranscript && !string.IsNullOrWhiteSpace(existing.SummaryMarkdown))
-                                            existing.SummaryNeedsReview = true;
-                                        existing.FullTranscript = update.FullTranscript;
-                                        existing.Segments = SttService.ParseEditedTranscriptToSegments(update.FullTranscript, existing.DurationSeconds);
-                                    }
-                                    if (update.SummaryMarkdown != null) { existing.SummaryMarkdown = update.SummaryMarkdown; existing.SummaryNeedsReview = false; }
-                                    if (update.Notes != null) existing.Notes = update.Notes;
-                                });
+                                        if (update == null) return;
+                                        if ((update.ExpectedFullTranscript != null && existing.FullTranscript != update.ExpectedFullTranscript) ||
+                                            (update.ExpectedSummaryMarkdown != null && existing.SummaryMarkdown != update.ExpectedSummaryMarkdown))
+                                            throw new StaleMeetingEditException();
+                                        if (update.Title != null) existing.Title = update.Title;
+                                        if (update.FullTranscript != null && existing.FullTranscript != update.FullTranscript)
+                                        {
+                                            if (existing.FullTranscript != update.FullTranscript && !string.IsNullOrWhiteSpace(existing.SummaryMarkdown))
+                                                existing.SummaryNeedsReview = true;
+                                            existing.FullTranscript = update.FullTranscript;
+                                            existing.Segments = SttService.ParseEditedTranscriptToSegments(update.FullTranscript, existing.DurationSeconds);
+                                        }
+                                        if (update.SummaryMarkdown != null && existing.SummaryMarkdown != update.SummaryMarkdown)
+                                        {
+                                            existing.SummaryMarkdown = update.SummaryMarkdown;
+                                            // A changed draft stays marked stale until the user expressly confirms review.
+                                            if (update.ConfirmSummaryReview) existing.SummaryNeedsReview = false;
+                                        }
+                                        if (update.Notes != null) existing.Notes = update.Notes;
+                                    });
+                                }
+                                catch (StaleMeetingEditException) { stale = true; }
                             }
                         }
+                        if (stale) { await WriteErrorAsync(res, 409, "Lời thoại hoặc biên bản đã thay đổi. Mở lại cuộc họp trước khi lưu."); return; }
                         if (busy) { await WriteErrorAsync(res, 409, "Chờ xử lý AI hoàn tất trước khi sửa lời thoại hoặc biên bản."); return; }
                         if (updated == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
                         await WriteJsonAsync(res, new { ok = true, meeting = updated });
@@ -1596,8 +1610,13 @@ public sealed class LocalWebApiServer : IDisposable
         public bool FlagOnly { get; set; }
     }
 
+    private sealed class StaleMeetingEditException : Exception { }
+
     private sealed class UpdateMeetingRequest
     {
+        public string? ExpectedFullTranscript { get; set; }
+        public string? ExpectedSummaryMarkdown { get; set; }
+        public bool ConfirmSummaryReview { get; set; }
         public string? Title { get; set; }
         public string? FullTranscript { get; set; }
         public string? SummaryMarkdown { get; set; }
