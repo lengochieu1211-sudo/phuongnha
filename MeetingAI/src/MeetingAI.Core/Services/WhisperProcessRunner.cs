@@ -16,12 +16,39 @@ public interface IWhisperChunkRunner
 public sealed class WhisperProcessRunner : IWhisperChunkRunner
 {
     private readonly string _exe;
+    private readonly TimeSpan? _testDeadline;
+    private readonly SemaphoreSlim _workerGate = new(1, 1);
+    private Process? _unconfirmedWorker;
+    private string? _unconfirmedDir;
     public const string WorkerArgument = "--meetingai-whisper-worker";
     private const long MaxResultBytes = 16 * 1024 * 1024;
-    public WhisperProcessRunner(string exe) => _exe = Path.GetFullPath(exe);
+    public WhisperProcessRunner(string exe, TimeSpan? testDeadline = null)
+    {
+        _exe = Path.GetFullPath(exe);
+        _testDeadline = testDeadline;
+    }
     public sealed record WorkerEnvelope(WhisperChunkRequest Request, int ParentPid, long ParentStartTicks);
 
     public async Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
+    {
+        await _workerGate.WaitAsync(ct);
+        try
+        {
+            if (_unconfirmedWorker != null)
+            {
+                if (!_unconfirmedWorker.HasExited)
+                    throw new InvalidOperationException("Tiến trình Whisper trước chưa dừng. Không mở thêm model để tránh quá tải; hãy chờ hoặc khởi động lại MeetingAI.");
+                _unconfirmedWorker.Dispose();
+                _unconfirmedWorker = null;
+                DeleteWorkerDirectory(_unconfirmedDir);
+                _unconfirmedDir = null;
+            }
+            return await RunCoreAsync(request, ct);
+        }
+        finally { _workerGate.Release(); }
+    }
+
+    private async Task<List<WhisperChunkSegment>> RunCoreAsync(WhisperChunkRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         string dir = Path.Combine(Path.GetTempPath(), "MeetingAI_worker_" + Guid.NewGuid().ToString("N"));
@@ -37,7 +64,15 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
             start.ArgumentList.Add(input);
             worker = Process.Start(start) ?? throw new IOException("Không khởi động được tiến trình nhận diện.");
             AppLogger.Info($"Whisper worker started PID={worker.Id}.");
-            await worker.WaitForExitAsync(ct);
+            // A hung child is not a successful recognition. Keep short
+            // caption waits bounded and allow slow CPUs ample time per 5 min chunk.
+            var deadline = _testDeadline ?? (request.LiveCaption ? TimeSpan.FromSeconds(90) : TimeSpan.FromMinutes(45));
+            try { await worker.WaitForExitAsync(ct).WaitAsync(deadline, ct); }
+            catch (TimeoutException)
+            {
+                AppLogger.Warn("Whisper worker exceeded processing deadline.");
+                throw new TimeoutException("Whisper xử lý quá lâu. Bản ghi và tiến độ đã lưu vẫn còn. Hãy thử model nhẹ hơn hoặc nhận diện lại.");
+            }
             ct.ThrowIfCancellationRequested();
             if (worker.ExitCode != 0)
             {
@@ -56,13 +91,38 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
         {
             if (worker != null)
             {
-                try { if (!worker.HasExited) { worker.Kill(entireProcessTree: true); await worker.WaitForExitAsync(); } }
-                catch (InvalidOperationException) { }
-                catch (System.ComponentModel.Win32Exception) { AppLogger.Warn("Whisper worker cleanup could not be confirmed."); }
-                worker.Dispose();
+                bool exited = false;
+                try
+                {
+                    if (!worker.HasExited)
+                    {
+                        worker.Kill(entireProcessTree: true);
+                        await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                    exited = worker.HasExited;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException)
+                {
+                    try { exited = worker.HasExited; } catch { }
+                    AppLogger.Warn("Whisper worker cleanup could not be confirmed: " + ex.GetType().Name);
+                }
+                if (!exited)
+                {
+                    // Keep the handle and request files; don't launch a second model
+                    // until actual process exit is verified.
+                    _unconfirmedWorker = worker;
+                    _unconfirmedDir = dir;
+                }
+                else worker.Dispose();
             }
-            try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (_unconfirmedWorker == null) DeleteWorkerDirectory(dir);
         }
+    }
+
+    private static void DeleteWorkerDirectory(string? dir)
+    {
+        if (dir == null) return;
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     // Called in the worker before UI startup or single-instance mutex. Does not

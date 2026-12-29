@@ -1117,8 +1117,10 @@ public sealed class LocalWebApiServer : IDisposable
 
             _ = _liveCaption.Stop();
             var snap = _recorder.StopRecording();
-            var wavPath = snap.ActiveFilePath ?? _activeRecordingFilePath;
+            var wavPath = _activeRecordingFilePath ?? snap.ActiveFilePath;
             var duration = snap.ElapsedSeconds;
+            if (!string.IsNullOrWhiteSpace(_activeRecordingFilePath) && !File.Exists(wavPath))
+                throw new IOException("Chưa tìm thấy file ghi âm để lưu. Giữ phiên chờ khôi phục.");
             if (!string.IsNullOrWhiteSpace(wavPath) && File.Exists(wavPath))
             {
                 if (_activePendingRecording != null && snap.HasRecordingFault)
@@ -1211,7 +1213,16 @@ public sealed class LocalWebApiServer : IDisposable
     private RecordingStatusSnapshot GetRecorderStatus()
     {
         var status = _recorder.GetStatus();
-        status.IsAudioCheck = status.IsRecording && _activePendingRecording?.IsAudioCheck == true;
+        if (!status.IsRecording && !string.IsNullOrWhiteSpace(_activeRecordingFilePath))
+        {
+            // Capture ended, but the history transaction did not commit yet.
+            // Keep the retry action reachable without claiming audio is recording.
+            status.HasPendingSave = true;
+            status.HasRecordingFault = true;
+            status.ActiveFilePath = _activeRecordingFilePath;
+            status.WarningMessage = "Đã dừng thu âm nhưng chưa lưu vào lịch sử. Bấm Dừng & Lưu để thử lại.";
+        }
+        status.IsAudioCheck = (status.IsRecording || status.HasPendingSave) && _activePendingRecording?.IsAudioCheck == true;
         return status;
     }
 
@@ -1294,7 +1305,7 @@ public sealed class LocalWebApiServer : IDisposable
                         throw new InvalidOperationException("Cuộc họp này không có file ghi âm để chuyển sang văn bản.");
 
                     var audioPath = snapshot.AudioFilePath;
-                    _repo.Update(meetingId, m =>
+                    RequireJobUpdate(meetingId, m =>
                     {
                         m.Status = MeetingStatus.Transcribing;
                         m.LastError = null;
@@ -1322,7 +1333,7 @@ public sealed class LocalWebApiServer : IDisposable
                         if (settings.ActiveSttProvider == SttProviderType.LocalWhisper) _repo.ClearSpeechCheckpoint(meetingId);
                         throw new InvalidOperationException("Không nhận diện được lời nói. Kiểm tra file ghi âm hoặc ngôn ngữ; bản ghi gốc và biên bản cũ vẫn được giữ.");
                     }
-                    _repo.Update(meetingId, m =>
+                    RequireJobUpdate(meetingId, m =>
                     {
                         if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown)) m.SummaryNeedsReview = true;
                         m.Segments = result.Segments;
@@ -1354,7 +1365,7 @@ public sealed class LocalWebApiServer : IDisposable
                     if (!string.IsNullOrWhiteSpace(body.Model)) cfg.SelectedModel = body.Model;
                     var templateId = !string.IsNullOrWhiteSpace(body.TemplateId) ? body.TemplateId : settings.DefaultTemplateId;
 
-                    _repo.Update(meetingId, m =>
+                    RequireJobUpdate(meetingId, m =>
                     {
                         m.Status = MeetingStatus.Summarizing;
                         m.LastError = null;
@@ -1373,7 +1384,7 @@ public sealed class LocalWebApiServer : IDisposable
                         msg => job.Message = msg);
 
                     ct.ThrowIfCancellationRequested();
-                    _repo.Update(meetingId, m =>
+                    RequireJobUpdate(meetingId, m =>
                     {
                         m.SummaryMarkdown = reviewCount == 0 ? summary :
                             $"> Biên bản tạm: {reviewCount} đoạn lời thoại cần xác minh chưa được đưa vào nội dung.\n\n" + summary;
@@ -1391,7 +1402,9 @@ public sealed class LocalWebApiServer : IDisposable
             }
             catch (OperationCanceledException) when (jobCts.IsCancellationRequested)
             {
-                _repo.Update(meetingId, m =>
+                job.Message = "Đã hủy tiến trình theo yêu cầu.";
+                job.State = "cancelled";
+                TryPersistJobState(meetingId, m =>
                 {
                     if (m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing)
                     {
@@ -1400,8 +1413,6 @@ public sealed class LocalWebApiServer : IDisposable
                             : (!string.IsNullOrWhiteSpace(m.FullTranscript) ? MeetingStatus.Transcribed : MeetingStatus.Recorded);
                     }
                 });
-                job.Message = "Đã hủy tiến trình theo yêu cầu.";
-                job.State = "cancelled";
             }
             catch (Exception ex)
             {
@@ -1410,7 +1421,7 @@ public sealed class LocalWebApiServer : IDisposable
                 job.Error = ex.Message;
                 job.Message = $"Lỗi: {ex.Message}";
 
-                _repo.Update(meetingId, m =>
+                TryPersistJobState(meetingId, m =>
                 {
                     m.Status = MeetingStatus.Error;
                     m.LastError = ex.Message;
@@ -1419,7 +1430,9 @@ public sealed class LocalWebApiServer : IDisposable
             finally
             {
                 if (gateHeld) _aiJobGate.Release();
-                if (_repo.GetById(meetingId) == null) _repo.ClearSpeechCheckpoint(meetingId);
+                // A null GetById can mean a transient read error, not deletion.
+                // Explicit Delete owns checkpoint deletion. Always release the
+                // active job registration even when disk IO has failed.
                 _activeJobByMeeting.TryRemove(new KeyValuePair<string, string>(meetingId, job.JobId));
                 if (_jobTokens.TryRemove(job.JobId, out var ctsToDispose))
                 {
@@ -1430,6 +1443,18 @@ public sealed class LocalWebApiServer : IDisposable
 
         return (job, false);
         }
+    }
+
+    private void RequireJobUpdate(string meetingId, Action<MeetingRecord> update)
+    {
+        if (_repo.Update(meetingId, update) == null)
+            throw new IOException("Chưa lưu được kết quả cuộc họp. Kiểm tra quyền và dung lượng ổ đĩa rồi thử lại. Bản ghi và tiến độ nhận diện được giữ.");
+    }
+
+    private void TryPersistJobState(string meetingId, Action<MeetingRecord> update)
+    {
+        try { RequireJobUpdate(meetingId, update); }
+        catch (Exception ex) { AppLogger.Error("Job history update failed; preserving recording/checkpoint", ex); }
     }
 
     private void ServeStaticAsset(string requestPath, HttpListenerResponse res)

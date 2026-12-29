@@ -110,8 +110,10 @@ public sealed partial class MainForm : Form, IDesktopDialogService
                 MessageBoxIcon.Warning);
 
             if (confirm != DialogResult.Yes) return;
-            try { _finalizeActiveRecording(); } catch { }
         }
+        // Even after capture has stopped, persisting its history may have
+        // failed. Do not exit on an explicit user-requested close until saved.
+        if (!TryFinalizeBeforeClose(showError: true)) return;
 
         _reallyExiting = true;
         Close();
@@ -261,16 +263,39 @@ public sealed partial class MainForm : Form, IDesktopDialogService
             }
         }
 
-        // On real exit or Windows shutdown, safely save any active recording into MeetingRepository!
-        if (_recorder.IsRecording)
+        // A user close without tray mode must obey the same save barrier.
+        // Windows shutdown cannot reliably show a modal dialog; retain the
+        // durable pending marker and log the failure for the next launch.
+        if (!_reallyExiting)
         {
-            try { _finalizeActiveRecording(); } catch { }
+            bool interactive = e.CloseReason == CloseReason.UserClosing;
+            if (!TryFinalizeBeforeClose(interactive) && interactive)
+            {
+                e.Cancel = true;
+                return;
+            }
         }
 
         _trayStatusTimer.Stop();
         _trayStatusTimer.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+    }
+
+    private bool TryFinalizeBeforeClose(bool showError)
+    {
+        try { _finalizeActiveRecording(); return true; }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Unable to finalize recording before exit; pending WAV retained", ex);
+            if (showError)
+            {
+                MessageBox.Show(this, "Chưa thể lưu bản ghi. MeetingAI chưa thoát để bảo vệ dữ liệu.\n" +
+                    "Hãy thử Dừng & Lưu lại.\n" + ex.Message,
+                    "MeetingAI - Chưa lưu xong", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            return false;
+        }
     }
 
     private void RestoreFromTray()

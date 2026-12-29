@@ -123,7 +123,7 @@ internal static class Program
         Application.ApplicationExit += (_, _) =>
         {
             shutdownCts.Cancel();
-            try { apiServer.FinalizeActiveRecordingIfAny(); } catch { }
+            try { apiServer.FinalizeActiveRecordingIfAny(); } catch (Exception ex) { AppLogger.Error("Finalization interrupted during shutdown", ex); }
         };
 
         Application.Run(mainForm);

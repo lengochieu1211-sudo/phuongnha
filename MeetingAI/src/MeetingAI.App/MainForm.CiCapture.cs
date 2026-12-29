@@ -224,9 +224,28 @@ public sealed partial class MainForm
             }
             byte[] captionAfter = await File.ReadAllBytesAsync(captionWav);
             if (!captionOriginal.SequenceEqual(captionAfter)) throw new InvalidOperationException("Caption modified audio");
+            bool timedOutWorker = false;
+            try
+            {
+                await new WhisperProcessRunner(Environment.ProcessPath!, TimeSpan.FromMilliseconds(1))
+                    .RunAsync(new WhisperChunkRequest(model, captionWav, "en", null, 2, LiveCaption: true), CancellationToken.None);
+            }
+            catch (TimeoutException) { timedOutWorker = true; }
+            if (!timedOutWorker) throw new InvalidOperationException("Native worker timeout gate was not exercised");
+            var timeoutAudio = await File.ReadAllBytesAsync(captionWav);
+            if (!captionOriginal.SequenceEqual(timeoutAudio)) throw new InvalidOperationException("Timed-out worker modified audio");
+            await File.WriteAllTextAsync(Path.Combine(dir, "worker-timeout-smoke.txt"), "PASS: real subprocess deadline, child termination path exercised, source unchanged and host responsive.");
             File.Delete(captionWav); File.Delete(captionNormalized);
             await File.WriteAllTextAsync(Path.Combine(dir, "caption-worker-smoke.txt"), "PASS: actual isolated live caption worker, synthetic speech, stop without affecting recording, original audio unchanged.");
             await File.WriteAllTextAsync(Path.Combine(dir, "worker-smoke.txt"), "PASS: real desktop host, synthetic audio, invalid native model isolated, retry successful, transcript+summary and original audio verified; UI responsive.");
+            var stopFixture = Path.Combine(Path.GetTempPath(), "meetingai-ci-stop-" + Guid.NewGuid().ToString("N") + ".wav");
+            try
+            {
+                await Task.Run(() => MeetingAI.App.Audio.WindowsAudioRecorder.VerifyStopBarrier(stopFixture));
+                await Wait("document.querySelector('#navStudioBtn')!==null", "UI responsive after stalled recorder stop");
+                await File.WriteAllTextAsync(Path.Combine(dir, "recorder-stop-smoke.txt"), "PASS: actual recorder Stop timeout retained writer and session, second recording rejected, retry finalized original WAV; embedded UI responsive.");
+            }
+            finally { File.Delete(stopFixture); }
             await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap · history stale updated immediately · pending notes preserved · isolated native worker failure and successful retry · isolated live caption worker" }));
         }
         catch (Exception ex)

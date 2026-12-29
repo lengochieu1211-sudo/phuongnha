@@ -262,6 +262,45 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task RecorderSaveFailure_OffersRetryAndPreventsNewSession()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var repo = new MeetingRepository(_tempRoot);
+        using var recorder = new DummyRecorder { SimulateCapture = true };
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        using (var start = await client.PostAsync("/api/recorder/start", new StringContent("""{"mode":"Both"}""", Encoding.UTF8, "application/json"))) start.EnsureSuccessStatusCode();
+        var path = recorder.GetStatus().ActiveFilePath!;
+        var bytes = File.ReadAllBytes(path);
+        var meetings = Path.Combine(_tempRoot, "meetings");
+        var held = meetings + "-held";
+        Directory.Move(meetings, held);
+        try
+        {
+            // A file where the destination directory should be reliably blocks
+            // persistence even if the repository creates a missing directory.
+            File.WriteAllText(meetings, "synthetic storage failure");
+            using var failed = await client.PostAsync("/api/recorder/stop", null);
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            using var status = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/recorder/status"));
+            Assert.False(status.RootElement.GetProperty("isRecording").GetBoolean());
+            Assert.True(status.RootElement.GetProperty("hasPendingSave").GetBoolean());
+            Assert.True(status.RootElement.GetProperty("hasRecordingFault").GetBoolean());
+            Assert.True(File.Exists(path + ".pending.json"));
+            using var second = await client.PostAsync("/api/recorder/start", new StringContent("""{"mode":"Both"}""", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        }
+        finally { File.Delete(meetings); Directory.Move(held, meetings); }
+        using (var retry = await client.PostAsync("/api/recorder/stop", null)) retry.EnsureSuccessStatusCode();
+        var saved = Assert.Single(repo.ListAll());
+        Assert.Equal(path, saved.AudioFilePath);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.False(File.Exists(path + ".pending.json"));
+    }
+
+    [Fact]
     public void WavUtils_WritesReadsAndSplitsLongWavAccurately()
     {
         var wavPath = Path.Combine(_tempRoot, "sample_10s.wav");
@@ -1270,6 +1309,71 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal("Previous draft", done.SummaryMarkdown);
         Assert.True(done.SummaryNeedsReview);
         Assert.Contains("Unknown quantity", done.FullTranscript);
+    }
+
+    private sealed class TemporaryHistoryLossRunner(Action beforeReturn) : IWhisperChunkRunner
+    {
+        public int Calls { get; private set; }
+        public Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Calls++;
+            beforeReturn();
+            return Task.FromResult(new List<WhisperChunkSegment> { new(0, 0.5, "Test transcript", "en") });
+        }
+    }
+
+    [Fact]
+    public async Task TranscriptCommitFailure_KeepsCheckpointAndAllowsRetry()
+    {
+        var wav = Path.Combine(_tempRoot, "original.wav");
+        WavUtils.Write16kMonoPcmWav(wav, Enumerable.Range(0, 16000).Select(i => (float)(0.02 * Math.Sin(i * 0.03))).ToArray());
+        byte[] original = File.ReadAllBytes(wav);
+        var model = Path.Combine(_tempRoot, "fake.bin");
+        File.WriteAllBytes(model, new byte[] { 1, 2, 3 });
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s => { s.ActiveSttProvider = SttProviderType.LocalWhisper; s.LocalWhisperModelPath = model; s.SttLanguage = "en"; });
+        var repo = new MeetingRepository(_tempRoot);
+        var meeting = repo.Save(new MeetingRecord { AudioFilePath = wav, FullTranscript = "Previous transcript", SummaryMarkdown = "Previous draft" });
+        var checkpoint = repo.GetSpeechCheckpointPath(meeting.Id);
+        var history = checkpoint[..^".speech-progress".Length];
+        var held = history + ".held";
+        var runner = new TemporaryHistoryLossRunner(() => File.Move(history, held));
+        using var recorder = new DummyRecorder();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(localRunner: runner), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        async Task<string> Run()
+        {
+            using var req = await client.PostAsync($"/api/meetings/{meeting.Id}/transcribe", new StringContent("""{"sttProvider":"LocalWhisper"}""", Encoding.UTF8, "application/json"));
+            req.EnsureSuccessStatusCode();
+            using var body = System.Text.Json.JsonDocument.Parse(await req.Content.ReadAsStringAsync());
+            string id = body.RootElement.GetProperty("job").GetProperty("jobId").GetString()!;
+            for (int i = 0; i < 100; i++)
+            {
+                await Task.Delay(50);
+                using var progress = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{id}"));
+                var state = progress.RootElement.GetProperty("job").GetProperty("state").GetString()!;
+                if (state != "running") return state;
+            }
+            return "timeout";
+        }
+        try
+        {
+            Assert.Equal("failed", await Run());
+            Assert.True(File.Exists(checkpoint));
+            Assert.True(File.Exists(held));
+        }
+        finally { if (File.Exists(held)) File.Move(held, history); }
+        Assert.Equal("Previous transcript", repo.GetById(meeting.Id)!.FullTranscript);
+        Assert.Equal("completed", await Run());
+        Assert.Equal(1, runner.Calls); // reuse committed recognition checkpoint
+        var saved = repo.GetById(meeting.Id)!;
+        Assert.Contains("Test transcript", saved.FullTranscript);
+        Assert.Equal("Previous draft", saved.SummaryMarkdown);
+        Assert.True(saved.SummaryNeedsReview);
+        Assert.Equal(original, File.ReadAllBytes(wav));
     }
 
     private sealed class ReviewWhisperRunner : IWhisperChunkRunner

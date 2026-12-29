@@ -628,7 +628,7 @@
 
   function updateRecorderUi(st) {
     if (!st) return;
-    state.isRecording = !!st.isRecording;
+    state.isRecording = !!st.isRecording || !!st.hasPendingSave;
     state.isPaused = !!st.isPaused;
     observeAssistantRecorder(st);
     updateSourceStatus(st);
@@ -651,17 +651,17 @@
     $('pauseRecBtn').classList.toggle('hidden', !state.isRecording || state.isPaused || !!st.hasRecordingFault);
     $('resumeRecBtn').classList.toggle('hidden', !state.isRecording || !state.isPaused || !!st.hasRecordingFault);
     $('stopRecBtn').classList.toggle('hidden', !state.isRecording);
-    $('miniRecIndicator').classList.toggle('hidden', !state.isRecording);
+    $('miniRecIndicator').classList.toggle('hidden', !st.isRecording || !!st.hasRecordingFault);
 
     const sysLvl = st.systemLevel || 0;
     const micLvl = st.micLevel || 0;
     $('sysVuBar').style.width = `${Math.min(100, Math.round(sysLvl * 100))}%`;
     $('micVuBar').style.width = `${Math.min(100, Math.round(micLvl * 100))}%`;
-    drawWaveform(sysLvl, micLvl, state.isRecording && !state.isPaused);
+    drawWaveform(sysLvl, micLvl, !!st.isRecording && !state.isPaused && !st.hasRecordingFault);
 
     const badge = $('recLiveBadge');
     if (state.isRecording) {
-      badge.textContent = st.hasRecordingFault ? 'Thu âm gián đoạn' : (state.isPaused ? 'Tạm dừng' : st.isAudioCheck ? '● Đang ghi thử' : '● Đang ghi âm');
+      badge.textContent = st.hasPendingSave ? 'Chưa lưu' : st.hasRecordingFault ? 'Thu âm gián đoạn' : (state.isPaused ? 'Tạm dừng' : st.isAudioCheck ? '● Đang ghi thử' : '● Đang ghi âm');
       badge.classList.toggle('recording', !state.isPaused && !st.hasRecordingFault);
       $('recStateText').textContent = state.isPaused && !st.hasRecordingFault
         ? 'Đã tạm dừng ghi âm — bấm Tiếp tục để ghi tiếp'
@@ -698,9 +698,17 @@
     } finally {assistantState.starting=false;}
   }
 
+  let stopRequestPending = false;
   async function stopRecording() {
+    if (stopRequestPending) return;
+    stopRequestPending = true;
+    let ownsStopRequest = true;
+    $('stopRecBtn').disabled = true;
     try {
       const res = await api('/api/recorder/stop', { method: 'POST' });
+      stopRequestPending = false;
+      ownsStopRequest = false;
+      $('stopRecBtn').disabled = false;
       updateRecorderUi({ isRecording: false, isPaused: false, elapsedSeconds: 0, systemLevel: 0, micLevel: 0 });
       if (!res.meeting?.isAudioCheck) {
         $('recTitleInput').value = '';
@@ -722,7 +730,8 @@
       }
     } catch (err) {
       toast(`Lỗi dừng ghi âm: ${err.message}`, 'error');
-    }
+      try { updateRecorderUi(await api('/api/recorder/status')); } catch { /* next polling cycle retries */ }
+    } finally { if (ownsStopRequest) { stopRequestPending = false; $('stopRecBtn').disabled = false; } }
   }
 
   // ---------- MEETINGS LIST & WORKSPACE ----------

@@ -553,7 +553,10 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
 
             try
             {
-                _writer?.Write(pcmBytes, 0, pcmBytes.Length);
+                // Cancellation may happen while a native resampler is reading.
+                // Never begin another write after a requested Stop.
+                ct.ThrowIfCancellationRequested();
+                (_writer ?? throw new IOException("Không còn luồng ghi WAV.")).Write(pcmBytes, 0, pcmBytes.Length);
                 Interlocked.Add(ref _totalSamplesWritten, samplesPerChunk);
 
                 if (++chunksSinceFlush >= 250)
@@ -570,6 +573,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                     }
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
                 AppLogger.Error("Audio mixer write failed", ex);
@@ -725,12 +729,22 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
 
     private void CleanupInternal()
     {
+        // The mixer owns the writer until it actually exits. A timed-out
+        // Join must never be followed by disposing the live stream or letting
+        // a new session reuse these shared fields.
+        _isPaused = true;
+        _mixerCts?.Cancel();
+        if (_mixerThread is { IsAlive: true } mixer && !mixer.Join(1200))
+        {
+            _mixerFaulted = true;
+            _warningMessage = "Đang chờ bộ ghi âm đóng file. Bản ghi vẫn được giữ; hãy bấm Dừng & Lưu lại.";
+            _systemLevel = 0; _micLevel = 0;
+            AppLogger.Warn("Recorder stop timed out; preserving writer and pending session.");
+            throw new TimeoutException(_warningMessage);
+        }
+        _mixerThread = null;
         _isRecording = false;
         _isPaused = false;
-
-        try { _mixerCts?.Cancel(); } catch { }
-        try { _mixerThread?.Join(1200); } catch { }
-        _mixerThread = null;
 
         try { _loopbackCapture?.StopRecording(); } catch { }
         try { _micCapture?.StopRecording(); } catch { }
@@ -763,9 +777,48 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
     {
         lock (_stateLock)
         {
-            CleanupInternal();
+            try { CleanupInternal(); }
+            catch (Exception ex) { AppLogger.Error("Recorder disposal deferred; pending recording retained for recovery", ex); }
         }
     }
+
+#if MEETINGAI_CI_CAPTURE
+    // Exercise the actual native recorder's Stop path with a deliberately
+    // blocked mixer, no physical microphone or user data required.
+    internal static void VerifyStopBarrier(string wav)
+    {
+        using var recorder = new WindowsAudioRecorder();
+        using var release = new ManualResetEventSlim(false);
+        recorder._activeFilePath = wav;
+        recorder._recordingStream = new FileStream(wav, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+        recorder._writer = new WaveFileWriter(recorder._recordingStream, TargetPcmFormat);
+        byte[] pcm = new byte[32000];
+        recorder._writer.Write(pcm, 0, pcm.Length);
+        recorder._writer.Flush();
+        recorder._totalSamplesWritten = 16000;
+        recorder._mixerCts = new CancellationTokenSource();
+        recorder._isRecording = true;
+        recorder._mixerThread = new Thread(() => release.Wait()) { IsBackground = true };
+        recorder._mixerThread.Start();
+        try
+        {
+            bool timedOut = false;
+            try { recorder.StopRecording(); } catch (TimeoutException) { timedOut = true; }
+            if (!timedOut || !recorder.IsRecording || !recorder.GetStatus().HasRecordingFault ||
+                recorder._writer is null || recorder._recordingStream is null || !recorder._recordingStream.CanWrite)
+                throw new InvalidOperationException("Stop timeout disposed active session");
+            bool startRejected = false;
+            try { recorder.StartRecording(wav + ".new", RecordingMode.MicOnly, null, null, 1, 1); }
+            catch (InvalidOperationException) { startRejected = true; }
+            if (!startRejected || File.Exists(wav + ".new")) throw new InvalidOperationException("Race allowed second recording");
+        }
+        finally { release.Set(); }
+        var result = recorder.StopRecording();
+        if (result.IsRecording || recorder.IsRecording || !SttService.CanUseNativePcmDirectly(wav) ||
+            Math.Abs(WavUtils.GetDurationSeconds(wav) - 1) > 0.01)
+            throw new InvalidOperationException("Retry did not finalize intact WAV");
+    }
+#endif
 
     private sealed class MultiChannelToMonoSampleProvider : ISampleProvider
     {
