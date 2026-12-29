@@ -1,0 +1,366 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Threading;
+using MeetingAI.Core.Interfaces;
+using MeetingAI.Core.Models;
+using MeetingAI.Core.Services;
+
+namespace MeetingAI.Native;
+public partial class MainWindow : Window
+{
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
+    private readonly LocalWebApiServer _command;
+    private readonly SettingsStore _store;
+    private readonly MeetingRepository _repo;
+    private readonly LocalWhisperManager _whisper;
+    private readonly string _root;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly MediaPlayer _player = new();
+    private string? _playing;
+    private bool _ready, _busy, _polling, _loadingHistory, _closingApproved, _closeInProgress;
+    private MeetingRecord? _selected;
+    private JobStatus? _job;
+    private RecordingStatusSnapshot _recording = new();
+    private DateTime? _audioCheckEnd;
+    private sealed record Choice<T>(T Id, string Name);
+    private sealed record SegmentEntry(int Index, TranscriptSegment Segment) { public string Label => $"{TimeSpan.FromSeconds(Segment.StartSeconds):hh\\:mm\\:ss}  {(Segment.NeedsReview ? "⚠ " : "")}{Segment.Speaker}  {Segment.Text}"; }
+
+    public MainWindow(LocalWebApiServer command, SettingsStore store, MeetingRepository repo, LocalWhisperManager whisper, string root, int recovered, int jobs)
+    {
+        _command = command; _store = store; _repo = repo; _whisper = whisper; _root = root;
+        InitializeComponent();
+        Mode.ItemsSource = new[] { new Choice<RecordingMode>(RecordingMode.Both,"Loa + Micro"), new Choice<RecordingMode>(RecordingMode.SystemOnly,"Chỉ loa"), new Choice<RecordingMode>(RecordingMode.MicOnly,"Chỉ micro") };
+        SpeechProvider.ItemsSource = new[] { new Choice<SttProviderType?>(null,"STT: Tự động"), new Choice<SttProviderType?>(SttProviderType.LocalWhisper,"Whisper offline"), new Choice<SttProviderType?>(SttProviderType.GeminiAudio,"Gemini Audio"), new Choice<SttProviderType?>(SttProviderType.OpenAIWhisper,"OpenAI STT"),new Choice<SttProviderType?>(SttProviderType.GroqWhisper,"Groq STT"),new Choice<SttProviderType?>(SttProviderType.CustomOpenAIWhisper,"Custom STT") };
+        Language.ItemsSource = Languages;
+        SummaryProvider.ItemsSource = Enum.GetValues<LlmProviderType>().Select(p => new Choice<LlmProviderType>(p, ProviderConfig.GetDisplayName(p))).ToArray();
+        Template.ItemsSource = SummaryTemplates.All; Template.DisplayMemberPath = "Name"; Template.SelectedValuePath = "Id";
+        foreach (var c in new[] { Mode, SpeechProvider, Language, SummaryProvider }) { c.DisplayMemberPath = "Name"; c.SelectedValuePath = "Id"; }
+        ExportFormat.ItemsSource = new[] { "docx","xlsx","md","txt","srt","html","doc" }; ExportFormat.SelectedIndex = 0;
+        SpeechProvider.SelectedIndex = 0;
+        LoadSettings();
+        _player.MediaFailed += (_, e) => StatusText.Text = "Không phát được âm thanh: " + e.ErrorException.Message;
+        _ready = true;
+        RefreshHistory();
+        UpdateControls();
+        _timer.Tick += Poll;
+        Loaded += async (_, _) =>
+        {
+            _timer.Start();
+            await Run(async () => { await Devices(); await RefreshStatus(); });
+            if (recovered + jobs > 0) StatusText.Text = $"Đã khôi phục {recovered} bản ghi và {jobs} tác vụ gián đoạn.";
+            if (!_store.GetSnapshot().QuickGuideCompleted && !NativeSmoke.Enabled) ShowGuide(this, new RoutedEventArgs());
+            if (NativeSmoke.Enabled) await NativeSmoke.RunAsync(this, _command, _repo, _store, _root);
+        };
+        Closing += OnClosing;
+    }
+    public static readonly object[] Languages = new object[] { new Choice<string>("auto","Tự động"),new Choice<string>("vi","Tiếng Việt"),new Choice<string>("en","English"),new Choice<string>("ja","日本語"),new Choice<string>("zh","中文"),new Choice<string>("ko","한국어"),new Choice<string>("fr","Français"),new Choice<string>("de","Deutsch"),new Choice<string>("es","Español"),new Choice<string>("th","ไทย"),new Choice<string>("id","Indonesia"),new Choice<string>("ru","Русский"),new Choice<string>("pt","Português"),new Choice<string>("it","Italiano"),new Choice<string>("ar","العربية") };
+    internal static T Read<T>(JsonElement value) => value.Deserialize<T>(Json) ?? throw new InvalidDataException("Kết quả không hợp lệ.");
+    private Task<JsonElement> Cmd(string method,string path,object? body=null) => Task.Run(() => _command.InvokeNativeAsync(method,path,body));
+    private async Task Run(Func<Task> action)
+    {
+        if (_busy) return;
+        _busy = true; UpdateControls();
+        try { await action(); }
+        catch (Exception ex) { AppLogger.Error("Native command failed", ex); StatusText.Text = ex.Message; MessageBox.Show(this, ex.Message, "MeetingAI", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally { _busy = false; UpdateControls(); }
+    }
+    private void LoadSettings()
+    {
+        var s = _store.GetSnapshot();
+        Mode.SelectedValue = s.RecordingMode;
+        Language.SelectedValue = s.SttLanguage;
+        if (Language.SelectedIndex < 0) Language.SelectedIndex = 0;
+        SummaryProvider.SelectedValue = s.ActiveLlmProvider;
+        Template.SelectedValue = s.DefaultTemplateId;
+        if (Template.SelectedIndex < 0) Template.SelectedIndex = 0;
+        AssistantButton.Visibility = s.AssistantEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ApplyTheme(s.Theme == "light");
+    }
+    private void ApplyTheme(bool light)
+    {
+        foreach (var p in new Dictionary<string,string> { ["Surface"]=light?"#EEF3F9":"#111B2C",["Panel"]=light?"#FFFFFF":"#19273B",["Input"]=light?"#F1F5FA":"#24354C",["TextColor"]=light?"#14253C":"#F2F6FC",["Muted"]=light?"#51647C":"#AABBD2",["BorderColor"]=light?"#BCCBDC":"#40536C" }) Resources[p.Key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Value));
+    }
+    private void ToggleTheme(object sender,RoutedEventArgs e)
+    {
+        var s = _store.Update(x => x.Theme = x.Theme == "light" ? "dark" : "light");
+        ApplyTheme(s.Theme == "light");
+    }
+    private async Task Devices()
+    {
+        var r = await Cmd("GET","/api/recorder/devices");
+        var s = _store.GetSnapshot();
+        static List<AudioDeviceInfo> WithDefault(JsonElement data) => new[] { new AudioDeviceInfo { Id="", Name="Mặc định Windows" } }.Concat(Read<List<AudioDeviceInfo>>(data)).ToList();
+        OutputDevice.ItemsSource = WithDefault(r.GetProperty("outputDevices"));
+        InputDevice.ItemsSource = WithDefault(r.GetProperty("inputDevices"));
+        OutputDevice.SelectedValue = s.SelectedOutputDeviceId ?? "";
+        InputDevice.SelectedValue = s.SelectedMicDeviceId ?? "";
+        if (OutputDevice.SelectedIndex < 0) OutputDevice.SelectedIndex=0;
+        if (InputDevice.SelectedIndex < 0) InputDevice.SelectedIndex=0;
+    }
+    private async void RefreshDevices(object sender,RoutedEventArgs e) => await Run(Devices);
+    private void RefreshHistory(string? select = null)
+    {
+        _loadingHistory=true;
+        try
+        {
+            var id = select ?? _selected?.Id;
+            var records = _repo.ListAll(Search.Text);
+            History.ItemsSource=records;
+            History.SelectedItem=records.FirstOrDefault(x=>x.Id==id);
+        }
+        finally { _loadingHistory=false; }
+        if (History.SelectedItem is MeetingRecord m && (_selected?.Id != m.Id || select != null)) ShowMeeting(m);
+        else if (History.SelectedItem == null && _selected != null) ClearMeeting();
+    }
+    private bool HasEdits => _selected != null && (TranscriptText.Text != _selected.FullTranscript || SummaryText.Text != _selected.SummaryMarkdown || NotesText.Text != _selected.Notes);
+    private bool DiscardEdits() => !HasEdits || MessageBox.Show(this,"Bỏ các chỉnh sửa chưa lưu?","MeetingAI",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
+    private void SearchChanged(object sender,TextChangedEventArgs e)
+    {
+        if (!_ready || HasEdits) return;
+        RefreshHistory();
+    }
+    private async void SelectMeeting(object sender,SelectionChangedEventArgs e)
+    {
+        if (!_ready || _loadingHistory || _busy || History.SelectedItem is not MeetingRecord m) return;
+        if (!DiscardEdits()) { _loadingHistory=true; History.SelectedItem=History.Items.Cast<MeetingRecord>().FirstOrDefault(x=>x.Id==_selected?.Id); _loadingHistory=false; return; }
+        ShowMeeting(m);
+        await Run(async () => await AttachJob());
+    }
+    private void ShowMeeting(MeetingRecord m)
+    {
+        if (_selected?.Id != m.Id) { _player.Close(); _playing=null; _job=null; }
+        _selected=m;
+        MeetingTitle.Text=m.Title;
+        MeetingMeta.Text=$"{m.CreatedAt:dd/MM/yyyy HH:mm} · {m.DetectedApp} · {TimeSpan.FromSeconds(m.DurationSeconds):hh\\:mm\\:ss} · {m.SttEngineUsed ?? m.Status.ToString()}";
+        TranscriptText.Text=m.FullTranscript; SummaryText.Text=m.SummaryMarkdown; NotesText.Text=m.Notes;
+        ChatText.Text=string.Join("\n\n",m.ChatHistory.Select(x=>$"{(x.Role=="user"?"Bạn":"MeetingAI")}: {x.Content}"));
+        Segments.ItemsSource=m.Segments.Select((x,i)=>new SegmentEntry(i,x)).ToArray();
+        JobState.Text=m.SummaryNeedsReview?"⚠ Biên bản cần kiểm tra lại.":m.LastError??"";
+        UpdateControls();
+    }
+    private void ClearMeeting(){_selected=null;_player.Close();_playing=null;_job=null;MeetingTitle.Text="Chọn hoặc tạo cuộc họp";MeetingMeta.Text=TranscriptText.Text=SummaryText.Text=NotesText.Text=ChatText.Text=JobState.Text="";Segments.ItemsSource=null;}
+    private async Task AttachJob()
+    {
+        if(_selected==null) return;
+        var result=await Cmd("GET",$"/api/meetings/{_selected.Id}/active-job");
+        _job=result.GetProperty("active").GetBoolean()?Read<JobStatus>(result.GetProperty("job")):null;
+        UpdateControls();
+    }
+    private async Task RefreshStatus()
+    {
+        _recording=Read<RecordingStatusSnapshot>(await Cmd("GET","/api/recorder/status"));
+        Elapsed.Text=TimeSpan.FromSeconds(_recording.ElapsedSeconds).ToString("hh\\:mm\\:ss");
+        RecordingState.Text=_recording.HasPendingSave?"Chưa lưu · bấm Dừng & lưu":_recording.HasRecordingFault?"Lỗi ghi âm · thử lưu":_recording.IsPaused?"Đã tạm dừng":_recording.IsRecording?"Đang ghi âm":"Sẵn sàng";
+        SpeakerLevel.Value=Math.Clamp(_recording.SystemLevel,0,1);MicLevel.Value=Math.Clamp(_recording.MicLevel,0,1);
+        CaptionText.Text=_recording.WarningMessage??(_recording.LiveCaption==null?"":(_recording.LiveCaption.Text+" "+_recording.LiveCaption.Message).Trim());
+        if (_store.GetSnapshot().AssistantAlertsEnabled && !string.IsNullOrWhiteSpace(_recording.WarningMessage)) StatusText.Text=_recording.WarningMessage;
+        UpdateControls();
+    }
+    private async void Poll(object? sender,EventArgs e)
+    {
+        if(_busy||_polling||_closeInProgress)return;
+        _polling=true;
+        try
+        {
+            await RefreshStatus();
+            if(_audioCheckEnd.HasValue && DateTime.UtcNow>=_audioCheckEnd.Value && _recording.IsRecording)
+            { _audioCheckEnd=null; await Run(StopCore); }
+            if(_selected!=null && _job!=null && _job.State=="running")
+            {
+                var id=_selected.Id; var j=Read<JobStatus>((await Cmd("GET",$"/api/jobs/{_job.JobId}")).GetProperty("job"));
+                if (_selected?.Id!=id) return;
+                _job=j; JobState.Text=j.Message+(string.IsNullOrWhiteSpace(j.Error)?"":" · "+j.Error);
+                if(j.State!="running" && !HasEdits)
+                {
+                    var m=_repo.GetById(id);if(m!=null)ShowMeeting(m);
+                    RefreshHistory(); StatusText.Text=j.State=="completed"?"Đã xử lý xong":j.Error??j.Message;
+                }
+                UpdateControls();
+            }
+        }
+        catch(Exception ex){AppLogger.Error("Native status poll",ex);StatusText.Text=ex.Message;}
+        finally{_polling=false;}
+    }
+    private void UpdateControls()
+    {
+        if(!_ready)return;
+        bool capture=_recording.IsRecording||_recording.HasPendingSave||_recording.HasRecordingFault;
+        StartButton.IsEnabled=CheckButton.IsEnabled=!capture&&!_busy;
+        StopButton.IsEnabled=capture&&!_busy;
+        PauseButton.IsEnabled=_recording.IsRecording&&!_recording.HasRecordingFault&&!_busy;
+        PauseButton.Content=_recording.IsPaused?"Tiếp tục":"Tạm dừng";
+        Mode.IsEnabled=OutputDevice.IsEnabled=InputDevice.IsEnabled=!capture&&!_busy;
+        CancelButton.IsEnabled=_job?.State=="running"&&!_busy;
+        History.IsEnabled=!_busy;
+        TranscriptText.IsReadOnly=SummaryText.IsReadOnly=_job?.State=="running";
+    }
+    private async Task StartCore(bool check)
+    {
+        _player.Close();_playing=null;
+        var s=_store.GetSnapshot();
+        await Cmd("POST","/api/recorder/start",new {isAudioCheck=check, mode=Mode.SelectedValue is RecordingMode r?r:RecordingMode.Both,outputDeviceId=OutputDevice.SelectedValue as string??"",micDeviceId=InputDevice.SelectedValue as string??"",systemGain=s.SystemGain,micGain=s.MicGain,liveCaptionEnabled=CaptionToggle.IsChecked==true&&!check});
+        _audioCheckEnd=check?DateTime.UtcNow.AddSeconds(20):null;
+        await RefreshStatus();
+    }
+    private async void StartRecording(object sender,RoutedEventArgs e)=>await Run(()=>StartCore(false));
+    private async void AudioCheck(object sender,RoutedEventArgs e)=>await Run(()=>StartCore(true));
+    private async void PauseResume(object sender,RoutedEventArgs e)=>await Run(async()=>{await Cmd("POST",_recording.IsPaused?"/api/recorder/resume":"/api/recorder/pause");await RefreshStatus();});
+    private async Task StopCore()
+    {
+        _audioCheckEnd=null;
+        try
+        {
+            var r=await Cmd("POST","/api/recorder/stop");
+            if(r.TryGetProperty("meeting",out var m)&&m.ValueKind==JsonValueKind.Object){var saved=Read<MeetingRecord>(m);if(!HasEdits)RefreshHistory(saved.Id);else StatusText.Text="Đã lưu bản ghi mới; lưu nội dung đang sửa trước khi mở.";}
+            foreach(var key in new[]{"silentWarning","qualityWarning"})if(r.TryGetProperty(key,out var warning)&&warning.ValueKind==JsonValueKind.String)StatusText.Text=warning.GetString();
+        }
+        finally{await RefreshStatus();}
+    }
+    private async void StopRecording(object sender,RoutedEventArgs e)=>await Run(StopCore);
+    private async void CaptionChanged(object sender,RoutedEventArgs e)
+    {
+        if(!_ready||!_recording.IsRecording)return;
+        await Run(async()=>{await Cmd("POST","/api/recorder/captions",new {enabled=CaptionToggle.IsChecked==true}); await RefreshStatus();});
+    }
+    private async void ImportAudio(object sender,RoutedEventArgs e)
+    {
+        if(!DiscardEdits())return;
+        await Run(async()=>{var r=await Cmd("POST","/api/dialogs/pick-audio");if(r.TryGetProperty("meeting",out var m))RefreshHistory(Read<MeetingRecord>(m).Id);});
+    }
+    private async void CreateText(object sender,RoutedEventArgs e)
+    {
+        if(!DiscardEdits())return;
+        var d=new TextPrompt("Dán văn bản cuộc họp","Nội dung", "",true){Owner=this};
+        if(d.ShowDialog()!=true)return;
+        await Run(async()=>{var r=await Cmd("POST","/api/meetings/create-text",new{transcript=d.Value});RefreshHistory(Read<MeetingRecord>(r.GetProperty("meeting")).Id);ContentTabs.SelectedIndex=1;});
+    }
+    private async Task StartJob(string action)
+    {
+        if(_selected==null){StatusText.Text="Chọn cuộc họp trước.";return;}
+        if(HasEdits){StatusText.Text="Lưu nội dung trước khi xử lý.";return;}
+        if(_recording.IsRecording){StatusText.Text="Dừng ghi âm trước khi phân tích.";return;}
+        var provider=SummaryProvider.SelectedValue is LlmProviderType p?p:LlmProviderType.OfflineBuiltIn;
+        var speech=SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Id:null;
+        var actual= speech??LocalWebApiServer.ResolveSpeechProvider(provider,_store.GetSnapshot().ActiveSttProvider);
+        bool willTranscribe=action=="pipeline"||action=="transcribe"||(action=="summarize"&&provider==LlmProviderType.OfflineBuiltIn&&string.IsNullOrWhiteSpace(_selected.FullTranscript));
+        bool sendsAudio=willTranscribe&&actual!=SttProviderType.LocalWhisper&&!string.IsNullOrWhiteSpace(_selected.AudioFilePath);
+        bool sendsText=action!="transcribe"&&provider!=LlmProviderType.OfflineBuiltIn;
+        if((sendsAudio||sendsText)&&MessageBox.Show(this,$"Sử dụng nhà cung cấp đã chọn ({(sendsAudio?"âm thanh ":"")}{(sendsText?"văn bản":"")}). Tiếp tục?","Xác nhận xử lý",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        var s=_store.GetSnapshot();
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=s.GetProviderConfig(provider).SelectedModel,sttProvider=speech,sttLanguage=Language.SelectedValue as string??"auto",templateId=Template.SelectedValue as string});
+        _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;UpdateControls();
+    }
+    private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));
+    private async void Transcribe(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("transcribe"));
+    private async void Summarize(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("summarize"));
+    private async void CancelJob(object sender,RoutedEventArgs e)=>await Run(async()=>{if(_job!=null)await Cmd("POST",$"/api/jobs/{_job.JobId}/cancel");});
+    private async void SaveEdits(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        if(_selected==null)return;
+        var old=_selected;
+        var summaryChanged=SummaryText.Text!=old.SummaryMarkdown;
+        bool confirm=summaryChanged&&MessageBox.Show(this,"Đã kiểm tra và xác nhận bản tóm tắt mới?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes;
+        var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new {fullTranscript=TranscriptText.Text==old.FullTranscript?null:TranscriptText.Text,summaryMarkdown=summaryChanged?SummaryText.Text:null,notes=NotesText.Text,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=confirm});
+        ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));StatusText.Text="Đã lưu.";
+    });
+    private async void RenameMeeting(object sender,RoutedEventArgs e)
+    {
+        if(_selected==null||!DiscardEdits())return;
+        var d=new TextPrompt("Đổi tên","Tên cuộc họp",_selected.Title){Owner=this};if(d.ShowDialog()!=true)return;
+        await Run(async()=>{var r=await Cmd("PUT",$"/api/meetings/{_selected.Id}",new{title=d.Value});RefreshHistory(Read<MeetingRecord>(r.GetProperty("meeting")).Id);});
+    }
+    private async void DeleteMeeting(object sender,RoutedEventArgs e)
+    {
+        if(_selected==null||MessageBox.Show(this,$"Xóa bản ghi, lời thoại và biên bản của '{_selected.Title}'? Không thể hoàn tác.","Xóa cuộc họp",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        await Run(async()=>{_player.Close();_playing=null;await Cmd("DELETE",$"/api/meetings/{_selected.Id}");ClearMeeting();RefreshHistory();});
+    }
+    private async void ExportMeeting(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        if(_selected==null||HasEdits){StatusText.Text="Chọn cuộc họp và lưu chỉnh sửa trước khi xuất.";return;}
+        if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn xuất bản dự thảo?","Xuất",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/export-save",new{format=ExportFormat.SelectedItem as string??"docx"});
+        if(r.TryGetProperty("path",out var p))StatusText.Text="Đã xuất "+p.GetString();
+    });
+    private void PrintPdf(object sender,RoutedEventArgs e)
+    {
+        if(_selected==null||HasEdits){StatusText.Text="Lưu nội dung trước khi in.";return;}
+        if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn in dự thảo?","In PDF",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        var dialog=new PrintDialog();
+        if(dialog.ShowDialog()!=true)return;
+        var doc=new FlowDocument { PagePadding=new Thickness(48),FontFamily=new FontFamily("Segoe UI"),FontSize=12,ColumnWidth=double.PositiveInfinity,PageWidth=dialog.PrintableAreaWidth,PageHeight=dialog.PrintableAreaHeight };
+        doc.Blocks.Add(new Paragraph(new Run(_selected.Title)){FontSize=20,FontWeight=FontWeights.Bold});
+        if(_selected.SummaryNeedsReview)doc.Blocks.Add(new Paragraph(new Run("DỰ THẢO – CẦN KIỂM TRA")));
+        foreach(var line in (string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?_selected.FullTranscript:_selected.SummaryMarkdown).Split('\n'))doc.Blocks.Add(new Paragraph(new Run(line)){Margin=new Thickness(0,2,0,2)});
+        dialog.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator,"MeetingAI – "+_selected.Title);
+        StatusText.Text="Đã chuyển tài liệu đến máy in đã chọn.";
+    }
+    private void CopyCurrent(object sender,RoutedEventArgs e){var text=ContentTabs.SelectedIndex switch{1=>TranscriptText.Text,3=>ChatText.Text,4=>NotesText.Text,_=>SummaryText.Text};if(!string.IsNullOrEmpty(text))Clipboard.SetText(text);}
+    private void PlayAudio(object sender,RoutedEventArgs e)
+    {
+        if(_recording.IsRecording){StatusText.Text="Dừng ghi âm trước khi nghe.";return;}
+        if(_selected?.AudioFilePath is not string path||!File.Exists(path)){StatusText.Text="Không có file âm thanh.";return;}
+        if(_playing!=path){_player.Open(new Uri(path));_playing=path;}
+        _player.Play();
+    }
+    private void PauseAudio(object sender,RoutedEventArgs e)=>_player.Pause();
+    private void StopAudio(object sender,RoutedEventArgs e)=>_player.Stop();
+    private void PlaySegment(object sender,RoutedEventArgs e){if(Segments.SelectedItem is SegmentEntry seg){PlayAudio(sender,e);if(!_recording.IsRecording&&_playing!=null&&_playing==_selected?.AudioFilePath)_player.Position=TimeSpan.FromSeconds(seg.Segment.StartSeconds);}}
+    private async void ReviewSegment(object sender,RoutedEventArgs e)
+    {
+        if(_selected==null||Segments.SelectedItem is not SegmentEntry seg||HasEdits)return;
+        var d=new TextPrompt("Sửa đoạn thoại","Tên người nói",seg.Segment.Speaker??""){Owner=this};
+        if(d.ShowDialog()!=true)return;
+        bool reviewed=MessageBox.Show(this,"Anh đã nghe lại và xác minh đoạn này?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes;
+        await Run(async()=>{var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/segment-review",new{index=seg.Index,speaker=d.Value,needsReview=!reviewed,expectedUpdatedAt=_selected.UpdatedAt});ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));});
+    }
+    private async void SendQuestion(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        if(_selected==null||HasEdits||string.IsNullOrWhiteSpace(Question.Text))return;
+        var p=SummaryProvider.SelectedValue is LlmProviderType s?s:LlmProviderType.OfflineBuiltIn;
+        if(p!=LlmProviderType.OfflineBuiltIn&&MessageBox.Show(this,"Gửi nội dung cuộc họp đến AI đã chọn?","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/chat",new{question=Question.Text,provider=p});ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));Question.Clear();
+    });
+    private async void ClearChat(object sender,RoutedEventArgs e)=>await Run(async()=>{if(_selected!=null&&!HasEdits&&MessageBox.Show(this,"Xóa lịch sử hỏi đáp?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes){var r=await Cmd("DELETE",$"/api/meetings/{_selected.Id}/chat");ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));}});
+    private void OpenSettings(object sender,RoutedEventArgs e)
+    {
+        if(_busy)return;
+        var d=new SettingsWindow(_store,_whisper,_command,_root){Owner=this}; d.ShowDialog();LoadSettings();
+    }
+    private void ShowGuide(object sender,RoutedEventArgs e)
+    {
+        MessageBox.Show(this,"1. Cài đặt → chọn model Whisper Offline (Small khuyên dùng).\n2. Chọn Loa + Micro và kiểm tra âm thanh 20 giây.\n3. Ghi âm hoặc nhập file, dừng và lưu.\n4. Chọn STT, ngôn ngữ và AI tóm tắt độc lập.\n5. Nghe lại, sửa đoạn chưa chắc chắn, lưu biên bản, xuất Word/Excel hoặc in PDF.\n\nNative TEST lưu dữ liệu riêng tại:\n"+_root+"\n"+Program.BuildInfo,"Hướng dẫn · Native Portable",MessageBoxButton.OK,MessageBoxImage.Information);
+        _store.Update(x=>x.QuickGuideCompleted=true);
+    }
+    private void ShowAssistant(object sender,RoutedEventArgs e)
+    {
+        var s=_store.GetSnapshot();var text=_recording.WarningMessage??_selected?.LastError??(_selected?.SummaryNeedsReview==true?"Biên bản cần nghe và kiểm tra lại.":(!File.Exists(s.LocalWhisperModelPath)?"Chưa chọn model Whisper Offline. Mở Cài đặt để tải/chọn model.":"Sẵn sàng. Kiểm tra âm thanh trước cuộc họp; dữ liệu offline giữ tại máy."));
+        MessageBox.Show(this,text,"Trợ lý MeetingAI",MessageBoxButton.OK,MessageBoxImage.Information);
+    }
+    private async void OnClosing(object? sender,CancelEventArgs e)
+    {
+        if(_closingApproved)return;
+        e.Cancel=true;
+        if(_busy||_polling||_closeInProgress){StatusText.Text="Đang xử lý, thử đóng lại sau.";return;}
+        if(!DiscardEdits())return;
+        if(_job?.State=="running"&&MessageBox.Show(this,"Dừng tác vụ AI và giữ tiến độ đã lưu?","Thoát",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        _closeInProgress=true;_timer.Stop();
+        try
+        {
+            if(_job?.State=="running")await Cmd("POST",$"/api/jobs/{_job.JobId}/cancel");
+            await Task.Run(()=>_command.FinalizeActiveRecordingIfAny());
+            _player.Close();_closingApproved=true;Close();
+        }
+        catch(Exception ex){AppLogger.Error("Native close blocked",ex);MessageBox.Show(this,"Chưa lưu được bản ghi. "+ex.Message+"\nThử Dừng & lưu lại.","MeetingAI",MessageBoxButton.OK,MessageBoxImage.Warning);_closeInProgress=false;_timer.Start();}
+    }
+    internal void SmokeRefresh(string id)=>RefreshHistory(id);
+#if MEETINGAI_NATIVE_CI
+    internal void SmokeFinish(){_timer.Stop();_player.Close();_closingApproved=true;Close();}
+#endif
+}

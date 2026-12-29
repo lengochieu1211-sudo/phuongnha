@@ -193,6 +193,47 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(0, repo.RecoverInterruptedAiJobs());
     }
 
+    [Fact]
+    public async Task NativeDispatcher_NoHttpPort_RoutesAndPreservesRecording()
+    {
+        var store=new SettingsStore(_tempRoot,true);
+        var repo=new MeetingRepository(_tempRoot,true);
+        using var recorder=new DummyRecorder{SimulateCapture=true};
+        using var native=new LocalWebApiServer(store,repo,recorder,new LlmService(),new SttService(),new LocalWhisperManager(_tempRoot),_=>null,inProcessOnly:true);
+        Assert.Equal(0,native.Port);
+        Assert.Throws<InvalidOperationException>(()=>native.Start());
+        await native.InvokeNativeAsync("POST","/api/recorder/start",new{isAudioCheck=true,mode="Both"});
+        var stopped=await native.InvokeNativeAsync("POST","/api/recorder/stop");
+        Assert.True(stopped.GetProperty("ok").GetBoolean());
+        var record=Assert.Single(repo.ListAll());Assert.True(File.Exists(record.AudioFilePath));
+        var text=await native.InvokeNativeAsync("POST","/api/meetings/create-text",new{title="Test",transcript="We agreed to finish on Friday."});
+        var id=text.GetProperty("meeting").GetProperty("id").GetString();
+        await native.InvokeNativeAsync("PUT",$"/api/meetings/{id}",new{notes="Local"});
+        Assert.Equal("Local",repo.GetById(id!)!.Notes);
+        await Assert.ThrowsAsync<ArgumentException>(()=>native.InvokeNativeAsync("GET",$"/api/meetings/{record.Id}/audio"));
+        using var web=new LocalWebApiServer(store,repo,recorder,new LlmService(),new SttService(),new LocalWhisperManager(_tempRoot),_=>null);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>web.InvokeNativeAsync("GET","/api/settings"));
+    }
+
+    [Fact]
+    public void PortableProfile_RelocatesOwnedRecordingsAndLocalModel()
+    {
+        var old=Path.Combine(_tempRoot,"before");var next=Path.Combine(_tempRoot,"after");
+        var repo=new MeetingRepository(old,true);var store=new SettingsStore(old,true);
+        var model=Path.Combine(old,"models","test.bin");Directory.CreateDirectory(Path.GetDirectoryName(model)!);File.WriteAllText(model,"synthetic");
+        store.Update(s=>s.LocalWhisperModelPath=model);
+        var wav=repo.CreateRecordingFilePath();WavUtils.Write16kMonoPcmWav(wav,Enumerable.Repeat(.1f,32000).ToArray());
+        var m=repo.Save(new MeetingRecord{AudioFilePath=wav});
+        var pending=repo.CreateRecordingFilePath();WavUtils.Write16kMonoPcmWav(pending,Enumerable.Repeat(.1f,32000).ToArray());
+        repo.BeginPendingRecording(new MeetingRecord{AudioFilePath=pending});
+        Directory.Move(old,next);
+        var moved=new MeetingRepository(next,true);var settings=new SettingsStore(next,true);
+        Assert.Equal(Path.Combine(next,"recordings",Path.GetFileName(wav)),moved.GetById(m.Id)!.AudioFilePath);
+        Assert.Equal(Path.Combine(next,"models","test.bin"),settings.GetSnapshot().LocalWhisperModelPath);
+        Assert.Equal(1,moved.RecoverPendingRecordings());
+        Assert.Equal(2,moved.ListAll().Count);
+    }
+
     private sealed class DummyRecorder : IAudioRecorder
     {
         public bool IsRecording { get; private set; }

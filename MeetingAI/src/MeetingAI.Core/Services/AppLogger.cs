@@ -10,12 +10,14 @@ public static class AppLogger
 {
     private const long MaxLogBytes = 2 * 1024 * 1024; // 2 MB rolling cap
     private static readonly object LockObj = new();
+    private static string? _root;
+    public static void ConfigureBaseDirectory(string directory) => _root = Path.GetFullPath(directory);
 
     public static string LogsDirectory
     {
         get
         {
-            var dir = Path.Combine(SettingsStore.GetDefaultAppDataDirectory(), "logs");
+            var dir = Path.Combine(_root ?? SettingsStore.GetDefaultAppDataDirectory(), "logs");
             Directory.CreateDirectory(dir);
             return dir;
         }

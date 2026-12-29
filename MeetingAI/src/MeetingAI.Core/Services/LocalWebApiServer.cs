@@ -45,7 +45,8 @@ public sealed class LocalWebApiServer : IDisposable
         ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm", ".mp4", ".wma", ".aac", ".opus"
     };
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener? _listener;
+    private readonly bool _inProcessOnly;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, JobStatus> _jobs = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _jobTokens = new();
@@ -84,7 +85,7 @@ public sealed class LocalWebApiServer : IDisposable
         Func<string, (byte[] Bytes, string ContentType)?> staticAssetResolver,
         IDesktopDialogService? dialogs = null,
         int? preferredPort = null,
-        int recoveredRecordingCount = 0, IWhisperChunkRunner? captionRunner = null)
+        int recoveredRecordingCount = 0, IWhisperChunkRunner? captionRunner = null, bool inProcessOnly = false)
     {
         _settingsStore = settingsStore;
         _repo = repo;
@@ -97,19 +98,25 @@ public sealed class LocalWebApiServer : IDisposable
         _recoveredRecordingCount = recoveredRecordingCount;
         _liveCaption = new LiveCaptionService(captionRunner);
 
-        Port = preferredPort ?? GetFreeTcpPort();
-        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        _inProcessOnly = inProcessOnly;
+        if (!inProcessOnly)
+        {
+            Port = preferredPort ?? GetFreeTcpPort();
+            _listener = new HttpListener();
+            _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        }
     }
 
     public void Start()
     {
+        if (_listener == null) throw new InvalidOperationException("Native mode does not start a web server.");
         _listener.Start();
         _listenTask = Task.Run(() => ListenLoopAsync(_cts.Token));
     }
 
     private async Task ListenLoopAsync(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested && _listener.IsListening)
+        while (!ct.IsCancellationRequested && _listener?.IsListening == true)
         {
             HttpListenerContext ctx;
             try
@@ -125,11 +132,30 @@ public sealed class LocalWebApiServer : IDisposable
                 break;
             }
 
-            _ = Task.Run(() => HandleRequestAsync(ctx), ct);
+            _ = Task.Run(() => HandleRequestAsync(new DispatchRequest(ctx.Request), new DispatchResponse(ctx.Response)), ct);
         }
     }
 
-    private bool IsAllowedLocalRequest(HttpListenerRequest req)
+    // The native window uses the same validated command dispatcher without opening a
+    // socket, allocating a TCP port or invoking browser/session authentication.
+    // Only the in-process host may call this entry; the web instance cannot bypass auth.
+    public async Task<JsonElement> InvokeNativeAsync(string method, string path, object? body = null)
+    {
+        if (!_inProcessOnly) throw new InvalidOperationException("Native invocation is disabled for the HTTP host.");
+        if (!path.StartsWith("/api/", StringComparison.Ordinal) || path.Contains('?') || path.Contains('#') || path.Contains('%') || path.Contains('\\') || path.Split('/').Any(x => x is "." or "..") ||
+            path.EndsWith("/audio", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/export", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("/import-upload", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Native commands support JSON routes only.", nameof(path));
+        using var req = new DispatchRequest(method, path, body == null ? Array.Empty<byte>() : JsonSerializer.SerializeToUtf8Bytes(body, JsonOptions));
+        using var res = new DispatchResponse();
+        await HandleRequestAsync(req, res, trustedNative: true);
+        using var document = JsonDocument.Parse(res.NativeBytes);
+        if (res.StatusCode >= 400)
+            throw new InvalidOperationException(document.RootElement.TryGetProperty("error", out var error) ? error.GetString() : $"Lỗi {res.StatusCode}");
+        return document.RootElement.Clone();
+    }
+
+    private bool IsAllowedLocalRequest(DispatchRequest req)
     {
         // Guard against DNS rebinding and cross-site requests from external web tabs
         var host = req.UserHostName ?? string.Empty;
@@ -151,10 +177,8 @@ public sealed class LocalWebApiServer : IDisposable
         return true;
     }
 
-    private async Task HandleRequestAsync(HttpListenerContext ctx)
+    private async Task HandleRequestAsync(DispatchRequest req, DispatchResponse res, bool trustedNative = false)
     {
-        var req = ctx.Request;
-        var res = ctx.Response;
         res.Headers.Add("Cache-Control", "no-store");
         res.Headers.Add("Referrer-Policy", "no-referrer");
         res.Headers.Add("X-Content-Type-Options", "nosniff");
@@ -162,41 +186,44 @@ public sealed class LocalWebApiServer : IDisposable
 
         try
         {
-            if (!IsAllowedLocalRequest(req))
-            {
-                await WriteErrorAsync(res, 403, "Yêu cầu từ nguồn bên ngoài bị từ chối vì lý do bảo mật.");
-                return;
-            }
-
             var path = req.Url?.AbsolutePath ?? "/";
             var method = req.HttpMethod.ToUpperInvariant();
-
-            if (!path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            if (!trustedNative)
             {
-                ServeStaticAsset(path, res);
-                return;
-            }
-
-            // Browser requests from other origins, including other loopback ports, cannot use a session.
-            var fetchSite = req.Headers["Sec-Fetch-Site"];
-            if (!string.IsNullOrEmpty(fetchSite) && fetchSite != "same-origin" && fetchSite != "none")
-            {
-                await WriteErrorAsync(res, 403, "Yêu cầu ngoài phiên MeetingAI bị từ chối.");
-                return;
-            }
-            var authorized = ValidSession(req.Headers["X-MeetingAI-Session"]);
-            if (method == "POST" && path == "/api/session")
-            {
-                if (!authorized) { await WriteErrorAsync(res, 401, "Phiên MeetingAI không hợp lệ."); return; }
-                // Media elements/downloads cannot attach a request header. Only those GET routes accept this cookie.
-                res.Headers.Add("Set-Cookie", $"{SessionCookieName}={_sessionToken}; Path=/api/meetings/; HttpOnly; SameSite=Strict");
-                await WriteJsonAsync(res, new { ok = true });
-                return;
-            }
-            if (!authorized && !(IsMediaRead(method, path) && ValidSession(req.Cookies[SessionCookieName]?.Value)))
-            {
-                await WriteErrorAsync(res, 401, "Mở MeetingAI từ ứng dụng để xác thực phiên.");
-                return;
+                if (!IsAllowedLocalRequest(req))
+                {
+                    await WriteErrorAsync(res, 403, "Yêu cầu từ nguồn bên ngoài bị từ chối vì lý do bảo mật.");
+                    return;
+                }
+    
+                if (!path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+                {
+                    ServeStaticAsset(path, res);
+                    return;
+                }
+    
+                // Browser requests from other origins, including other loopback ports, cannot use a session.
+                var fetchSite = req.Headers["Sec-Fetch-Site"];
+                if (!string.IsNullOrEmpty(fetchSite) && fetchSite != "same-origin" && fetchSite != "none")
+                {
+                    await WriteErrorAsync(res, 403, "Yêu cầu ngoài phiên MeetingAI bị từ chối.");
+                    return;
+                }
+                var authorized = ValidSession(req.Headers["X-MeetingAI-Session"]);
+                if (method == "POST" && path == "/api/session")
+                {
+                    if (!authorized) { await WriteErrorAsync(res, 401, "Phiên MeetingAI không hợp lệ."); return; }
+                    // Media elements/downloads cannot attach a request header. Only those GET routes accept this cookie.
+                    res.Headers.Add("Set-Cookie", $"{SessionCookieName}={_sessionToken}; Path=/api/meetings/; HttpOnly; SameSite=Strict");
+                    await WriteJsonAsync(res, new { ok = true });
+                    return;
+                }
+                if (!authorized && !(IsMediaRead(method, path) && ValidSession(req.Cookies[SessionCookieName]?.Value)))
+                {
+                    await WriteErrorAsync(res, 401, "Mở MeetingAI từ ứng dụng để xác thực phiên.");
+                    return;
+                }
+    
             }
 
             // API routing
@@ -1051,7 +1078,7 @@ public sealed class LocalWebApiServer : IDisposable
                     if (fmt.Equals("pdf", StringComparison.OrdinalIgnoreCase))
                     {
                         if (!await _dialogs.ExportPdfAsync(ExportService.ToHtml(m, false), targetPath))
-                        { await WriteErrorAsync(res, 500, "Không xuất được PDF. Kiểm tra WebView2 Runtime hoặc xuất HTML rồi in PDF."); return; }
+                        { await WriteErrorAsync(res, 500, "Không xuất được PDF. Kiểm tra chức năng in hoặc xuất HTML rồi in PDF."); return; }
                     }
                     else
                     {
@@ -1457,7 +1484,7 @@ public sealed class LocalWebApiServer : IDisposable
         catch (Exception ex) { AppLogger.Error("Job history update failed; preserving recording/checkpoint", ex); }
     }
 
-    private void ServeStaticAsset(string requestPath, HttpListenerResponse res)
+    private void ServeStaticAsset(string requestPath, DispatchResponse res)
     {
         var normalized = string.IsNullOrWhiteSpace(requestPath) || requestPath == "/"
             ? "index.html"
@@ -1480,7 +1507,7 @@ public sealed class LocalWebApiServer : IDisposable
         res.Close();
     }
 
-    private static async Task StreamAudioWithRangeAsync(HttpListenerRequest req, HttpListenerResponse res, string filePath)
+    private static async Task StreamAudioWithRangeAsync(DispatchRequest req, DispatchResponse res, string filePath)
     {
         var fileInfo = new FileInfo(filePath);
         long totalLength = fileInfo.Length;
@@ -1561,7 +1588,7 @@ public sealed class LocalWebApiServer : IDisposable
 
     private sealed class RequestTooLargeException : Exception { }
 
-    private static async Task<T?> ReadJsonAsync<T>(HttpListenerRequest req)
+    private static async Task<T?> ReadJsonAsync<T>(DispatchRequest req)
     {
         const int maxBytes = 32 * 1024 * 1024;
         if (req.ContentLength64 > maxBytes) throw new RequestTooLargeException();
@@ -1578,7 +1605,7 @@ public sealed class LocalWebApiServer : IDisposable
         return JsonSerializer.Deserialize<T>(text, JsonOptions);
     }
 
-    private static async Task WriteJsonAsync(HttpListenerResponse res, object data, int statusCode = 200)
+    private static async Task WriteJsonAsync(DispatchResponse res, object data, int statusCode = 200)
     {
         var json = JsonSerializer.Serialize(data, JsonOptions);
         var bytes = Encoding.UTF8.GetBytes(json);
@@ -1589,7 +1616,7 @@ public sealed class LocalWebApiServer : IDisposable
         res.Close();
     }
 
-    private static Task WriteErrorAsync(HttpListenerResponse res, int statusCode, string message)
+    private static Task WriteErrorAsync(DispatchResponse res, int statusCode, string message)
         => WriteJsonAsync(res, new { ok = false, error = message }, statusCode);
 
     private static int GetFreeTcpPort()
@@ -1610,8 +1637,8 @@ public sealed class LocalWebApiServer : IDisposable
             try { kv.Value.Cancel(); kv.Value.Dispose(); } catch { }
         }
         _jobTokens.Clear();
-        try { _listener.Stop(); } catch { }
-        try { _listener.Close(); } catch { }
+        try { _listener?.Stop(); } catch { }
+        try { _listener?.Close(); } catch { }
         _cts.Dispose();
     }
 

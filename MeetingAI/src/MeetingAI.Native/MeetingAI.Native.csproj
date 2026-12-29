@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <AssemblyName>MeetingAI.Native</AssemblyName>
+    <RootNamespace>MeetingAI.Native</RootNamespace>
+    <Version>2.0.0-test.1</Version>
+    <Product>MeetingAI Native Portable TEST</Product>
+    <ApplicationIcon>../MeetingAI.App/Assets/app.ico</ApplicationIcon>
+    <StartupObject>MeetingAI.Native.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MeetingAI.Core/MeetingAI.Core.csproj" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <Compile Include="../MeetingAI.App/Audio/*.cs" Link="Audio/%(Filename)%(Extension)" />
+    <Resource Include="../MeetingAI.App/Assets/logo-512.png" Link="Assets/logo.png" />
+    <AssemblyMetadata Include="BuildTimestampUtc" Value="$(BuildTimestampUtc)" />
+    <AssemblyMetadata Include="SourceCommit" Value="$(SourceCommit)" />
+  </ItemGroup>
+</Project>

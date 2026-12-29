@@ -1,0 +1,178 @@
+name: MeetingAI Native Portable Windows TEST
+on:
+  push:
+    branches: [meetingai/native-portable-test-20261230]
+    paths: ['MeetingAI/**', '.github/workflows/meetingai-native-test.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: MeetingAI
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Complete core regression (including old HTTP authorization)
+        run: |
+          dotnet test tests/MeetingAI.Core.Tests/MeetingAI.Core.Tests.csproj -c Release --filter "FullyQualifiedName!~OfflinePipelineRealModel" --logger "trx;LogFileName=core.trx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Legacy UI regression
+        run: |
+          node --check src/MeetingAI.App/wwwroot/app.js
+          node --check src/MeetingAI.App/wwwroot/assistant-rules.js
+          node tests/ui/assistant-rules.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare synthetic speech and pinned model
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $model = Join-Path $env:RUNNER_TEMP 'ggml-tiny.bin'
+          curl.exe --fail --location --retry 3 --output $model 'https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin'
+          if ($LASTEXITCODE -ne 0) { throw 'Model download failed' }
+          if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21') { throw 'Model hash mismatch' }
+          Add-Type -AssemblyName System.Speech
+          $wav = Join-Path $env:RUNNER_TEMP 'meetingai-native-synthetic.wav'
+          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $synth.SetOutputToWaveFile($wav)
+          $synth.Speak('We agreed to finish the project by Friday. Alice will send the project report tomorrow.')
+          $synth.Dispose()
+          "MEETINGAI_TEST_WHISPER_MODEL=$model" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MEETINGAI_TEST_SPEECH_WAV=$wav" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real offline model regression
+        run: |
+          dotnet test tests/MeetingAI.Core.Tests/MeetingAI.Core.Tests.csproj -c Release --filter "FullyQualifiedName~OfflinePipelineRealModel" --logger "trx;LogFileName=real-whisper.trx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$trx=Get-Content tests/MeetingAI.Core.Tests/TestResults/real-whisper.trx
+          if ($trx.TestRun.ResultSummary.Counters.passed -ne '3') { throw 'Expected 3 real model tests' }
+      - name: Publish WPF capture executable
+        run: |
+          $stamp=[DateTimeOffset]::UtcNow.ToString('o')
+          dotnet publish src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=MEETINGAI_NATIVE_CI "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/native-capture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run real WPF UI and native Whisper worker
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force dist/evidence|Out-Null
+          $env:MEETINGAI_NATIVE_CAPTURE_DIR=(Resolve-Path dist/evidence).Path
+          $p=Start-Process -FilePath (Resolve-Path dist/native-capture/MeetingAI.Native.exe) -PassThru
+          try {
+            if (!$p.WaitForExit(410000)) { throw 'Native smoke timed out' }
+            $data=Get-Content dist/evidence/native-smoke.json -Raw|ConvertFrom-Json
+            if ($p.ExitCode -ne 0 -or $data.status -ne 'PASS' -or $data.port -ne 0) { throw "Native test failed: $($data.error)" }
+            foreach($name in @('01-native-home','02-native-recording','03-native-summary','04-native-text')) {
+              if (!(Test-Path "dist/evidence/$name.png") -or (Get-Item "dist/evidence/$name.png").Length -lt 10000) { throw "No screenshot $name" }
+            }
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item Env:MEETINGAI_NATIVE_CAPTURE_DIR -ErrorAction SilentlyContinue
+            if(Test-Path dist/native-capture/Data/logs/meetingai.log) { Copy-Item dist/native-capture/Data/logs/meetingai.log dist/evidence/native-capture.log }
+          }
+      - name: Publish clean Portable shipping TEST
+        run: |
+          dotnet clean src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $stamp=[DateTimeOffset]::UtcNow.ToString('o')
+          dotnet publish src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=TRACE "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/portable
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          if (Get-ChildItem dist/portable -Recurse -File | Where-Object { $_.Name -match 'WebView|msedge' }) { throw 'Unexpected browser dependency' }
+          if((Get-Item dist/portable/MeetingAI.Native.exe).Length -lt 10000000){throw 'Unexpected EXE size'}
+      - name: Verify shipping WPF without web port
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=(Resolve-Path dist/portable/MeetingAI.Native.exe).Path
+          $watch=[Diagnostics.Stopwatch]::StartNew()
+          $p=Start-Process -FilePath $exe -PassThru
+          try {
+            for ($i=0;$i -lt 90;$i++) {
+              if ($p.HasExited) {throw 'Shipping native EXE exited'}
+              $p.Refresh()
+              if ($p.MainWindowHandle -ne 0) {break}
+              Start-Sleep -Seconds 1
+            }
+            if ($p.MainWindowHandle -eq 0){throw 'No Native WPF window'}
+            $startup=$watch.Elapsed.TotalSeconds
+            Start-Sleep -Seconds 3; $p.Refresh()
+            $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)")
+            if($children|Where-Object Name -match 'WebView|msedge'){throw 'Browser child process present'}
+            $ports=@(Get-NetTCPConnection -OwningProcess $p.Id -State Listen -ErrorAction SilentlyContinue)
+            if($ports.Count -ne 0){throw 'Native opened a TCP listener'}
+            [pscustomobject]@{status='PASS';source=$env:GITHUB_SHA;startupSeconds=$startup;workingSetMB=[math]::Round($p.WorkingSet64/1MB,1);privateMB=[math]::Round($p.PrivateMemorySize64/1MB,1);tcpListeners=$ports.Count;children=@($children.Name)}|ConvertTo-Json|Set-Content dist/evidence/native-shipping.json
+          } finally {
+            if(!$p.HasExited){Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue}
+            if(Test-Path dist/portable/Data/logs/meetingai.log){Copy-Item dist/portable/Data/logs/meetingai.log dist/evidence/native-shipping.log}
+          }
+          # Only binaries from a clean publish; never package the test Data folder.
+          $exeHash=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$exeHash  MeetingAI.Native.exe"|Set-Content dist/portable/SHA256SUMS.txt
+          Copy-Item portable-readme.txt dist/portable/README.txt
+          Compress-Archive -Path dist/portable/MeetingAI.Native.exe,dist/portable/SHA256SUMS.txt,dist/portable/README.txt -DestinationPath dist/MeetingAI-Native-Portable-TEST.zip
+          (Get-FileHash dist/MeetingAI-Native-Portable-TEST.zip -Algorithm SHA256).Hash.ToLowerInvariant()+"  MeetingAI-Native-Portable-TEST.zip"|Set-Content dist/evidence/ZIP-SHA256.txt
+      - name: Split Portable ZIP for verified backup
+        run: |
+          $inputStream=[IO.File]::OpenRead((Resolve-Path dist/MeetingAI-Native-Portable-TEST.zip))
+          try{
+            $buffer=[byte[]]::new(20MB);$i=0
+            while(($read=$inputStream.Read($buffer,0,$buffer.Length))-gt 0){
+              $out=[IO.File]::Create("dist/part-$i.bin");try{$out.Write($buffer,0,$read)}finally{$out.Dispose()};$i++
+            }
+            $i|Set-Content dist/evidence/part-count.txt
+            if($i -gt 6){throw "Unexpected ZIP size; $i parts"}
+          }finally{$inputStream.Dispose()}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MeetingAI-Native-evidence
+          path: |
+            MeetingAI/dist/evidence
+            MeetingAI/tests/MeetingAI.Core.Tests/TestResults/*.trx
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-Portable
+          path: MeetingAI/dist/MeetingAI-Native-Portable-TEST.zip
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-part-0
+          path: MeetingAI/dist/part-0.bin
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-part-1
+          path: MeetingAI/dist/part-1.bin
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-part-2
+          path: MeetingAI/dist/part-2.bin
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-part-3
+          path: MeetingAI/dist/part-3.bin
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-part-4
+          path: MeetingAI/dist/part-4.bin
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: MeetingAI-Native-part-5
+          path: MeetingAI/dist/part-5.bin

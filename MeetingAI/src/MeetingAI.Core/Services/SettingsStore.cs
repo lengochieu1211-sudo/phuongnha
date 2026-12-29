@@ -16,12 +16,15 @@ public sealed class SettingsStore
     };
 
     private readonly string _settingsPath;
+    private readonly string _root;
+    private readonly bool _portablePaths;
     private readonly object _lock = new();
     private AppSettings _current;
 
-    public SettingsStore(string? baseDirectory = null)
+    public SettingsStore(string? baseDirectory = null, bool portablePaths = false)
     {
-        var dir = baseDirectory ?? GetDefaultAppDataDirectory();
+        var dir = Path.GetFullPath(baseDirectory ?? GetDefaultAppDataDirectory());
+        _root = dir; _portablePaths = portablePaths;
         Directory.CreateDirectory(dir);
         _settingsPath = Path.Combine(dir, "settings.json");
         _current = LoadFromDisk();
@@ -91,6 +94,12 @@ public sealed class SettingsStore
     private void PersistLocked(AppSettings settings)
     {
         var toWrite = CloneForPersistence(settings);
+        if (_portablePaths && !string.IsNullOrWhiteSpace(toWrite.LocalWhisperModelPath))
+        {
+            var full = Path.GetFullPath(toWrite.LocalWhisperModelPath);
+            if (string.Equals(Path.GetDirectoryName(full), Path.Combine(_root, "models"), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                toWrite.LocalWhisperModelPath = "portable-model:" + Path.GetFileName(full);
+        }
         var json = JsonSerializer.Serialize(toWrite, JsonOptions);
         var tempPath = _settingsPath + ".tmp";
         File.WriteAllText(tempPath, json, Encoding.UTF8);
@@ -117,6 +126,11 @@ public sealed class SettingsStore
                 cfg.ApiKey = UnprotectSecret(cfg.ApiKey);
             }
             loaded.CustomSttApiKey = UnprotectSecret(loaded.CustomSttApiKey);
+            if (_portablePaths && loaded.LocalWhisperModelPath.StartsWith("portable-model:", StringComparison.Ordinal))
+            {
+                var name = loaded.LocalWhisperModelPath["portable-model:".Length..];
+                loaded.LocalWhisperModelPath = name == Path.GetFileName(name) && !name.Contains('/') && !name.Contains('\\') && name is not ("." or "..") ? Path.Combine(_root, "models", name) : string.Empty;
+            }
             return loaded;
         }
         catch

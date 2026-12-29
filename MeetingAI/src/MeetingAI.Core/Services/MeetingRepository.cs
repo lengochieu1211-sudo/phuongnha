@@ -16,6 +16,7 @@ public sealed class MeetingRepository
     private readonly string _meetingsDir;
     private readonly string _recordingsDir;
     private readonly object _lock = new();
+    private readonly bool _portablePaths;
 
     public string RecordingsDirectory => _recordingsDir;
     public string GetSpeechCheckpointPath(string meetingId) => GetMeetingPath(meetingId) + ".speech-progress";
@@ -26,9 +27,10 @@ public sealed class MeetingRepository
             try { File.Delete(item); } catch (IOException) { }
     }
 
-    public MeetingRepository(string? baseDirectory = null)
+    public MeetingRepository(string? baseDirectory = null, bool portablePaths = false)
     {
-        var root = baseDirectory ?? SettingsStore.GetDefaultAppDataDirectory();
+        var root = Path.GetFullPath(baseDirectory ?? SettingsStore.GetDefaultAppDataDirectory());
+        _portablePaths = portablePaths;
         _meetingsDir = Path.Combine(root, "meetings");
         _recordingsDir = Path.Combine(root, "recordings");
         Directory.CreateDirectory(_meetingsDir);
@@ -53,7 +55,7 @@ public sealed class MeetingRepository
             || !path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Invalid native recording path.");
         lock (_lock)
-            WriteDurableJson(path + ".pending.json", JsonSerializer.Serialize(record, JsonOptions));
+            WriteDurableJson(path + ".pending.json", SerializeRecord(record));
     }
 
     public MeetingRecord CompletePendingRecording(MeetingRecord record)
@@ -79,7 +81,7 @@ public sealed class MeetingRepository
             {
                 try
                 {
-                    var record = JsonSerializer.Deserialize<MeetingRecord>(File.ReadAllText(marker), JsonOptions);
+                    var record = DeserializeRecord(File.ReadAllText(marker));
                     var expected = marker[..^".pending.json".Length];
                     if (record == null || string.IsNullOrWhiteSpace(record.Id) ||
                         !string.Equals(record.AudioFilePath, expected, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -143,7 +145,7 @@ public sealed class MeetingRepository
                 try
                 {
                     var json = File.ReadAllText(file, Encoding.UTF8);
-                    var rec = JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+                    var rec = DeserializeRecord(json);
                     if (rec != null)
                     {
                         list.Add(rec);
@@ -180,7 +182,7 @@ public sealed class MeetingRepository
             try
             {
                 var json = File.ReadAllText(path, Encoding.UTF8);
-                return JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+                return DeserializeRecord(json);
             }
             catch
             {
@@ -205,7 +207,7 @@ public sealed class MeetingRepository
         var path = GetMeetingPath(record.Id);
         lock (_lock)
         {
-            var json = JsonSerializer.Serialize(record, JsonOptions);
+            var json = SerializeRecord(record);
             WriteDurableJson(path, json);
         }
 
@@ -229,7 +231,7 @@ public sealed class MeetingRepository
             try
             {
                 var json = File.ReadAllText(path, Encoding.UTF8);
-                record = JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+                record = DeserializeRecord(json);
             }
             catch
             {
@@ -245,7 +247,7 @@ public sealed class MeetingRepository
                 record.AudioFileSizeBytes = new FileInfo(record.AudioFilePath).Length;
             }
 
-            var updatedJson = JsonSerializer.Serialize(record, JsonOptions);
+            var updatedJson = SerializeRecord(record);
             WriteDurableJson(path, updatedJson);
             return record;
         }
@@ -272,6 +274,35 @@ public sealed class MeetingRepository
             }
         }
         return true;
+    }
+
+    private const string PortablePrefix = "portable-recording:";
+    private string SerializeRecord(MeetingRecord record)
+    {
+        if (!_portablePaths || string.IsNullOrWhiteSpace(record.AudioFilePath)) return JsonSerializer.Serialize(record, JsonOptions);
+        var path = Path.GetFullPath(record.AudioFilePath);
+        if (!IsOwnedRecordingPath(path) || !string.Equals(Path.GetDirectoryName(path), _recordingsDir, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidDataException("Portable profile only stores recordings owned by its Data directory.");
+        var copy = JsonSerializer.Deserialize<MeetingRecord>(JsonSerializer.Serialize(record, JsonOptions), JsonOptions)!;
+        copy.AudioFilePath = PortablePrefix + Path.GetFileName(path);
+        return JsonSerializer.Serialize(copy, JsonOptions);
+    }
+
+    private MeetingRecord? DeserializeRecord(string json)
+    {
+        var record = JsonSerializer.Deserialize<MeetingRecord>(json, JsonOptions);
+        if (!_portablePaths || record == null || string.IsNullOrWhiteSpace(record.AudioFilePath)) return record;
+        if (!record.AudioFilePath.StartsWith(PortablePrefix, StringComparison.Ordinal))
+        {
+            if (!IsOwnedRecordingPath(record.AudioFilePath))
+                throw new InvalidDataException("Recording is outside its portable profile.");
+            return record;
+        }
+        var name = record.AudioFilePath[PortablePrefix.Length..];
+        if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.Contains('/') || name.Contains('\\') || name is "." or "..")
+            throw new InvalidDataException("Invalid portable recording path.");
+        record.AudioFilePath = Path.Combine(_recordingsDir, name);
+        return record;
     }
 
     private bool IsOwnedRecordingPath(string path)

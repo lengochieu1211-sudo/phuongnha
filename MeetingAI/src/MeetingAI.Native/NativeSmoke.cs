@@ -1,0 +1,88 @@
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using MeetingAI.Core.Models;
+using MeetingAI.Core.Services;
+
+namespace MeetingAI.Native;
+internal static class NativeSmoke
+{
+#if MEETINGAI_NATIVE_CI
+    internal static string? EvidenceDirectory => Environment.GetEnvironmentVariable("MEETINGAI_NATIVE_CAPTURE_DIR");
+    internal static bool Enabled => !string.IsNullOrWhiteSpace(EvidenceDirectory);
+    private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
+    private static async Task Capture(MainWindow window,string path)
+    {
+        await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        window.UpdateLayout();
+        var bitmap=new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth),(int)Math.Ceiling(window.ActualHeight),96,96,PixelFormats.Pbgra32);
+        bitmap.Render(window);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output=File.Create(path);encoder.Save(output);
+    }
+    internal static async Task RunAsync(MainWindow window,LocalWebApiServer api,MeetingRepository repo,SettingsStore settings,string root)
+    {
+        string dir=EvidenceDirectory!;
+        Directory.CreateDirectory(dir);
+        var checks=new List<string>();
+        try
+        {
+            Check(api.Port==0,"Native allocated a TCP port");checks.Add("No TCP port; in-process commands");
+            await Capture(window,Path.Combine(dir,"01-native-home.png"));
+            var input=Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
+            var model=Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
+            Check(File.Exists(input)&&File.Exists(model),"Synthetic fixture missing");
+            string original=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input)));
+            settings.Update(s=>{s.LocalWhisperModelPath=model;s.SttLanguage="en";s.ActiveLlmProvider=LlmProviderType.OfflineBuiltIn;});
+            var r=await Task.Run(()=>api.InvokeNativeAsync("POST","/api/dialogs/pick-audio"));
+            var meeting=MainWindow.Read<MeetingRecord>(r.GetProperty("meeting"));
+            Check(meeting.AudioFilePath!=input&&File.Exists(meeting.AudioFilePath),"Native import failed");checks.Add("Native audio import; owned copy");
+            window.SmokeRefresh(meeting.Id);
+            await Capture(window,Path.Combine(dir,"02-native-recording.png"));
+            var jobResponse=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{meeting.Id}/pipeline",new{provider="OfflineBuiltIn",sttProvider="LocalWhisper",sttLanguage="en",templateId="phanvu"}));
+            var job=MainWindow.Read<JobStatus>(jobResponse.GetProperty("job"));
+            var same=await Task.Run(()=>api.InvokeNativeAsync("GET",$"/api/meetings/{meeting.Id}/active-job"));
+            if(same.GetProperty("active").GetBoolean())Check(MainWindow.Read<JobStatus>(same.GetProperty("job")).JobId==job.JobId,"Wrong active job");
+            var timer=Stopwatch.StartNew();
+            while(job.State=="running"&&timer.Elapsed<TimeSpan.FromMinutes(4))
+            {
+                await Task.Delay(500);
+                job=MainWindow.Read<JobStatus>((await Task.Run(()=>api.InvokeNativeAsync("GET",$"/api/jobs/{job.JobId}"))).GetProperty("job"));
+            }
+            Check(job.State=="completed","Native worker pipeline: "+job.Error+" "+job.Message);
+            var done=repo.GetById(meeting.Id)!;
+            Check(!string.IsNullOrWhiteSpace(done.FullTranscript)&&!string.IsNullOrWhiteSpace(done.SummaryMarkdown),"Native pipeline missing output");
+            Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input))),"Source modified");
+            Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(done.AudioFilePath!))),"Owned audio modified");
+            checks.Add("Isolated real Whisper worker + offline summary; source SHA unchanged");
+            window.SmokeRefresh(done.Id);
+            await Capture(window,Path.Combine(dir,"03-native-summary.png"));
+            foreach(var fmt in new[]{"docx","xlsx","srt","md"})
+            {
+                var output=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{done.Id}/export-save",new{format=fmt}));
+                string path=output.GetProperty("path").GetString()!;
+                Check(new FileInfo(path).Length>0,"Export empty: "+fmt);
+                if(fmt is "docx" or "xlsx"){using var zip=System.IO.Compression.ZipFile.OpenRead(path);Check(zip.Entries.Count>2,"Invalid Office export");}
+            }
+            checks.Add("Native export-save Word, Excel, SRT, Markdown");
+            var text=await api.InvokeNativeAsync("POST","/api/meetings/create-text",new{title="Cuộc họp mẫu",transcript="Chúng ta thống nhất hoàn thành công việc vào thứ Sáu. Anh Nam gửi báo cáo ngày mai."});
+            var tm=MainWindow.Read<MeetingRecord>(text.GetProperty("meeting"));
+            await api.InvokeNativeAsync("PUT",$"/api/meetings/{tm.Id}",new{notes="Kiểm tra bản nháp",expectedFullTranscript=tm.FullTranscript});
+            Check(repo.GetById(tm.Id)?.Notes=="Kiểm tra bản nháp","Native text edit failed");checks.Add("Paste transcript and persist notes");
+            window.SmokeRefresh(tm.Id);
+            await Capture(window,Path.Combine(dir,"04-native-text.png"));
+            File.WriteAllText(Path.Combine(dir,"native-smoke.json"),JsonSerializer.Serialize(new{status="PASS",checks,source=Program.BuildInfo,elapsedSeconds=timer.Elapsed.TotalSeconds,port=api.Port}));
+            Environment.ExitCode=0;
+        }
+        catch(Exception ex){File.WriteAllText(Path.Combine(dir,"native-smoke.json"),JsonSerializer.Serialize(new{status="FAIL",error=ex.ToString(),checks}));Environment.ExitCode=1;}
+        window.SmokeFinish();
+    }
+#else
+    internal static bool Enabled=>false;
+    internal static Task RunAsync(MainWindow w,LocalWebApiServer a,MeetingRepository r,SettingsStore s,string root)=>Task.CompletedTask;
+#endif
+}
