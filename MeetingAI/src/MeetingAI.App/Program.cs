@@ -61,6 +61,8 @@ internal static class Program
 
         var settingsStore = new SettingsStore();
         var meetingRepo = new MeetingRepository();
+        var recovered = meetingRepo.RecoverPendingRecordings();
+        if (recovered > 0) AppLogger.Info($"Recovered {recovered} interrupted recording(s).");
         using var recorder = new WindowsAudioRecorder();
         var llmService = new LlmService();
         var sttService = new SttService();
@@ -77,7 +79,8 @@ internal static class Program
             sttService,
             whisperManager,
             ResolveEmbeddedAsset,
-            dialogBridge);
+            dialogBridge,
+            recoveredRecordingCount: recovered);
 
         apiServer.Start();
         AppLogger.Info("Local server ready: " + apiServer.BaseUrl);

@@ -42,6 +42,76 @@ public sealed class MeetingRepository
         return Path.Combine(_recordingsDir, $"{safePrefix}_{stamp}_{Guid.NewGuid():N}.wav");
     }
 
+    // The marker is written durably before WASAPI starts. The same meeting ID is
+    // reused on clean stop and restart recovery, so a crash between save and
+    // marker cleanup cannot generate duplicate meetings.
+    public void BeginPendingRecording(MeetingRecord record)
+    {
+        var path = record.AudioFilePath ?? throw new ArgumentException("Missing recording path.");
+        if (!IsOwnedRecordingPath(path) || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.GetFullPath(_recordingsDir), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            || !Path.GetFileName(path).StartsWith("meeting_", StringComparison.Ordinal)
+            || !path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Invalid native recording path.");
+        lock (_lock)
+            WriteDurableJson(path + ".pending.json", JsonSerializer.Serialize(record, JsonOptions));
+    }
+
+    public MeetingRecord CompletePendingRecording(MeetingRecord record)
+    {
+        lock (_lock)
+        {
+            var saved = Save(record);
+            try { File.Delete(record.AudioFilePath + ".pending.json"); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return saved;
+        }
+    }
+
+    // Call only at process startup after acquiring the single-instance mutex.
+    // Never scan or rewrite arbitrary imported WAVs.
+    public int RecoverPendingRecordings()
+    {
+        int recovered = 0;
+        lock (_lock)
+        {
+            foreach (var marker in Directory.EnumerateFiles(_recordingsDir, "meeting_*.wav.pending.json"))
+            {
+                try
+                {
+                    var record = JsonSerializer.Deserialize<MeetingRecord>(File.ReadAllText(marker), JsonOptions);
+                    var expected = marker[..^".pending.json".Length];
+                    if (record == null || string.IsNullOrWhiteSpace(record.Id) ||
+                        !string.Equals(record.AudioFilePath, expected, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        continue;
+                    if (GetById(record.Id) != null) { File.Delete(marker); continue; }
+                    if (!File.Exists(expected)) continue;
+                    var duration = WavUtils.RepairInterruptedNativeRecording(expected);
+                    if (duration <= 0) continue;
+                    record.DurationSeconds = duration;
+                    record.Status = MeetingStatus.Recorded;
+                    record.Notes = "Bản ghi được khôi phục sau khi phần mềm đóng đột ngột. Kiểm tra âm thanh cuối bản ghi.";
+                    CompletePendingRecording(record);
+                    recovered++;
+                }
+                catch (Exception ex) { AppLogger.Error("Pending recording recovery failed; preserved file", ex); }
+            }
+        }
+        return recovered;
+    }
+
+    private static void WriteDurableJson(string path, string json)
+    {
+        string temp = path + ".tmp";
+        using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            fs.Write(bytes);
+            fs.Flush(flushToDisk: true);
+        }
+        File.Move(temp, path, overwrite: true);
+    }
+
     public IReadOnlyList<MeetingRecord> ListAll(string? searchQuery = null)
     {
         lock (_lock)
@@ -115,9 +185,7 @@ public sealed class MeetingRepository
         lock (_lock)
         {
             var json = JsonSerializer.Serialize(record, JsonOptions);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, json, Encoding.UTF8);
-            File.Move(temp, path, overwrite: true);
+            WriteDurableJson(path, json);
         }
 
         return record;
@@ -157,9 +225,7 @@ public sealed class MeetingRepository
             }
 
             var updatedJson = JsonSerializer.Serialize(record, JsonOptions);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, updatedJson, Encoding.UTF8);
-            File.Move(temp, path, overwrite: true);
+            WriteDurableJson(path, updatedJson);
             return record;
         }
     }

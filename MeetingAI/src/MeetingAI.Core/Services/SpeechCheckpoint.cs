@@ -58,7 +58,11 @@ public sealed class SpeechCheckpoint
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this));
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(stream, this);
+            stream.Flush(flushToDisk: true);
+        }
         File.Move(temp, path, true);
     }
 }

@@ -321,6 +321,8 @@
     populateDevices();
     populateTemplates();
     renderMeetingsList();
+    if (data.recoveredRecordingCount > 0)
+      toast(`Đã khôi phục ${data.recoveredRecordingCount} bản ghi bị gián đoạn. Xem trong lịch sử cuộc họp.`, 'success');
     renderSettingsUi();
     updateTopBadges();
     updateOnboardingBanner();
@@ -474,8 +476,8 @@
     $('miniRecTimer').textContent = formatted;
 
     $('startRecBtn').classList.toggle('hidden', state.isRecording);
-    $('pauseRecBtn').classList.toggle('hidden', !state.isRecording || state.isPaused);
-    $('resumeRecBtn').classList.toggle('hidden', !state.isRecording || !state.isPaused);
+    $('pauseRecBtn').classList.toggle('hidden', !state.isRecording || state.isPaused || !!st.hasRecordingFault);
+    $('resumeRecBtn').classList.toggle('hidden', !state.isRecording || !state.isPaused || !!st.hasRecordingFault);
     $('stopRecBtn').classList.toggle('hidden', !state.isRecording);
     $('miniRecIndicator').classList.toggle('hidden', !state.isRecording);
 
@@ -487,9 +489,9 @@
 
     const badge = $('recLiveBadge');
     if (state.isRecording) {
-      badge.textContent = state.isPaused ? 'Tạm dừng' : '● Đang ghi âm';
-      badge.classList.toggle('recording', !state.isPaused);
-      $('recStateText').textContent = state.isPaused
+      badge.textContent = st.hasRecordingFault ? 'Thu âm gián đoạn' : (state.isPaused ? 'Tạm dừng' : '● Đang ghi âm');
+      badge.classList.toggle('recording', !state.isPaused && !st.hasRecordingFault);
+      $('recStateText').textContent = state.isPaused && !st.hasRecordingFault
         ? 'Đã tạm dừng ghi âm — bấm Tiếp tục để ghi tiếp'
         : (st.warningMessage || 'Đang thu âm song song & tự động lưu đĩa mỗi 5 giây...');
     } else {

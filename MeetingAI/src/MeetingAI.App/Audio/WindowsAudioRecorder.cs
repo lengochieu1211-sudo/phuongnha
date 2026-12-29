@@ -29,11 +29,13 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
     private ISampleProvider? _loopbackResampled;
     private ISampleProvider? _micResampled;
     private WaveFileWriter? _writer;
+    private FileStream? _recordingStream;
     private Thread? _mixerThread;
     private CancellationTokenSource? _mixerCts;
 
     private volatile bool _isRecording;
     private volatile bool _isPaused;
+    private volatile bool _mixerFaulted;
     private volatile float _systemGain = 1.0f;
     private volatile float _micGain = 1.15f;
     private float _systemLevel;
@@ -148,7 +150,10 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
             _systemLevel = 0;
             _micLevel = 0;
             _isPaused = false;
+            _mixerFaulted = false;
             _warningMessage = null;
+            if (GetFreeBytes(outputWavPath) is long free && free < 64L * 1024 * 1024)
+                throw new IOException("Dung lượng trống dưới 64 MB. Hãy giải phóng ổ đĩa trước khi ghi âm.");
             _detectedApp = DetectActiveMeetingApp();
 
             using var enumerator = new MMDeviceEnumerator();
@@ -234,7 +239,10 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                 if (_loopbackCapture == null && _micCapture == null)
                     throw new InvalidOperationException("Không thể khởi tạo thiết bị ghi âm (cả Loa và Micro đều không khả dụng).");
 
-                _writer = new WaveFileWriter(outputWavPath, TargetPcmFormat);
+                _recordingStream = new FileStream(outputWavPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+                _writer = new WaveFileWriter(_recordingStream, TargetPcmFormat);
+                _writer.Flush();
+                _recordingStream.Flush(flushToDisk: true);
                 _mixerCts = new CancellationTokenSource();
                 _isRecording = true;
 
@@ -274,7 +282,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
     {
         lock (_stateLock)
         {
-            if (!_isRecording) return;
+            if (!_isRecording || _mixerFaulted) return;
             _loopbackInputBuf?.ClearBuffer();
             _micInputBuf?.ClearBuffer();
             _isPaused = false;
@@ -301,6 +309,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
         {
             IsRecording = _isRecording,
             IsPaused = _isPaused,
+            HasRecordingFault = _mixerFaulted,
             ElapsedSeconds = Math.Round((double)Interlocked.Read(ref _totalSamplesWritten) / TargetSampleRate, 2),
             SystemLevel = _systemLevel,
             MicLevel = _micLevel,
@@ -465,15 +474,34 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                 if (++chunksSinceFlush >= 250)
                 {
                     _writer?.Flush();
+                    _recordingStream?.Flush(flushToDisk: true);
                     chunksSinceFlush = 0;
+                    if (_activeFilePath != null && GetFreeBytes(_activeFilePath) is long available)
+                    {
+                        if (available < 16L * 1024 * 1024)
+                            throw new IOException("Ổ đĩa sắp hết dung lượng; dừng thu để giữ phần đã ghi.");
+                        if (available < 64L * 1024 * 1024)
+                            _warningMessage = "Ổ đĩa còn dưới 64 MB. Hãy giải phóng dung lượng hoặc dừng và lưu.";
+                    }
                 }
             }
             catch (Exception ex)
             {
                 AppLogger.Error("Audio mixer write failed", ex);
+                _warningMessage = "Thu âm đã gián đoạn. Bấm Dừng để lưu phần đã ghi. " + ex.Message;
+                _mixerFaulted = true;
+                _systemLevel = 0;
+                _micLevel = 0;
+                // Keep the session open for an explicit Stop/finalization.
                 break;
             }
         }
+    }
+
+    private static long? GetFreeBytes(string path)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace; }
+        catch { return null; }
     }
 
     private static void ApplyFadeIn(float[] buf, int count)
@@ -630,8 +658,11 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
         _renderDevice = null;
         _micDevice = null;
 
-        try { _writer?.Flush(); _writer?.Dispose(); } catch { }
+        try { _writer?.Flush(); _recordingStream?.Flush(flushToDisk: true); } catch { }
+        try { _writer?.Dispose(); } catch { }
+        try { _recordingStream?.Dispose(); } catch { }
         _writer = null;
+        _recordingStream = null;
 
         _loopbackInputBuf = null;
         _micInputBuf = null;

@@ -86,6 +86,80 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void InterruptedNativeRecording_RecoversFlushedSamplesExactlyOnce()
+    {
+        var repo = new MeetingRepository(_tempRoot);
+        var record = new MeetingRecord { Title = "Họp công trường", AudioFilePath = repo.CreateRecordingFilePath() };
+        repo.BeginPendingRecording(record);
+        WavUtils.Write16kMonoPcmWav(record.AudioFilePath!, new float[16000]);
+        // Simulate a crash after another second reached disk but before the WAV header flush.
+        using (var stream = new FileStream(record.AudioFilePath!, FileMode.Append))
+            stream.Write(Enumerable.Repeat((byte)0x23, 32000).ToArray());
+        var before = File.ReadAllBytes(record.AudioFilePath!);
+        Assert.InRange(WavUtils.GetDurationSeconds(record.AudioFilePath!), .99, 1.01);
+        Assert.False(SttService.CanUseNativePcmDirectly(record.AudioFilePath!));
+        var restarted = new MeetingRepository(_tempRoot);
+        Assert.Equal(1, restarted.RecoverPendingRecordings());
+        var saved = restarted.GetById(record.Id)!;
+        Assert.Equal(record.Title, saved.Title);
+        Assert.Equal(2, saved.DurationSeconds, 3);
+        Assert.Contains("khôi phục", saved.Notes);
+        Assert.Equal(before.Skip(44), File.ReadAllBytes(record.AudioFilePath!).Skip(44));
+        Assert.True(SttService.CanUseNativePcmDirectly(record.AudioFilePath!));
+        Assert.False(File.Exists(record.AudioFilePath + ".pending.json"));
+        // Crash after saving meeting but before marker cleanup, should not duplicate.
+        restarted.BeginPendingRecording(record);
+        Assert.Equal(0, restarted.RecoverPendingRecordings());
+        Assert.Single(restarted.ListAll());
+        Assert.False(File.Exists(record.AudioFilePath + ".pending.json"));
+    }
+
+    [Fact]
+    public void InterruptedNativeRecording_DoesNotModifyUnmarkedOrInvalidFiles()
+    {
+        var repo = new MeetingRepository(_tempRoot);
+        var unmarked = repo.CreateRecordingFilePath();
+        WavUtils.Write16kMonoPcmWav(unmarked, new float[16000]);
+        var original = File.ReadAllBytes(unmarked);
+        var bad = new MeetingRecord { AudioFilePath = repo.CreateRecordingFilePath() };
+        repo.BeginPendingRecording(bad);
+        File.WriteAllText(bad.AudioFilePath!, "invalid recording");
+        Assert.Equal(0, repo.RecoverPendingRecordings());
+        Assert.Equal(original, File.ReadAllBytes(unmarked));
+        Assert.Equal("invalid recording", File.ReadAllText(bad.AudioFilePath!));
+        Assert.True(File.Exists(bad.AudioFilePath + ".pending.json"));
+        Assert.Empty(repo.ListAll());
+    }
+
+    [Fact]
+    public void FourHourNativeWav_SplitsInto48ExactFiveMinuteChunks()
+    {
+        var wav = Path.Combine(_tempRoot, "four-hours.wav");
+        WavUtils.Write16kMonoPcmWav(wav, new float[16000]);
+        // Sparse synthetic fixture; force actual 460.8 MB chunk reading/writing.
+        const int dataSize = 4 * 60 * 60 * 32000;
+        using (var fs = new FileStream(wav, FileMode.Open, FileAccess.ReadWrite))
+        using (var bw = new BinaryWriter(fs))
+        {
+            fs.SetLength(44L + dataSize);
+            fs.Position = 4;
+            bw.Write((uint)(36 + dataSize));
+            fs.Position = 40;
+            bw.Write((uint)dataSize);
+        }
+        Assert.True(SttService.CanUseNativePcmDirectly(wav));
+        var chunks = WavUtils.SplitWavIntoChunks(wav, Path.Combine(_tempRoot, "four-hours"), 9600044);
+        Assert.Equal(48, chunks.Count);
+        Assert.Equal(14400, chunks.Sum(c => c.DurationSeconds), 3);
+        for (int i = 0; i < 48; i++)
+        {
+            Assert.Equal(i * 300, chunks[i].StartOffsetSeconds, 3);
+            Assert.Equal(300, WavUtils.GetDurationSeconds(chunks[i].FilePath), 3);
+        }
+        Assert.Equal(dataSize + 44L, new FileInfo(wav).Length);
+    }
+
+    [Fact]
     public void WavUtils_CancelledPreprocessingPreservesExistingOutputAndRejectsUnsupportedAudio()
     {
         var input = Path.Combine(_tempRoot, "original.wav");

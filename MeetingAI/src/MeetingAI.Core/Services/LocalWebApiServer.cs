@@ -37,6 +37,7 @@ public sealed class LocalWebApiServer : IDisposable
     private readonly SttService _stt;
     private readonly LocalWhisperManager _whisperManager;
     private readonly IDesktopDialogService? _dialogs;
+    private readonly int _recoveredRecordingCount;
     private readonly Func<string, (byte[] Bytes, string ContentType)?> _staticAssetResolver;
 
     private static readonly HashSet<string> AllowedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -55,6 +56,7 @@ public sealed class LocalWebApiServer : IDisposable
     private string? _activeRecordingMeetingTitle;
     private string? _activeRecordingDetectedApp;
     private string? _activeRecordingFilePath;
+    private MeetingRecord? _activePendingRecording;
 
     public int Port { get; }
     public string BaseUrl => $"http://127.0.0.1:{Port}";
@@ -77,7 +79,8 @@ public sealed class LocalWebApiServer : IDisposable
         LocalWhisperManager whisperManager,
         Func<string, (byte[] Bytes, string ContentType)?> staticAssetResolver,
         IDesktopDialogService? dialogs = null,
-        int? preferredPort = null)
+        int? preferredPort = null,
+        int recoveredRecordingCount = 0)
     {
         _settingsStore = settingsStore;
         _repo = repo;
@@ -87,6 +90,7 @@ public sealed class LocalWebApiServer : IDisposable
         _whisperManager = whisperManager;
         _staticAssetResolver = staticAssetResolver;
         _dialogs = dialogs;
+        _recoveredRecordingCount = recoveredRecordingCount;
 
         Port = preferredPort ?? GetFreeTcpPort();
         _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -213,6 +217,7 @@ public sealed class LocalWebApiServer : IDisposable
                     whisperModels = _whisperManager.GetCatalog(),
                     whisperDownload = _whisperManager.GetDownloadProgress(),
                     meetings = _repo.ListAll(),
+                    recoveredRecordingCount = _recoveredRecordingCount,
                     recordingsDir = _repo.RecordingsDirectory,
                     modelsDir = _whisperManager.ModelsDirectory
                 });
@@ -456,7 +461,16 @@ public sealed class LocalWebApiServer : IDisposable
                     if (!_recorder.IsRecording && string.IsNullOrWhiteSpace(_activeRecordingFilePath))
                     {
                         var wavPath = _repo.CreateRecordingFilePath("meeting");
+                        var pending = new MeetingRecord
+                        {
+                            Title = title,
+                            DetectedApp = string.IsNullOrWhiteSpace(detectedApp) ? "Ghi âm trực tiếp" : detectedApp,
+                            AudioFilePath = wavPath,
+                            TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
+                        };
+                        _repo.BeginPendingRecording(pending);
                         _recorder.StartRecording(wavPath, mode, outDev, micDev, sysGain, micGain);
+                        _activePendingRecording = pending;
                         AppLogger.Info($"Started recording mode={mode}");
                         _activeRecordingMeetingTitle = title;
                         _activeRecordingDetectedApp = string.IsNullOrWhiteSpace(detectedApp) ? "Ghi âm trực tiếp" : detectedApp;
@@ -1026,29 +1040,38 @@ public sealed class LocalWebApiServer : IDisposable
             var snap = _recorder.StopRecording();
             var wavPath = snap.ActiveFilePath ?? _activeRecordingFilePath;
             var duration = snap.ElapsedSeconds;
-            if (duration <= 0 && !string.IsNullOrWhiteSpace(wavPath) && File.Exists(wavPath))
+            if (!string.IsNullOrWhiteSpace(wavPath) && File.Exists(wavPath))
             {
-                duration = _recorder.GetAudioDurationSeconds(wavPath);
+                if (_activePendingRecording != null && snap.HasRecordingFault)
+                {
+                    try { duration = WavUtils.RepairInterruptedNativeRecording(wavPath); }
+                    catch (IOException) { /* keep pending marker if persistence fails */ }
+                }
+                var actualDuration = _recorder.GetAudioDurationSeconds(wavPath);
+                if (actualDuration > 0) duration = actualDuration;
             }
 
             MeetingRecord? meeting = null;
             if (!string.IsNullOrWhiteSpace(wavPath) && File.Exists(wavPath))
             {
-                meeting = new MeetingRecord
+                meeting = _activePendingRecording ?? new MeetingRecord
                 {
                     Title = _activeRecordingMeetingTitle ?? $"Cuộc họp {DateTime.Now:dd/MM/yyyy HH:mm}",
                     DetectedApp = _activeRecordingDetectedApp ?? "Ghi âm trực tiếp",
                     AudioFilePath = wavPath,
-                    DurationSeconds = duration,
-                    Status = MeetingStatus.Recorded,
                     TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
                 };
-                _repo.Save(meeting);
+                meeting.DurationSeconds = duration;
+                meeting.Status = MeetingStatus.Recorded;
+                if (snap.HasRecordingFault)
+                    meeting.Notes = "Ghi âm bị gián đoạn: " + (snap.WarningMessage ?? "Kiểm tra âm thanh.");
+                _repo.CompletePendingRecording(meeting);
             }
 
             _activeRecordingMeetingTitle = null;
             _activeRecordingDetectedApp = null;
             _activeRecordingFilePath = null;
+            _activePendingRecording = null;
             return meeting;
         }
     }

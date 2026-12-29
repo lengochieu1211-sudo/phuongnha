@@ -83,6 +83,31 @@ public static class WavUtils
         return foundFmt && foundData ? info : null;
     }
 
+    /// <summary>Repairs only a known interrupted native 16 kHz PCM16 mono recording.
+    /// The native writer emits a single final data chunk; stale sizes may understate the
+    /// bytes already flushed. No audio samples are altered.</summary>
+    public static double RepairInterruptedNativeRecording(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var h = ReadHeader(fs);
+        if (h == null || h.AudioFormat != 1 || h.Channels != 1 ||
+            h.SampleRate != 16000 || h.BitsPerSample != 16 || h.DataOffset < 44 ||
+            fs.Length - h.DataOffset < 2 || fs.Length - 8 > uint.MaxValue)
+            return 0;
+        long data = fs.Length - h.DataOffset;
+        // Ignore an incomplete final PCM sample, retaining all complete samples.
+        data -= data % 2;
+        // Keep the raw final byte on disk if present, but exclude it from the data chunk.
+        using var bw = new BinaryWriter(fs, Encoding.ASCII, leaveOpen: true);
+        fs.Position = 4;
+        bw.Write((uint)(fs.Length - 8));
+        fs.Position = h.DataOffset - 4;
+        bw.Write((uint)data);
+        bw.Flush();
+        fs.Flush(flushToDisk: true);
+        return data / 32000.0;
+    }
+
     public static double GetDurationSeconds(string filePath)
     {
         try

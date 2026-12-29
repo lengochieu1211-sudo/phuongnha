@@ -414,7 +414,12 @@ public sealed class SttService
             var wav16k = Path.Combine(tempDir, "input_16k.wav");
             onProgress?.Invoke("Đang chuẩn hóa âm thanh 16kHz cho Whisper Offline...");
 
-            NormalizeInputWav(audioFilePath, wav16k, audioConverter, ct);
+            // Already normalized native WAV: avoid creating a second multi-hour full file.
+            // Validate the full PCM payload, never bypass conversion of other WAV formats.
+            if (CanUseNativePcmDirectly(audioFilePath))
+                wav16k = audioFilePath;
+            else
+                NormalizeInputWav(audioFilePath, wav16k, audioConverter, ct);
 
             const long chunkBytes = 9_600_044; // ~5 minutes at 16 kHz PCM16 mono
             var chunks = WavUtils.SplitWavIntoChunks(wav16k, tempDir, chunkBytes, ct);
@@ -546,6 +551,26 @@ public sealed class SttService
         }
 
         throw new HttpRequestException($"[{providerLabel}] Không thể kết nối sau {maxAttempts} lần thử.");
+    }
+
+    public static bool CanUseNativePcmDirectly(string path)
+    {
+        if (!string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            var h = WavUtils.ReadHeader(path);
+            if (h == null || h.AudioFormat != 1 || h.Channels != 1 ||
+                h.SampleRate != 16000 || h.BitsPerSample != 16 ||
+                h.DataLength <= 0 || h.DataLength % 2 != 0 ||
+                h.DataOffset + h.DataLength != new FileInfo(path).Length) return false;
+            using var fs = File.OpenRead(path);
+            using var reader = new BinaryReader(fs);
+            fs.Position = 4;
+            if (reader.ReadUInt32() != fs.Length - 8) return false;
+            fs.Position = h.DataOffset - 4;
+            return reader.ReadUInt32() == h.DataLength;
+        }
+        catch (IOException) { return false; }
     }
 
     private static void NormalizeInputWav(string audioFilePath, string outputPath, IAudioRecorder? audioConverter, CancellationToken ct)

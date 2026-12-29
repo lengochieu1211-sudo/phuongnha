@@ -6,6 +6,7 @@ public sealed class RecordingStatusSnapshot
 {
     public bool IsRecording { get; set; }
     public bool IsPaused { get; set; }
+    public bool HasRecordingFault { get; set; }
     public double ElapsedSeconds { get; set; }
     public float SystemLevel { get; set; }
     public float MicLevel { get; set; }
