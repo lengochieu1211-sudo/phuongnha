@@ -1,5 +1,12 @@
 const assert = require('node:assert/strict');
-const r = require('../../src/MeetingAI.App/wwwroot/assistant-rules.js');
+// Exercise the exact browser global regardless of the repository's Node module mode.
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../src/MeetingAI.App/wwwroot/assistant-rules.js'), 'utf8'), sandbox);
+const r = sandbox.MeetingAssistantRules;
+assert.equal(typeof r.fromError, 'function');
 let passed=0;
 function check(name,fn){fn();console.log('PASS',name);passed++}
 check('401 never echoes credential',()=>{const tip=r.fromError('HTTP 401 Incorrect API key SECRET');assert.equal(tip.key,'auth');assert(!JSON.stringify(tip).includes('SECRET'))});
