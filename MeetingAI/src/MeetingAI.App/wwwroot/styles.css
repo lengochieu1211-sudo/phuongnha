@@ -1406,3 +1406,15 @@ mark.hl {
   #viewMeeting { overflow-y:auto; }
   .tab-panel { flex:1 0 260px; }
 }
+
+/* Keep the meeting name readable instead of squeezing it between actions. */
+@media(max-width:1280px) {
+  .meeting-title-wrap { flex:1 1 100%; min-width:0; }
+  .meeting-header-actions { flex:1 1 100%; }
+}
+.meeting-item { min-width:0; }
+.meeting-item-meta > span:first-child { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.meeting-item-meta .status-tag { flex-shrink:0; white-space:nowrap; }
+.status-tag.review { color:#fbbf24; background:rgba(245,158,11,.14); }
+[data-theme="light"] .status-tag.review { color:#8b5100; }
+.brand-sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

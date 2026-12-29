@@ -738,7 +738,7 @@
     if (countEl) countEl.textContent = state.meetings?.length ? `${state.meetings.length}` : '0';
 
     if (!state.meetings || state.meetings.length === 0) {
-      list.innerHTML = '<div class="muted" style="padding:14px 8px;">Chưa có cuộc họp nào. Bấm <strong>Ghi âm cuộc họp mới</strong>, <strong>Nhập Audio</strong> hoặc <strong>Dán Text</strong>.</div>';
+      list.innerHTML = '<div class="muted" style="padding:14px 8px;">Chưa có cuộc họp nào. Bấm <strong>Ghi âm cuộc họp mới</strong>, <strong>Nhập ghi âm</strong> hoặc <strong>Dán văn bản</strong>.</div>';
       return;
     }
 
@@ -754,7 +754,8 @@
         Error: { text: 'Cần kiểm tra', cls: 'err' },
         Recorded: { text: 'Đã ghi âm', cls: '' }
       };
-      const st = statusMap[m.status] || { text: m.status, cls: '' };
+      const st = m.status === 'Completed' && m.summaryNeedsReview ? { text: 'Cần cập nhật', cls: 'review' } : (statusMap[m.status] || { text: m.status, cls: '' });
+      item.title = m.title || '';
 
       item.innerHTML = `
         <div class="meeting-item-title">${escapeHtml(m.title)}</div>
@@ -807,6 +808,7 @@
     if (!m) return;
 
     $('meetingTitleInput').value = m.title || '';
+    $('meetingTitleInput').title = m.title || '';
     const metaParts = [
       formatDate(m.createdAt),
       m.detectedApp || 'Cuộc họp',
