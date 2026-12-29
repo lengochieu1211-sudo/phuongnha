@@ -62,6 +62,8 @@ internal static class Program
         var settingsStore = new SettingsStore();
         var meetingRepo = new MeetingRepository();
         var recovered = meetingRepo.RecoverPendingRecordings();
+        var recoveredJobs = meetingRepo.RecoverInterruptedAiJobs();
+        if (recoveredJobs > 0) AppLogger.Info($"Recovered {recoveredJobs} interrupted AI job(s); retained recording and checkpoint.");
         if (recovered > 0) AppLogger.Info($"Recovered {recovered} interrupted recording(s).");
         using var recorder = new WindowsAudioRecorder();
         var llmService = new LlmService();
@@ -94,19 +96,17 @@ internal static class Program
         // Background listener restores the running window if user double-clicks MeetingAI.exe again
         var wakeThread = new Thread(() =>
         {
-            var handles = new WaitHandle[] { wakeHandle, shutdownCts.Token.WaitHandle };
-            while (!shutdownCts.IsCancellationRequested)
+            try
             {
-                int idx = WaitHandle.WaitAny(handles);
-                if (idx == 0)
+                var handles = new WaitHandle[] { wakeHandle, shutdownCts.Token.WaitHandle };
+                while (!shutdownCts.IsCancellationRequested)
                 {
-                    mainForm?.RestoreFromTraySafe();
-                }
-                else
-                {
-                    break;
+                    int idx = WaitHandle.WaitAny(handles);
+                    if (idx == 0) mainForm?.RestoreFromTraySafe();
+                    else break;
                 }
             }
+            catch (Exception ex) { AppLogger.Error("Tray wake listener stopped", ex); }
         })
         {
             IsBackground = true,
@@ -122,6 +122,8 @@ internal static class Program
 
         Application.Run(mainForm);
         shutdownCts.Cancel();
+        wakeThread.Join(1500);
+        AppLogger.Info("MeetingAI closed normally.");
     }
 
     private static (byte[] Bytes, string ContentType)? ResolveEmbeddedAsset(string relativePath)

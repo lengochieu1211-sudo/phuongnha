@@ -100,6 +100,27 @@ public sealed class MeetingRepository
         return recovered;
     }
 
+    // Running jobs exist only in process memory. After a crash or forced shutdown,
+    // reset interrupted statuses without deleting the WAV, previous transcript,
+    // summary or per-chunk speech checkpoint. The next explicit retry can resume.
+    public int RecoverInterruptedAiJobs()
+    {
+        int count = 0;
+        lock (_lock)
+        {
+            foreach (var meeting in ListAll().Where(m => m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing))
+            {
+                if (Update(meeting.Id, m =>
+                {
+                    m.Status = !string.IsNullOrWhiteSpace(m.FullTranscript) ? MeetingStatus.Transcribed : MeetingStatus.Recorded;
+                    if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown)) m.SummaryNeedsReview = true;
+                    m.LastError = "Lần xử lý trước bị gián đoạn. Bản ghi và kết quả đã lưu được giữ lại. Bấm xử lý lại để tiếp tục.";
+                }) != null) count++;
+            }
+        }
+        return count;
+    }
+
     private static void WriteDurableJson(string path, string json)
     {
         string temp = path + ".tmp";

@@ -185,6 +185,86 @@ public static class WavUtils
         }
     }
 
+    public sealed record SpeechGainProfile(double Peak, double Rms, double Gain)
+    {
+        public bool IsQuiet => Gain > 1.05;
+    }
+
+    // STT chunks are at most five minutes (9.6 MB). Analyze a bounded mono
+    // PCM16 chunk, not a whole multihour recording. Raise only low-level
+    // signals with enough dynamics, never silence, and cap amplification.
+    public static SpeechGainProfile MeasureSpeechGain(string path, CancellationToken ct = default)
+    {
+        using var fs = File.OpenRead(path);
+        var h = ReadHeader(fs);
+        if (h == null || h.AudioFormat != 1 || h.Channels != 1 || h.SampleRate != 16000 ||
+            h.BitsPerSample != 16 || h.DataLength <= 0 || h.DataLength > 10_000_000 || h.DataLength % 2 != 0)
+            return new(0, 0, 1);
+        fs.Position = h.DataOffset;
+        byte[] buf = new byte[65536];
+        long left = h.DataLength, count = 0;
+        double peak = 0, sum = 0;
+        while (left > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            int n = (int)Math.Min(left, buf.Length);
+            fs.ReadExactly(buf.AsSpan(0, n));
+            for (int i = 0; i < n; i += 2)
+            {
+                double x = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(i, 2)) / 32768.0;
+                peak = Math.Max(peak, Math.Abs(x)); sum += x * x; count++;
+            }
+            left -= n;
+        }
+        double rms = Math.Sqrt(sum / Math.Max(1, count));
+        double gain = peak >= 0.004 && peak < 0.25 && rms > 0 && rms < 0.035 && peak / rms >= 3
+            ? Math.Max(1, Math.Min(8, Math.Min(0.70 / peak, 0.045 / rms))) : 1;
+        return new(peak, rms, gain);
+    }
+
+    // Writes an independent temporary recognition input; source samples,
+    // timestamps, duration and original recording are never modified.
+    public static string PrepareQuietSpeechChunk(string source, string tempOutput, out SpeechGainProfile quality, CancellationToken ct = default)
+    {
+        quality = MeasureSpeechGain(source, ct);
+        if (!quality.IsQuiet) return source;
+        if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(tempOutput), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Không ghi đè nguồn ghi âm gốc.");
+        using var input = File.OpenRead(source);
+        var h = ReadHeader(input) ?? throw new InvalidDataException("WAV không hợp lệ.");
+        input.Position = h.DataOffset;
+        string stage = tempOutput + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write))
+            using (var bw = new BinaryWriter(output, Encoding.ASCII))
+            {
+                WriteWavHeader(bw, h.SampleRate, 1, 16, (uint)h.DataLength);
+                byte[] buf = new byte[65536];
+                long left = h.DataLength;
+                while (left > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int n = (int)Math.Min(left, buf.Length);
+                    input.ReadExactly(buf.AsSpan(0, n));
+                    for (int i = 0; i < n; i += 2)
+                    {
+                        var span = buf.AsSpan(i, 2);
+                        short v = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(span);
+                        short adjusted = (short)Math.Clamp(Math.Round(v * quality.Gain), short.MinValue, short.MaxValue);
+                        System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(span, adjusted);
+                    }
+                    output.Write(buf, 0, n);
+                    left -= n;
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(stage, tempOutput, overwrite: false);
+            return tempOutput;
+        }
+        finally { if (File.Exists(stage)) try { File.Delete(stage); } catch { } }
+    }
+
     /// <summary>
     /// Stream-converts any standard PCM (8/16/24/32-bit) or IEEE Float (32-bit) WAV into 16kHz 16-bit Mono PCM WAV
     /// using constant low memory (~1MB RAM) even for multi-hour 48kHz recordings.

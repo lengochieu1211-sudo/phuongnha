@@ -196,6 +196,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                             if (ReferenceEquals(sender, _loopbackCapture) && _isRecording)
                             {
                                 _systemCaptureFailed = true;
+                                if (e.Exception != null) AppLogger.Error("System recording stopped unexpectedly", e.Exception);
                                 _warningMessage = "Thiết bị loa hệ thống bị gián đoạn. Kiểm tra loa/tai nghe.";
                             }
                         };
@@ -247,6 +248,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                             if (ReferenceEquals(sender, _micCapture) && _isRecording)
                             {
                                 _micCaptureFailed = true;
+                                if (e.Exception != null) AppLogger.Error("Microphone recording stopped unexpectedly", e.Exception);
                                 _warningMessage = "Thiết bị Micro bị ngắt kết nối. Kiểm tra quyền và thiết bị thu âm.";
                             }
                         };
@@ -302,7 +304,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                 if ((_loopbackCapture == null || _systemCaptureFailed) && (_micCapture == null || _micCaptureFailed))
                     throw new InvalidOperationException("Không thể mở bất kỳ nguồn âm thanh nào. Kiểm tra thiết bị hoặc chế độ độc quyền.");
 
-                _mixerThread = new Thread(() => RunMixerLoop(_mixerCts.Token))
+                var mixerToken = _mixerCts.Token;
+                _mixerThread = new Thread(() => RunMixerGuarded(mixerToken))
                 {
                     IsBackground = true,
                     Name = "MeetingAI-AudioMixer",
@@ -429,6 +432,23 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
             return false;
         }
         finally { if (File.Exists(temp)) try { File.Delete(temp); } catch { } }
+    }
+
+    // An exception outside the WAV-write section (resampler, buffer, device)
+    // must not escape a Thread entry point and terminate the entire process.
+    private void RunMixerGuarded(CancellationToken ct)
+    {
+        try { RunMixerLoop(ct); }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Audio mixer interrupted outside write loop", ex);
+            if (!ct.IsCancellationRequested)
+            {
+                _warningMessage = "Thu âm đã gián đoạn. Bấm Dừng để lưu phần đã ghi.";
+                _mixerFaulted = true;
+                _systemLevel = 0; _micLevel = 0;
+            }
+        }
     }
 
     private void RunMixerLoop(CancellationToken ct)

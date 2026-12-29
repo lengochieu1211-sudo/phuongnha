@@ -53,6 +53,9 @@ public sealed class LocalWebApiServer : IDisposable
     private readonly object _recordingFinalizeLock = new();
     private readonly object _jobStartLock = new();
     private readonly LiveCaptionService _liveCaption = new();
+    // Keep native STT/AI work serialized: multiple full-sized Whisper models
+    // and audio conversions at once can exhaust RAM on a modest Windows PC.
+    private readonly SemaphoreSlim _aiJobGate = new(1, 1);
     private Task? _listenTask;
     private string? _activeRecordingMeetingTitle;
     private string? _activeRecordingDetectedApp;
@@ -548,6 +551,7 @@ public sealed class LocalWebApiServer : IDisposable
             {
                 var meeting = FinalizeActiveRecordingIfAny();
                 string? silentWarning = null;
+                string? qualityWarning = null;
                 if (meeting != null && !string.IsNullOrWhiteSpace(meeting.AudioFilePath) && File.Exists(meeting.AudioFilePath))
                 {
                     if (meeting.DurationSeconds < 1.0)
@@ -559,8 +563,18 @@ public sealed class LocalWebApiServer : IDisposable
                     {
                         silentWarning = "Cảnh báo: Bản ghi âm gần như im lặng! Hãy kiểm tra xem thiết bị Loa / Tai nghe & Micro bạn chọn có trùng với thiết bị đang dùng trong Microsoft Teams / Zoom không.";
                     }
+                    else if (meeting.IsAudioCheck)
+                    {
+                        try
+                        {
+                            var quality = WavUtils.MeasureSpeechGain(meeting.AudioFilePath);
+                            if (quality.IsQuiet)
+                                qualityWarning = "Âm thanh ghi thử khá nhỏ. Nên chỉnh micro/loa trong Windows, nghe lại và chọn Tiếng Việt nếu cuộc họp chủ yếu tiếng Việt.";
+                        }
+                        catch (IOException) { }
+                    }
                 }
-                await WriteJsonAsync(res, new { ok = true, meeting, silentWarning });
+                await WriteJsonAsync(res, new { ok = true, meeting, silentWarning, qualityWarning });
                 return;
             }
 
@@ -1253,6 +1267,7 @@ public sealed class LocalWebApiServer : IDisposable
             Message = action == "summarize" ? "Đang chuẩn bị tóm tắt cuộc họp..." : "Đang chuẩn bị chuyển giọng nói sang văn bản..."
         };
         var captionDrain = _liveCaption.Stop();
+        var jobSettings = _settingsStore.GetSnapshot();
         var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         _jobs[job.JobId] = job;
         _jobTokens[job.JobId] = jobCts;
@@ -1260,11 +1275,16 @@ public sealed class LocalWebApiServer : IDisposable
 
         _ = Task.Run(async () =>
         {
+            bool gateHeld = false;
             try
             {
                 var ct = jobCts.Token;
+                job.Message = "Đang chờ lượt xử lý để tránh quá tải bộ nhớ...";
+                await _aiJobGate.WaitAsync(ct);
+                gateHeld = true;
                 await captionDrain.WaitAsync(ct); // release caption model before full recognition
-                var settings = _settingsStore.GetSnapshot();
+                var settings = jobSettings;
+                AppLogger.Info($"AI job started: {action}, STT={settings.ActiveSttProvider}, summary={body.Provider ?? settings.ActiveLlmProvider}");
 
                 if (action is "transcribe" or "pipeline")
                 {
@@ -1362,6 +1382,7 @@ public sealed class LocalWebApiServer : IDisposable
 
                 job.State = "completed";
                 job.Message = "Hoàn thành!";
+                AppLogger.Info("AI job completed: " + action);
             }
             catch (OperationCanceledException) when (jobCts.IsCancellationRequested)
             {
@@ -1379,6 +1400,7 @@ public sealed class LocalWebApiServer : IDisposable
             }
             catch (Exception ex)
             {
+                AppLogger.Warn("AI job failed: " + action + " (" + ex.GetType().Name + ")");
                 job.State = "failed";
                 job.Error = ex.Message;
                 job.Message = $"Lỗi: {ex.Message}";
@@ -1391,6 +1413,7 @@ public sealed class LocalWebApiServer : IDisposable
             }
             finally
             {
+                if (gateHeld) _aiJobGate.Release();
                 if (_repo.GetById(meetingId) == null) _repo.ClearSpeechCheckpoint(meetingId);
                 _activeJobByMeeting.TryRemove(new KeyValuePair<string, string>(meetingId, job.JobId));
                 if (_jobTokens.TryRemove(job.JobId, out var ctsToDispose))

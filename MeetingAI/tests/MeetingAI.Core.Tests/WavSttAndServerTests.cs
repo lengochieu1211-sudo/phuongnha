@@ -43,10 +43,12 @@ public sealed class WavSttAndServerTests : IDisposable
 
     private sealed class DelayedChatHandler : HttpMessageHandler
     {
+        public int Calls;
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref Calls);
             Entered.TrySetResult();
             await Release.Task.WaitAsync(cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"choices":[{"message":{"content":"Late answer"}}]}""") };
@@ -86,6 +88,109 @@ public sealed class WavSttAndServerTests : IDisposable
         if (change == "delete") Assert.Null(actual);
         else if (change == "clear") Assert.Empty(actual!.ChatHistory);
         else { Assert.Equal("New text", actual!.FullTranscript); Assert.Single(actual.ChatHistory); }
+    }
+
+    [Fact]
+    public async Task AiJobs_QueueAcrossMeetingsAndCancelWaitingJobWithoutProviderCall()
+    {
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s => s.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "synthetic-test");
+        var repo = new MeetingRepository(_tempRoot);
+        var a = repo.Save(new MeetingRecord { FullTranscript = "Meeting A" });
+        var b = repo.Save(new MeetingRecord { FullTranscript = "Meeting B", SummaryMarkdown = "Old B", Status = MeetingStatus.Completed });
+        using var recorder = new DummyRecorder();
+        using var handler = new DelayedChatHandler();
+        using var http = new HttpClient(handler);
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(http), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        async Task<string> Start(string meetingId)
+        {
+            using var r = await client.PostAsync($"/api/meetings/{meetingId}/summarize", new StringContent("""{"provider":"OpenAI"}""", Encoding.UTF8, "application/json"));
+            r.EnsureSuccessStatusCode();
+            using var json = System.Text.Json.JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            return json.RootElement.GetProperty("job").GetProperty("jobId").GetString()!;
+        }
+        async Task<string> WaitJob(string id)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{id}"));
+                var state = json.RootElement.GetProperty("job").GetProperty("state").GetString()!;
+                if (state != "running") return state;
+                await Task.Delay(40);
+            }
+            throw new TimeoutException("Job did not finish");
+        }
+        var jobA = await Start(a.Id);
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        try
+        {
+            var jobB = await Start(b.Id);
+            await Task.Delay(150);
+            Assert.Equal(1, Volatile.Read(ref handler.Calls));
+            (await client.PostAsync($"/api/jobs/{jobB}/cancel", null)).EnsureSuccessStatusCode();
+            Assert.Equal("cancelled", await WaitJob(jobB));
+            Assert.Equal("Old B", repo.GetById(b.Id)!.SummaryMarkdown);
+            Assert.Equal(1, Volatile.Read(ref handler.Calls));
+        }
+        finally { handler.Release.TrySetResult(); }
+        Assert.Equal("completed", await WaitJob(jobA));
+        Assert.Equal(1, Volatile.Read(ref handler.Calls));
+    }
+
+    [Fact]
+    public void QuietSpeechGain_BoostsTemporaryInputWithoutChangingOriginalOrTiming()
+    {
+        var source = Path.Combine(_tempRoot, "quiet.wav");
+        var target = Path.Combine(_tempRoot, "boost.wav");
+        // Short speech-like pulses separated by near-silence, representative
+        // amplitude only. No user recording is used in public CI.
+        var samples = Enumerable.Range(0, 16000 * 3).Select(i =>
+            i % 16000 < 2000 ? 0.075f * MathF.Sin(i * .13f) : 0f).ToArray();
+        WavUtils.Write16kMonoPcmWav(source, samples);
+        byte[] original = File.ReadAllBytes(source);
+        var output = WavUtils.PrepareQuietSpeechChunk(source, target, out var quality);
+        Assert.Equal(target, output);
+        Assert.InRange(quality.Gain, 1.05, 8);
+        var boosted = WavUtils.MeasureSpeechGain(target);
+        Assert.True(boosted.Rms > quality.Rms * 1.04);
+        Assert.InRange(boosted.Peak, 0.01, 0.71);
+        Assert.Equal(WavUtils.GetDurationSeconds(source), WavUtils.GetDurationSeconds(target));
+        Assert.Equal(original, File.ReadAllBytes(source));
+
+        var silence = Path.Combine(_tempRoot, "silence.wav");
+        WavUtils.Write16kMonoPcmWav(silence, new float[16000]);
+        Assert.Equal(silence, WavUtils.PrepareQuietSpeechChunk(silence, Path.Combine(_tempRoot, "never.wav"), out var silent));
+        Assert.Equal(1d, silent.Gain);
+        using var cts = new CancellationTokenSource(); cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => WavUtils.PrepareQuietSpeechChunk(source, Path.Combine(_tempRoot, "cancel.wav"), out _, cts.Token));
+        Assert.Equal(original, File.ReadAllBytes(source));
+        Assert.False(File.Exists(Path.Combine(_tempRoot, "cancel.wav")));
+    }
+
+    [Fact]
+    public void InterruptedAiStatus_RecoversWithoutDeletingAudioTranscriptOrCheckpoint()
+    {
+        var repo = new MeetingRepository(_tempRoot);
+        var source = repo.CreateRecordingFilePath();
+        WavUtils.Write16kMonoPcmWav(source, new float[16000]);
+        var rec = repo.Save(new MeetingRecord { AudioFilePath = source, Status = MeetingStatus.Transcribing, FullTranscript = "Prior transcript", SummaryMarkdown = "Prior minutes" });
+        var checkpoint = repo.GetSpeechCheckpointPath(rec.Id);
+        File.WriteAllText(checkpoint, "checkpoint");
+        var other = repo.Save(new MeetingRecord { Status = MeetingStatus.Completed, SummaryMarkdown = "Finished" });
+        Assert.Equal(1, repo.RecoverInterruptedAiJobs());
+        var restored = repo.GetById(rec.Id)!;
+        Assert.Equal(MeetingStatus.Transcribed, restored.Status);
+        Assert.Equal("Prior transcript", restored.FullTranscript);
+        Assert.Equal("Prior minutes", restored.SummaryMarkdown);
+        Assert.True(restored.SummaryNeedsReview);
+        Assert.Contains("gián đoạn", restored.LastError);
+        Assert.Equal("checkpoint", File.ReadAllText(checkpoint));
+        Assert.True(File.Exists(source));
+        Assert.Equal(MeetingStatus.Completed, repo.GetById(other.Id)!.Status);
+        Assert.Equal(0, repo.RecoverInterruptedAiJobs());
     }
 
     private sealed class DummyRecorder : IAudioRecorder

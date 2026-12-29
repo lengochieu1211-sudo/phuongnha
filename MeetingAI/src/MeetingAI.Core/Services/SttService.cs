@@ -449,7 +449,13 @@ public sealed class SttService
                 if (!string.IsNullOrWhiteSpace(settings.SttInitialPrompt))
                     builder.WithPrompt(settings.SttInitialPrompt.Trim());
                 using var processor = builder.Build();
-                await using var wavStream = File.OpenRead(chunk.FilePath);
+                var recognitionPath = WavUtils.PrepareQuietSpeechChunk(chunk.FilePath, Path.Combine(tempDir, $"speech_boost_{i:D3}.wav"), out var quality, ct);
+                if (quality.IsQuiet)
+                {
+                    onProgress?.Invoke($"Âm thanh nhỏ: tăng {20 * Math.Log10(quality.Gain):F1} dB trên bản nhận diện tạm (giữ file gốc).");
+                    AppLogger.Info($"Whisper quiet chunk {i + 1}: boost {20 * Math.Log10(quality.Gain):F1} dB.");
+                }
+                await using var wavStream = File.OpenRead(recognitionPath);
                 var chunkSegments = new List<TranscriptSegment>();
                 await foreach (var seg in processor.ProcessAsync(wavStream, ct))
                 {
@@ -475,6 +481,11 @@ public sealed class SttService
                 checkpoint.CompletedChunks = i + 1;
                 checkpoint.Languages = detectedLanguages.ToList();
                 checkpoint.Save(checkpointPath);
+                if (recognitionPath != chunk.FilePath)
+                {
+                    await wavStream.DisposeAsync();
+                    try { File.Delete(recognitionPath); } catch (IOException) { }
+                }
             }
 
             ct.ThrowIfCancellationRequested();

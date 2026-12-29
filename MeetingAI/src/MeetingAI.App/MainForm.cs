@@ -17,6 +17,7 @@ public sealed partial class MainForm : Form, IDesktopDialogService
     private readonly NotifyIcon _trayIcon;
     private readonly System.Windows.Forms.Timer _trayStatusTimer;
     private bool _reallyExiting;
+    private bool _webViewFallbackShown;
 
     public MainForm(
         string appUrl,
@@ -138,6 +139,20 @@ public sealed partial class MainForm : Form, IDesktopDialogService
                 }
             };
 
+            _webView.CoreWebView2.ProcessFailed += (_, e) =>
+            {
+                AppLogger.Warn("WebView2 process failed: " + e.ProcessFailedKind);
+                // The host/server/recorder are independent of the UI renderer.
+                // Do not close MeetingAI or restart an active recording.
+                if (IsDisposed || _reallyExiting ||
+                    e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+                try { BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed || _reallyExiting || _webViewFallbackShown) return;
+                    ShowWebViewFallbackUi("Giao diện WebView2 bị gián đoạn; ghi âm và xử lý cục bộ vẫn hoạt động nếu chưa dừng.", false);
+                })); } catch (Exception ex) { AppLogger.Error("WebView2 recovery dispatch failed", ex); }
+            };
+
             _webView.CoreWebView2.NavigationCompleted += (_, e) =>
             {
                 if (e.IsSuccess)
@@ -157,8 +172,11 @@ public sealed partial class MainForm : Form, IDesktopDialogService
         }
     }
 
-    private void ShowWebViewFallbackUi(string errorDetail)
+    private void ShowWebViewFallbackUi(string errorDetail, bool autoOpenBrowser = true)
     {
+        if (_webViewFallbackShown) return;
+        _webViewFallbackShown = true;
+        AppLogger.Warn("WebView2 fallback UI active.");
         Controls.Remove(_webView);
 
         var panel = new Panel
@@ -220,7 +238,7 @@ public sealed partial class MainForm : Form, IDesktopDialogService
         panel.Controls.Add(installBtn);
         Controls.Add(panel);
 
-        OpenExternalUrl(_appUrl);
+        if (autoOpenBrowser) OpenExternalUrl(_appUrl);
     }
 
     private void OnMainFormClosing(object? sender, FormClosingEventArgs e)

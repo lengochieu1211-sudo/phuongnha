@@ -712,7 +712,7 @@
         if (res.silentWarning) {
           toast(res.silentWarning, 'error');
         } else if (res.meeting.isAudioCheck) {
-          toast('Đã lưu bản ghi kiểm tra. Anh nghe lại để đối chiếu hai nguồn.', 'success');
+          toast(res.qualityWarning || 'Đã lưu bản ghi kiểm tra. Anh nghe lại để đối chiếu hai nguồn.', res.qualityWarning ? 'info' : 'success');
         } else {
           toast('Đã lưu bản ghi cuộc họp!', 'success');
           if (opened && sameMeeting(res.meeting.id) && $('autoProcessCheckbox').checked) {

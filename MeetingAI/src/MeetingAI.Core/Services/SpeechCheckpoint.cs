@@ -22,7 +22,7 @@ public sealed class SpeechCheckpoint
             await using var stream = File.OpenRead(p);
             return Convert.ToHexString(await SHA256.HashDataAsync(stream, ct));
         }
-        var config = JsonSerializer.Serialize(new[] { "whisper-1.9.6-5min-v1", await Hash(audio, ct), await Hash(model, ct), language, prompt ?? "" });
+        var config = JsonSerializer.Serialize(new[] { "whisper-1.9.6-5min-v2-quietgain", await Hash(audio, ct), await Hash(model, ct), language, prompt ?? "" });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)));
     }
 
