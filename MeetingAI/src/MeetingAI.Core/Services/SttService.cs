@@ -26,10 +26,12 @@ public sealed class SttService
         RegexOptions.Compiled);
 
     private readonly HttpClient _http;
+    private readonly IWhisperChunkRunner? _localRunner;
 
-    public SttService(HttpClient? httpClient = null)
+    public SttService(HttpClient? httpClient = null, IWhisperChunkRunner? localRunner = null)
     {
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+        _localRunner = localRunner;
     }
 
     public async Task<TranscriptionResult> TranscribeAsync(
@@ -433,7 +435,7 @@ public sealed class SttService
                 onProgress?.Invoke($"Tiếp tục từ phần {checkpoint.CompletedChunks + 1}/{chunks.Count}; các phần đã lưu được giữ nguyên.");
             if (checkpoint.CompletedChunks < chunks.Count)
                 onProgress?.Invoke($"Đang nạp model Whisper Offline ({Path.GetFileName(modelPath)})...");
-            using var factory = checkpoint.CompletedChunks < chunks.Count ? WhisperFactory.FromPath(modelPath) : null;
+            using var factory = _localRunner == null && checkpoint.CompletedChunks < chunks.Count ? WhisperFactory.FromPath(modelPath) : null;
             int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 8);
             for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
             {
@@ -441,31 +443,22 @@ public sealed class SttService
                 var chunk = chunks[i];
                 onProgress?.Invoke($"Whisper Offline: bắt đầu phần {i + 1}/{chunks.Count}");
                 ct.ThrowIfCancellationRequested();
-                var builder = factory!.CreateBuilder().WithThreads(threads);
-                if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
-                    !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
-                    builder.WithLanguage(settings.SttLanguage.Trim());
-                else builder.WithLanguageDetection();
-                if (!string.IsNullOrWhiteSpace(settings.SttInitialPrompt))
-                    builder.WithPrompt(settings.SttInitialPrompt.Trim());
-                using var processor = builder.Build();
                 var recognitionPath = WavUtils.PrepareQuietSpeechChunk(chunk.FilePath, Path.Combine(tempDir, $"speech_boost_{i:D3}.wav"), out var quality, ct);
                 if (quality.IsQuiet)
                 {
                     onProgress?.Invoke($"Âm thanh nhỏ: tăng {20 * Math.Log10(quality.Gain):F1} dB trên bản nhận diện tạm (giữ file gốc).");
                     AppLogger.Info($"Whisper quiet chunk {i + 1}: boost {20 * Math.Log10(quality.Gain):F1} dB.");
                 }
-                await using var wavStream = File.OpenRead(recognitionPath);
                 var chunkSegments = new List<TranscriptSegment>();
-                await foreach (var seg in processor.ProcessAsync(wavStream, ct))
+                void AddSegment(WhisperChunkSegment seg)
                 {
-                    var txt = (seg.Text ?? string.Empty).Trim();
+                    var txt = seg.Text.Trim();
                     if (string.IsNullOrWhiteSpace(txt) ||
                         txt.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
-                        txt.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase)) continue;
-                    double start = Math.Clamp(seg.Start.TotalSeconds, 0, chunk.DurationSeconds);
-                    double end = Math.Clamp(seg.End.TotalSeconds, start, chunk.DurationSeconds);
-                    if (end <= start) continue;
+                        txt.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase)) return;
+                    double start = Math.Clamp(seg.Start, 0, chunk.DurationSeconds);
+                    double end = Math.Clamp(seg.End, start, chunk.DurationSeconds);
+                    if (!double.IsFinite(start) || !double.IsFinite(end) || end <= start) return;
                     if (!string.IsNullOrWhiteSpace(seg.Language)) detectedLanguages.Add(seg.Language);
                     chunkSegments.Add(new TranscriptSegment
                     {
@@ -474,7 +467,27 @@ public sealed class SttService
                         Text = txt,
                         NeedsReview = Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
                     });
-                    onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End.TotalSeconds)}");
+                    onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End)}");
+                }
+                if (_localRunner != null)
+                {
+                    onProgress?.Invoke($"Whisper Offline: xử lý phần {i + 1}/{chunks.Count} trong tiến trình độc lập...");
+                    var result = await _localRunner.RunAsync(new(modelPath, recognitionPath, settings.SttLanguage, settings.SttInitialPrompt, threads), ct);
+                    foreach (var seg in result) AddSegment(seg);
+                }
+                else
+                {
+                    var builder = factory!.CreateBuilder().WithThreads(threads);
+                    if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
+                        !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
+                        builder.WithLanguage(settings.SttLanguage.Trim());
+                    else builder.WithLanguageDetection();
+                    if (!string.IsNullOrWhiteSpace(settings.SttInitialPrompt))
+                        builder.WithPrompt(settings.SttInitialPrompt.Trim());
+                    using var processor = builder.Build();
+                    await using var wavStream = File.OpenRead(recognitionPath);
+                    await foreach (var seg in processor.ProcessAsync(wavStream, ct))
+                        AddSegment(new(seg.Start.TotalSeconds, seg.End.TotalSeconds, seg.Text ?? "", seg.Language ?? ""));
                 }
                 ct.ThrowIfCancellationRequested();
                 segments.AddRange(chunkSegments);
@@ -483,7 +496,6 @@ public sealed class SttService
                 checkpoint.Save(checkpointPath);
                 if (recognitionPath != chunk.FilePath)
                 {
-                    await wavStream.DisposeAsync();
                     try { File.Delete(recognitionPath); } catch (IOException) { }
                 }
             }

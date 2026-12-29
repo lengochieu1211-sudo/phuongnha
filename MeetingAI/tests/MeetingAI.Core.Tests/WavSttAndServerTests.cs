@@ -1138,6 +1138,45 @@ public sealed class WavSttAndServerTests : IDisposable
         }
     }
 
+    private sealed class ScriptedWhisperRunner : IWhisperChunkRunner
+    {
+        public int Calls { get; private set; }
+        public int FailOn { get; init; }
+        public Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.True(SttService.CanUseNativePcmDirectly(request.AudioPath));
+            if (++Calls == FailOn) throw new InvalidOperationException("Synthetic worker exit");
+            return Task.FromResult(new List<WhisperChunkSegment> { new(0, 0.5, "Verified test words", "en") });
+        }
+    }
+
+    [Fact]
+    public async Task IsolatedWhisperWorkerFailure_PreservesCheckpointAndResumes()
+    {
+        var wav = Path.Combine(_tempRoot, "original.wav");
+        WavUtils.Write16kMonoPcmWav(wav, new float[301 * 16000]);
+        var before = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav));
+        var model = Path.Combine(_tempRoot, "synthetic-model.bin");
+        File.WriteAllBytes(model, new byte[] { 1, 2, 3 });
+        var settings = new AppSettings { ActiveSttProvider = SttProviderType.LocalWhisper, LocalWhisperModelPath = model, SttLanguage = "en" };
+        string progressPath = Path.Combine(_tempRoot, "progress.json");
+        var faulting = new ScriptedWhisperRunner { FailOn = 2 };
+        var sut = new SttService(localRunner: faulting);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sut.TranscribeAsync(wav, settings, checkpointPath: progressPath));
+        string fingerprint = await SpeechCheckpoint.GetFingerprintAsync(wav, model, "en", settings.SttInitialPrompt, CancellationToken.None);
+        var partial = SpeechCheckpoint.Load(progressPath, fingerprint, 2);
+        Assert.Equal(1, partial.CompletedChunks);
+        Assert.Single(partial.Segments);
+        var retry = new ScriptedWhisperRunner();
+        var result = await new SttService(localRunner: retry).TranscribeAsync(wav, settings, checkpointPath: progressPath);
+        Assert.Equal(1, retry.Calls);
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Contains(result.Segments, seg => seg.StartSeconds == 300);
+        Assert.Equal(2, SpeechCheckpoint.Load(progressPath, fingerprint, 2).CompletedChunks);
+        Assert.Equal(before, System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
+    }
+
     [OfflineModelFact]
     public async Task OfflinePipelineRealModel_TranscribesAndSummarizesWithoutHttp()
     {

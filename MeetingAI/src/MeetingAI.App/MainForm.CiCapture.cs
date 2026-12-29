@@ -134,7 +134,66 @@ public sealed partial class MainForm
             await Eval("document.querySelector('#themeToggleBtn').click();true");
             await Wait("document.documentElement.dataset.theme==='light'", "light theme");
             await Capture("08-light-theme");
-            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap · history stale updated immediately · pending notes preserved" }));
+            // Exercise the production REST pipeline in the real desktop host, with
+            // the actual self-contained worker executable and a synthetic WAV.
+            var fixture = Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
+            var model = Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
+            var corrupt = Path.Combine(Path.GetTempPath(), "meetingai-ci-invalid-model.bin");
+            await File.WriteAllBytesAsync(corrupt, new byte[] { 1, 2, 3, 4 });
+            using var client = new HttpClient { BaseAddress = new Uri((await Eval("location.origin")).GetString()!) };
+            client.DefaultRequestHeaders.Add("X-MeetingAI-Session", (await Eval("sessionStorage.getItem('meetingai.session')")).GetString()!);
+            var settings = System.Text.Json.Nodes.JsonNode.Parse(await client.GetStringAsync("/api/settings"))!;
+            async Task SetModel(string path)
+            {
+                settings["localWhisperModelPath"] = path;
+                settings["sttLanguage"] = "en";
+                using var response = await client.PostAsync("/api/settings", new System.Net.Http.StringContent(settings.ToJsonString(), System.Text.Encoding.UTF8, "application/json"));
+                response.EnsureSuccessStatusCode();
+            }
+            using var input = new ByteArrayContent(await File.ReadAllBytesAsync(fixture));
+            input.Headers.Add("X-File-Name", "ci-worker-audio.wav");
+            using var imported = await client.PostAsync("/api/meetings/import-upload", input);
+            imported.EnsureSuccessStatusCode();
+            using var record = JsonDocument.Parse(await imported.Content.ReadAsStringAsync());
+            string meetingId = record.RootElement.GetProperty("meeting").GetProperty("id").GetString()!;
+            string audioPath = record.RootElement.GetProperty("meeting").GetProperty("audioFilePath").GetString()!;
+            byte[] originalAudio = await File.ReadAllBytesAsync(audioPath);
+            async Task<JsonElement> Analyze()
+            {
+                using var response = await client.PostAsync($"/api/meetings/{meetingId}/pipeline",
+                    new System.Net.Http.StringContent("""{"provider":"OfflineBuiltIn","sttProvider":"LocalWhisper","sttLanguage":"en"}""", System.Text.Encoding.UTF8, "application/json"));
+                response.EnsureSuccessStatusCode();
+                using var job = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                string id = job.RootElement.GetProperty("job").GetProperty("jobId").GetString()!;
+                for (int i = 0; i < 180; i++)
+                {
+                    await Task.Delay(500);
+                    using var result = JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{id}"));
+                    var value = result.RootElement.GetProperty("job");
+                    if (value.GetProperty("state").GetString() != "running") return value.Clone();
+                }
+                throw new InvalidOperationException("Worker analysis timed out");
+            }
+            await SetModel(corrupt);
+            var failed = await Analyze();
+            if (failed.GetProperty("state").GetString() != "failed" || !failed.GetProperty("message").GetString()!.Contains("Whisper dừng bất thường"))
+                throw new InvalidOperationException("Invalid native model was not isolated: " + failed.ToString());
+            await Task.Delay(750); // let the failed job release its meeting lock
+            if (!originalAudio.SequenceEqual(await File.ReadAllBytesAsync(audioPath))) throw new InvalidOperationException("Recording changed after worker error.");
+            await SetModel(model);
+            var completed = await Analyze();
+            if (completed.GetProperty("state").GetString() != "completed")
+                throw new InvalidOperationException("Worker retry failed: " + completed.ToString());
+            using var finalMeeting = JsonDocument.Parse(await client.GetStringAsync($"/api/meetings/{meetingId}"));
+            if (!finalMeeting.RootElement.GetProperty("fullTranscript").GetString()!.Contains("project", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(finalMeeting.RootElement.GetProperty("summaryMarkdown").GetString()) ||
+                !originalAudio.SequenceEqual(await File.ReadAllBytesAsync(audioPath)))
+                throw new InvalidOperationException("Worker retry transcript/summary/audio mismatch");
+            if ((await Eval("document.body!=null")).ValueKind != JsonValueKind.True)
+                throw new InvalidOperationException("UI no longer responsive after worker failure/retry.");
+            File.Delete(corrupt);
+            await File.WriteAllTextAsync(Path.Combine(dir, "worker-smoke.txt"), "PASS: real desktop host, synthetic audio, invalid native model isolated, retry successful, transcript+summary and original audio verified; UI responsive.");
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap · history stale updated immediately · pending notes preserved · isolated native worker failure and successful retry" }));
         }
         catch (Exception ex)
         {

@@ -10,8 +10,13 @@ internal static class Program
     private const string WakeEventName = "MeetingAI_WakeWindow_Event_v1";
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == WhisperProcessRunner.WorkerArgument)
+        {
+            Environment.ExitCode = args.Length == 2 ? WhisperProcessRunner.RunWorkerAsync(args[1]).GetAwaiter().GetResult() : 2;
+            return;
+        }
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) =>
@@ -67,7 +72,7 @@ internal static class Program
         if (recovered > 0) AppLogger.Info($"Recovered {recovered} interrupted recording(s).");
         using var recorder = new WindowsAudioRecorder();
         var llmService = new LlmService();
-        var sttService = new SttService();
+        var sttService = new SttService(localRunner: new WhisperProcessRunner(Environment.ProcessPath ?? throw new InvalidOperationException("Không xác định được EXE.")));
         var whisperManager = new LocalWhisperManager();
 
         MainForm? mainForm = null;
