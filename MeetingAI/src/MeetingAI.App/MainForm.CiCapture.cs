@@ -111,9 +111,11 @@ public sealed partial class MainForm
             await Capture("07-speaker-dialog");
             await Eval("document.querySelector('#speakerNameInput').value='Anh Minh';document.querySelector('#speakerForm').requestSubmit();true");
             await Wait("document.querySelector('.segment-review-controls .muted')?.textContent.includes('Anh Minh')", "speaker edit");
-            await Eval("document.querySelector('.segment-review-controls button:nth-of-type(2)').click();true");
+            await Eval("document.querySelector('#meetingNotesEditor').value='Ghi chú đang soạn, chưa lưu';document.querySelector('.segment-review-controls button:nth-of-type(2)').click();true");
             await Wait("document.querySelector('.segment-review-controls button:nth-of-type(2)')?.textContent==='Bỏ đánh dấu'", "review flag");
             await Wait("!document.querySelector('#summaryReviewBadge').classList.contains('hidden') && document.querySelector('#transcriptStats').getBoundingClientRect().width>20", "review badge and transcript count");
+            await Wait("document.querySelector('.meeting-item.active .status-tag').textContent==='Cần cập nhật' && document.querySelector('#meetingNotesEditor').value==='Ghi chú đang soạn, chưa lưu'", "history warning and unsaved notes preserved");
+            await Eval("document.querySelector('#meetingNotesEditor').value='';true");
             await Capture("04-transcript");
             await Eval("document.querySelector('[data-tab=summary]').click();document.querySelector('#exportMenuBtn').click();true");
             await Wait("!document.querySelector('#exportMenu').classList.contains('hidden')", "export menu");
@@ -132,7 +134,7 @@ public sealed partial class MainForm
             await Eval("document.querySelector('#themeToggleBtn').click();true");
             await Wait("document.documentElement.dataset.theme==='light'", "light theme");
             await Capture("08-light-theme");
-            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap" }));
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap · history stale updated immediately · pending notes preserved" }));
         }
         catch (Exception ex)
         {

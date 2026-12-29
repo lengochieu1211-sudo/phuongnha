@@ -155,7 +155,9 @@ public sealed class LlmService
         contextBuilder.AppendLine("Bạn là trợ lý AI phân tích cuộc họp. Hãy trả lời chính xác câu hỏi của người dùng dựa trên nội dung cuộc họp dưới đây. Nếu thông tin không xuất hiện trong cuộc họp, hãy nói rõ là không được đề cập.");
         contextBuilder.AppendLine($"Tiêu đề cuộc họp: {meeting.Title}");
         contextBuilder.AppendLine($"Thời gian: {meeting.CreatedAt:dd/MM/yyyy HH:mm}");
-        if (!string.IsNullOrWhiteSpace(meeting.SummaryMarkdown))
+        if (meeting.SummaryNeedsReview)
+            contextBuilder.AppendLine("\nBiên bản trước đây chưa cập nhật. Chỉ đối chiếu lời thoại hiện có và ghi chú, không coi kết luận cũ là sự thật.");
+        if (!meeting.SummaryNeedsReview && !string.IsNullOrWhiteSpace(meeting.SummaryMarkdown))
         {
             contextBuilder.AppendLine("\n=== TÓM TẮT HIỆN TẠI ===");
             contextBuilder.AppendLine(meeting.SummaryMarkdown);
@@ -181,7 +183,7 @@ public sealed class LlmService
             ("system", contextBuilder.ToString())
         };
 
-        foreach (var turn in meeting.ChatHistory.TakeLast(10))
+        foreach (var turn in meeting.SummaryNeedsReview ? Enumerable.Empty<MeetingChatMessage>() : meeting.ChatHistory.TakeLast(10))
         {
             var role = string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user";
             messages.Add((role, turn.Content));

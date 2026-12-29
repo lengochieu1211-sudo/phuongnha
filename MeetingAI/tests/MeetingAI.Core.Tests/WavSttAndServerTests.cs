@@ -41,6 +41,53 @@ public sealed class WavSttAndServerTests : IDisposable
         }
     }
 
+    private sealed class DelayedChatHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"choices":[{"message":{"content":"Late answer"}}]}""") };
+        }
+    }
+
+    [Theory]
+    [InlineData("clear", 409)]
+    [InlineData("edit", 409)]
+    [InlineData("delete", 404)]
+    public async Task LateChatResponse_CannotRestoreClearedHistoryOrAnswerChangedMeeting(string change, int expectedStatus)
+    {
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s => s.GetProviderConfig(LlmProviderType.OpenAI).ApiKey = "sk-test");
+        var repo = new MeetingRepository(_tempRoot);
+        var m = repo.Save(new MeetingRecord { FullTranscript = "Original text", ChatHistory = new() { new() { Content = "Old chat" } } });
+        using var recorder = new DummyRecorder();
+        using var handler = new DelayedChatHandler();
+        using var http = new HttpClient(handler);
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(http), new SttService(), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        var url = $"/api/meetings/{m.Id}";
+        var pending = client.PostAsync(url + "/chat", new StringContent("""{"question":"Test","provider":"OpenAI"}""", Encoding.UTF8, "application/json"));
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        try
+        {
+            if (change == "clear") (await client.DeleteAsync(url + "/chat")).EnsureSuccessStatusCode();
+            else if (change == "edit") (await client.PutAsync(url, new StringContent("""{"fullTranscript":"New text"}""", Encoding.UTF8, "application/json"))).EnsureSuccessStatusCode();
+            else (await client.DeleteAsync(url)).EnsureSuccessStatusCode();
+        }
+        finally { handler.Release.TrySetResult(); }
+        using var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal((HttpStatusCode)expectedStatus, result.StatusCode);
+        var actual = repo.GetById(m.Id);
+        if (change == "delete") Assert.Null(actual);
+        else if (change == "clear") Assert.Empty(actual!.ChatHistory);
+        else { Assert.Equal("New text", actual!.FullTranscript); Assert.Single(actual.ChatHistory); }
+    }
+
     private sealed class DummyRecorder : IAudioRecorder
     {
         public bool IsRecording { get; private set; }

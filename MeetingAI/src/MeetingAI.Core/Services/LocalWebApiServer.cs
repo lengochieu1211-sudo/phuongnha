@@ -981,11 +981,20 @@ public sealed class LocalWebApiServer : IDisposable
 
                     var question = body.Question.Trim();
                     var answer = await _llm.ChatAboutMeetingAsync(cfg, m, question, settings.Temperature, _cts.Token);
-                    var updated = _repo.Update(meetingId, rec =>
+                    MeetingRecord? updated;
+                    try
                     {
-                        rec.ChatHistory.Add(new MeetingChatMessage { Role = "user", Content = question, Timestamp = DateTimeOffset.Now });
-                        rec.ChatHistory.Add(new MeetingChatMessage { Role = "assistant", Content = answer, Timestamp = DateTimeOffset.Now });
-                    }) ?? m;
+                        updated = _repo.Update(meetingId, rec =>
+                        {
+                            // Reject a late response if the meeting was edited or its chat was cleared.
+                            if (rec.UpdatedAt != m.UpdatedAt) throw new StaleMeetingEditException();
+                            rec.ChatHistory.Add(new MeetingChatMessage { Role = "user", Content = question, Timestamp = DateTimeOffset.Now });
+                            rec.ChatHistory.Add(new MeetingChatMessage { Role = "assistant", Content = answer, Timestamp = DateTimeOffset.Now });
+                        });
+                    }
+                    catch (StaleMeetingEditException)
+                    { await WriteErrorAsync(res, 409, "Cuộc họp hoặc lịch sử hỏi đáp đã thay đổi. Gửi lại câu hỏi nếu cần."); return; }
+                    if (updated == null) { await WriteErrorAsync(res, 404, "Cuộc họp không còn tồn tại."); return; }
 
                     await WriteJsonAsync(res, new { ok = true, answer, meeting = updated });
                     return;

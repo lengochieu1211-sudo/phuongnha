@@ -18,6 +18,7 @@
     isPaused: false,
     activeJobId: null,
     pollingJobs: new Set(),
+    pendingChats: new Set(),
     playbackRate: 1,
     pollTimer: null,
     whisperPollTimer: null,
@@ -707,14 +708,14 @@
       }
       await reloadMeetingsList();
       if (res.meeting) {
-        await openMeeting(res.meeting.id);
+        const opened = await openMeeting(res.meeting.id);
         if (res.silentWarning) {
           toast(res.silentWarning, 'error');
         } else if (res.meeting.isAudioCheck) {
           toast('Đã lưu bản ghi kiểm tra. Anh nghe lại để đối chiếu hai nguồn.', 'success');
         } else {
           toast('Đã lưu bản ghi cuộc họp!', 'success');
-          if ($('autoProcessCheckbox').checked) {
+          if (opened && sameMeeting(res.meeting.id) && $('autoProcessCheckbox').checked) {
             await runAiJob('pipeline');
           }
         }
@@ -725,10 +726,37 @@
   }
 
   // ---------- MEETINGS LIST & WORKSPACE ----------
+  let meetingListSerial = 0;
   async function reloadMeetingsList(query = '') {
     const q = query || $('searchMeetingsInput').value.trim();
+    const serial = ++meetingListSerial;
     const url = q ? `/api/meetings?q=${encodeURIComponent(q)}` : '/api/meetings';
-    state.meetings = await api(url);
+    const meetings = await api(url);
+    if (serial !== meetingListSerial || q !== $('searchMeetingsInput').value.trim()) return;
+    state.meetings = meetings;
+    renderMeetingsList();
+  }
+
+  function sameMeeting(id) {
+    return state.currentMeeting?.id === id && activeViewId() === 'viewMeeting';
+  }
+
+  function updateMeetingSnapshot(meeting, render = false) {
+    if (!meeting) return;
+    // Update the visible history entry from the authoritative response.
+    meetingListSerial++;
+    const index = state.meetings.findIndex(m => m.id === meeting.id);
+    if (index >= 0 && (!state.meetings[index].updatedAt || meeting.updatedAt >= state.meetings[index].updatedAt))
+      state.meetings[index] = meeting;
+    if (state.currentMeeting?.id === meeting.id && (!state.currentMeeting.updatedAt || meeting.updatedAt >= state.currentMeeting.updatedAt)) {
+      const notesDraft = $('meetingNotesEditor').value;
+      const keepNotes = notesDraft !== (state.currentMeeting.notes || '') && notesDraft !== (meeting.notes || '');
+      state.currentMeeting = meeting;
+      if (render && sameMeeting(meeting.id)) {
+        renderCurrentMeeting();
+        if (keepNotes) $('meetingNotesEditor').value = notesDraft;
+      }
+    }
     renderMeetingsList();
   }
 
@@ -745,7 +773,7 @@
     list.innerHTML = '';
     state.meetings.forEach((m) => {
       const item = document.createElement('button');
-      item.className = 'meeting-item' + (state.currentMeeting && state.currentMeeting.id === m.id ? ' active' : '');
+      item.className = 'meeting-item' + (sameMeeting(m.id) ? ' active' : '');
       const statusMap = {
         Completed: { text: 'Đã tóm tắt', cls: 'done' },
         Transcribed: { text: 'Có lời thoại', cls: '' },
@@ -773,20 +801,35 @@
     });
   }
 
+  function hasUnsavedMeetingEdits() {
+    const m = state.currentMeeting;
+    if (!m) return false;
+    return (!$('summaryEditor').classList.contains('hidden') && $('summaryEditor').value !== (m.summaryMarkdown || '')) ||
+      (!$('transcriptEditor').classList.contains('hidden') && $('transcriptEditor').value !== (m.fullTranscript || '')) ||
+      $('meetingNotesEditor').value !== (m.notes || '');
+  }
+
   async function openMeeting(meetingId) {
+    if (hasUnsavedMeetingEdits()) {
+      if (state.currentMeeting.id === meetingId) { showView('viewMeeting'); return true; }
+      if (!confirm('Cuộc họp đang có thay đổi chưa lưu. Bỏ thay đổi để mở cuộc họp khác?')) return false;
+    }
     const serial = ++meetingOpenSerial;
     let m;
     try { m = await api(`/api/meetings/${encodeURIComponent(meetingId)}`); }
-    catch (error) { if (serial === meetingOpenSerial) toast(error.message, 'error'); return; }
-    if (serial !== meetingOpenSerial) return;
+    catch (error) { if (serial === meetingOpenSerial) toast(error.message, 'error'); return false; }
+    if (serial !== meetingOpenSerial) return false;
     state.currentMeeting = m;
     showView('viewMeeting');
+    state.activeJobId = null;
+    setJobProgress(false);
+    $('chatSendBtn').disabled = state.pendingChats.has(meetingId);
     renderMeetingsList();
     renderCurrentMeeting();
 
     try {
       const aj = await api(`/api/meetings/${encodeURIComponent(meetingId)}/active-job`);
-      if (serial !== meetingOpenSerial) return;
+      if (serial !== meetingOpenSerial) return false;
       if (aj && aj.active && aj.job) {
         if (state.activeJobId !== aj.job.jobId) {
           state.activeJobId = aj.job.jobId;
@@ -801,6 +844,7 @@
     } catch {
       if (serial === meetingOpenSerial) setJobProgress(false);
     }
+    return serial === meetingOpenSerial && sameMeeting(meetingId);
   }
 
   function renderCurrentMeeting() {
@@ -990,15 +1034,17 @@
   }
 
   async function saveSegmentReview(meeting, segment, speaker, needsReview, applySameSpeaker, flagOnly = false, index = meeting.segments.indexOf(segment)) {
+    if (!sameMeeting(meeting.id)) return;
+    if ((!$('summaryEditor').classList.contains('hidden') && $('summaryEditor').value !== (meeting.summaryMarkdown || '')) ||
+        (!$('transcriptEditor').classList.contains('hidden') && $('transcriptEditor').value !== (meeting.fullTranscript || ''))) {
+      toast('Lưu hoặc bỏ văn bản đang sửa trước khi đánh dấu đoạn thoại.', 'info'); return;
+    }
     try {
       const r = await api(`/api/meetings/${encodeURIComponent(meeting.id)}/segment-review`, {
         method: 'POST', body: JSON.stringify({ index, expectedUpdatedAt: meeting.updatedAt,
           speaker, needsReview: !!needsReview, applySameSpeaker, flagOnly })
       });
-      if (state.currentMeeting?.id === meeting.id) {
-        state.currentMeeting = r.meeting;
-        renderCurrentMeeting();
-      }
+      updateMeetingSnapshot(r.meeting, true);
       toast('Đã lưu đoạn thoại. Tóm tắt cũ không tự thay đổi; hãy tạo lại nếu cần.', 'success');
     } catch (e) { toast(e.message || 'Không lưu được đoạn thoại.', 'error'); }
   }
@@ -1159,14 +1205,13 @@
         body: JSON.stringify(payload)
       });
 
-      state.activeJobId = res.job.jobId;
+      if (sameMeeting(m.id)) state.activeJobId = res.job.jobId;
       if (res.alreadyRunning) {
         toast('Tiến trình cho cuộc họp này đang chạy, đã kết nối lại trạng thái.', 'info');
       }
       await pollJobUntilDone(res.job.jobId);
     } catch (err) {
-      state.activeJobId = null;
-      setJobProgress(false);
+      if (sameMeeting(m.id)) { state.activeJobId = null; setJobProgress(false); }
       toast(err.message, 'error');
     }
   }
@@ -1203,7 +1248,7 @@
         }
 
         const job = data.job;
-        const isViewingThisMeeting = state.currentMeeting && state.currentMeeting.id === job.meetingId;
+        const isViewingThisMeeting = sameMeeting(job.meetingId);
         if (isViewingThisMeeting) {
           state.activeJobId = jobId;
           setJobProgress(true, job.message || 'Đang xử lý...');
@@ -1213,10 +1258,7 @@
           if (state.activeJobId === jobId) state.activeJobId = null;
           if (isViewingThisMeeting) {
             setJobProgress(false);
-            if (data.meeting) {
-              state.currentMeeting = data.meeting;
-              renderCurrentMeeting();
-            }
+            if (data.meeting) updateMeetingSnapshot(data.meeting, true);
           }
           await reloadMeetingsList();
           toast('Hoàn tất xử lý cuộc họp!', 'success');
@@ -1226,10 +1268,7 @@
           if (state.activeJobId === jobId) state.activeJobId = null;
           if (isViewingThisMeeting) {
             setJobProgress(false);
-            if (data.meeting) {
-              state.currentMeeting = data.meeting;
-              renderCurrentMeeting();
-            }
+            if (data.meeting) updateMeetingSnapshot(data.meeting, true);
           }
           await reloadMeetingsList();
           toast('Đã hủy tiến trình.', 'info');
@@ -1239,10 +1278,7 @@
           if (state.activeJobId === jobId) state.activeJobId = null;
           if (isViewingThisMeeting) {
             setJobProgress(false);
-            if (data.meeting) {
-              state.currentMeeting = data.meeting;
-              renderCurrentMeeting();
-            }
+            if (data.meeting) updateMeetingSnapshot(data.meeting, true);
           }
           await reloadMeetingsList();
           toast(job.error || 'Xử lý thất bại.', 'error');
@@ -1614,9 +1650,9 @@
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tải file');
       await reloadMeetingsList();
-      await openMeeting(data.meeting.id);
+      const opened = await openMeeting(data.meeting.id);
       toast(`Đã nhập file: ${data.meeting.title}`, 'success');
-      if (state.settings?.autoSummarizeAfterTranscribe && state.settings.activeLlmProvider === 'OfflineBuiltIn') {
+      if (opened && sameMeeting(data.meeting.id) && state.settings?.autoSummarizeAfterTranscribe && state.settings.activeLlmProvider === 'OfflineBuiltIn') {
         await runLocalMeeting();
       }
     } catch (err) {
@@ -1652,14 +1688,14 @@
     const m = state.currentMeeting;
     if (!m) return;
     const val = $('summaryEditor').value;
-    if (val === (m.summaryMarkdown || '')) { renderCurrentMeeting(); return; }
+    if (val === (m.summaryMarkdown || '')) { $('toggleEditSummaryBtn').click(); return; }
     const reviewed = m.summaryNeedsReview && confirm('Anh đã đối chiếu biên bản với lời thoại mới? Chọn Hủy để vẫn lưu bản sửa nhưng giữ cảnh báo.');
     try {
       const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
         method: 'PUT',
         body: JSON.stringify({ summaryMarkdown: val, expectedSummaryMarkdown: m.summaryMarkdown || '', expectedFullTranscript: m.fullTranscript || '', confirmSummaryReview: !!reviewed })
       });
-      if (state.currentMeeting?.id === m.id) { state.currentMeeting = r.meeting; renderCurrentMeeting(); }
+      updateMeetingSnapshot(r.meeting, true);
       toast('Đã lưu bản tóm tắt!', 'success');
     } catch (err) { toast(err.message, 'error'); }
   }
@@ -1668,7 +1704,7 @@
     const m = state.currentMeeting;
     if (!m) return;
     const val = $('transcriptEditor').value;
-    if (val === (m.fullTranscript || '')) { renderCurrentMeeting(); return; }
+    if (val === (m.fullTranscript || '')) { $('toggleEditTranscriptBtn').click(); return; }
     if (m.segments?.some(s => s.speaker || s.needsReview || s.speakerInferred) &&
       !confirm('Sửa toàn bộ lời thoại có thể thay đổi nhãn và mốc đoạn. Anh có muốn tiếp tục?')) return;
     try {
@@ -1676,7 +1712,7 @@
         method: 'PUT',
         body: JSON.stringify({ fullTranscript: val, expectedFullTranscript: m.fullTranscript || '' })
       });
-      if (state.currentMeeting?.id === m.id) { state.currentMeeting = r.meeting; renderCurrentMeeting(); }
+      updateMeetingSnapshot(r.meeting, true);
       toast('Đã lưu và đồng bộ văn bản lời thoại!', 'success');
     } catch (err) { toast(err.message, 'error'); }
   }
@@ -1690,7 +1726,7 @@
         method: 'PUT',
         body: JSON.stringify({ notes: val })
       });
-      if (state.currentMeeting?.id === m.id) state.currentMeeting = r.meeting;
+      updateMeetingSnapshot(r.meeting);
       toast('Đã lưu ghi chú cá nhân!', 'success');
     } catch (error) { toast(error.message, 'error'); }
   }
@@ -1708,7 +1744,7 @@
       $('pasteTitleInput').value = '';
       $('pasteTranscriptInput').value = '';
       await reloadMeetingsList();
-      await openMeeting(res.meeting.id);
+      if (!(await openMeeting(res.meeting.id)) || !sameMeeting(res.meeting.id)) return;
       if (forceOffline) {
         await runLocalMeeting();
       } else {
@@ -1885,12 +1921,12 @@
       if (!m) return;
       const newTitle = $('meetingTitleInput').value.trim();
       if (newTitle && newTitle !== m.title) {
-        await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
-          method: 'PUT',
-          body: JSON.stringify({ title: newTitle })
-        });
-        m.title = newTitle;
-        renderMeetingsList();
+        try {
+          const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
+            method: 'PUT', body: JSON.stringify({ title: newTitle })
+          });
+          updateMeetingSnapshot(r.meeting);
+        } catch (error) { toast(error.message, 'error'); }
       }
     });
 
@@ -1933,6 +1969,9 @@
 
     $('toggleEditSummaryBtn').addEventListener('click', () => {
       const editing = !$('summaryEditor').classList.contains('hidden');
+      if (!editing && !$('transcriptEditor').classList.contains('hidden') && $('transcriptEditor').value !== (state.currentMeeting?.fullTranscript || '')) {
+        toast('Lưu hoặc bỏ thay đổi lời thoại trước khi sửa biên bản.', 'info'); return;
+      }
       if (editing && $('summaryEditor').value !== (state.currentMeeting?.summaryMarkdown || '')) {
         if (!confirm('Bỏ thay đổi chưa lưu của biên bản?')) return;
         $('summaryEditor').value = state.currentMeeting?.summaryMarkdown || '';
@@ -1945,6 +1984,9 @@
 
     $('toggleEditTranscriptBtn').addEventListener('click', () => {
       const editing = !$('transcriptEditor').classList.contains('hidden');
+      if (!editing && !$('summaryEditor').classList.contains('hidden') && $('summaryEditor').value !== (state.currentMeeting?.summaryMarkdown || '')) {
+        toast('Lưu hoặc bỏ thay đổi biên bản trước khi sửa lời thoại.', 'info'); return;
+      }
       if (editing && $('transcriptEditor').value !== (state.currentMeeting?.fullTranscript || '')) {
         if (!confirm('Bỏ thay đổi lời thoại chưa lưu?')) return;
         $('transcriptEditor').value = state.currentMeeting?.fullTranscript || '';
@@ -2012,11 +2054,16 @@
       audioEl.load();
       audioEl.dataset.meetingId = '';
 
-      await api(`/api/meetings/${encodeURIComponent(m.id)}`, { method: 'DELETE' });
-      state.currentMeeting = null;
-      await reloadMeetingsList();
-      showView('viewStudio');
-      toast('Đã xóa cuộc họp.', 'info');
+      try {
+        const res = await api(`/api/meetings/${encodeURIComponent(m.id)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Không xóa được cuộc họp.');
+        if (sameMeeting(m.id)) { state.currentMeeting = null; showView('viewStudio'); }
+        await reloadMeetingsList();
+        toast('Đã xóa cuộc họp.', 'info');
+      } catch (error) {
+        if (sameMeeting(m.id)) renderCurrentMeeting();
+        toast(error.message, 'error');
+      }
     });
 
     $('clearChatBtn').addEventListener('click', async () => {
@@ -2025,8 +2072,8 @@
       if (!confirm('Xóa toàn bộ lịch sử hỏi đáp của cuộc họp này?')) return;
       try {
         const res = await api(`/api/meetings/${encodeURIComponent(m.id)}/chat`, { method: 'DELETE' });
-        state.currentMeeting = res.meeting;
-        renderChatHistory();
+        updateMeetingSnapshot(res.meeting);
+        if (sameMeeting(m.id)) renderChatHistory();
         toast('Đã xóa lịch sử hỏi đáp.', 'info');
       } catch (err) {
         toast(err.message, 'error');
@@ -2042,7 +2089,8 @@
       e.preventDefault();
       const m = state.currentMeeting;
       const q = $('chatInput').value.trim();
-      if (!m || !q) return;
+      if (!m || !q || state.pendingChats.has(m.id)) return;
+      state.pendingChats.add(m.id);
       $('chatInput').value = '';
       $('chatSendBtn').disabled = true;
 
@@ -2068,13 +2116,17 @@
             model: $('quickModelSelect').value
           })
         });
-        state.currentMeeting = res.meeting;
-        renderChatHistory();
+        updateMeetingSnapshot(res.meeting);
+        if (sameMeeting(m.id)) renderChatHistory();
       } catch (err) {
-        loadingDiv.textContent = `Lỗi: ${err.message}`;
+        if (sameMeeting(m.id)) {
+          loadingDiv.textContent = `Lỗi: ${err.message}`;
+          if (!$('chatInput').value) $('chatInput').value = q;
+        }
         toast(err.message, 'error');
       } finally {
-        $('chatSendBtn').disabled = false;
+        state.pendingChats.delete(m.id);
+        if (sameMeeting(m.id)) $('chatSendBtn').disabled = false;
       }
     });
 

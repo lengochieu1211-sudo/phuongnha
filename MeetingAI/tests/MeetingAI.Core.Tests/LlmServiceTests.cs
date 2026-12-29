@@ -27,6 +27,29 @@ public sealed class LlmServiceTests
     }
 
     [Fact]
+    public async Task Chat_StaleSummaryAndOldAnswersAreExcludedFromPrompt()
+    {
+        var handler = new MockHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"choices":[{"message":{"content":"Test"}}]}""")
+        }));
+        var svc = new LlmService(new HttpClient(handler));
+        var m = new MeetingRecord {
+            FullTranscript = "[00:01] NEW_CURRENT_12", SummaryMarkdown = "OLD_UNVERIFIED_99",
+            SummaryNeedsReview = true, ChatHistory = new() { new() { Role = "assistant", Content = "OLD_ANSWER_99" } }
+        };
+        var cfg = new ProviderConfig { Provider = LlmProviderType.OpenAI, ApiKey = "sk-test", SelectedModel = "gpt-4o-mini" };
+        await svc.ChatAboutMeetingAsync(cfg, m, "Số lượng?");
+        Assert.Contains("NEW_CURRENT_12", handler.RequestBodies.Single());
+        Assert.DoesNotContain("OLD_UNVERIFIED_99", handler.RequestBodies.Single());
+        Assert.DoesNotContain("OLD_ANSWER_99", handler.RequestBodies.Single());
+        m.SummaryNeedsReview = false;
+        await svc.ChatAboutMeetingAsync(cfg, m, "Số lượng?");
+        Assert.Contains("OLD_UNVERIFIED_99", handler.RequestBodies.Last());
+        Assert.Contains("OLD_ANSWER_99", handler.RequestBodies.Last());
+    }
+
+    [Fact]
     public async Task LoadModels_OpenAI_FiltersNonChatModelsAndSortsPriority()
     {
         var handler = new MockHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
