@@ -45,6 +45,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
     private long _totalSamplesWritten;
     private string? _activeFilePath;
     private RecordingMode _activeMode = RecordingMode.Both;
+    private string? _systemDeviceName;
+    private string? _micDeviceName;
     private string _detectedApp = string.Empty;
     private string? _warningMessage;
 
@@ -147,6 +149,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
             Directory.CreateDirectory(Path.GetDirectoryName(outputWavPath) ?? ".");
             _activeFilePath = outputWavPath;
             _activeMode = mode;
+            _systemDeviceName = null;
+            _micDeviceName = null;
             UpdateGains(systemGain, micGain);
             _totalSamplesWritten = 0;
             _systemLevel = 0;
@@ -171,6 +175,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                     _renderDevice = ResolveDevice(enumerator, DataFlow.Render, outputDeviceId);
                     if (_renderDevice != null)
                     {
+                        _systemDeviceName = _renderDevice.FriendlyName;
                         _loopbackCapture = new WasapiLoopbackCapture(_renderDevice);
                         _loopbackInputBuf = new BufferedWaveProvider(_loopbackCapture.WaveFormat)
                         {
@@ -221,6 +226,7 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                     _micDevice = ResolveDevice(enumerator, DataFlow.Capture, micDeviceId);
                     if (_micDevice != null)
                     {
+                        _micDeviceName = _micDevice.FriendlyName;
                         _micCapture = new WasapiCapture(_micDevice, useEventSync: false, audioBufferMillisecondsLength: 40);
                         _micInputBuf = new BufferedWaveProvider(_micCapture.WaveFormat)
                         {
@@ -360,6 +366,10 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
             ElapsedSeconds = Math.Round((double)Interlocked.Read(ref _totalSamplesWritten) / TargetSampleRate, 2),
             SystemLevel = _systemLevel,
             MicLevel = _micLevel,
+            SystemSourceActive = _isRecording && _loopbackCapture != null && !_systemCaptureFailed && !_mixerFaulted,
+            MicSourceActive = _isRecording && _micCapture != null && !_micCaptureFailed && !_mixerFaulted,
+            SystemDeviceName = _systemDeviceName,
+            MicDeviceName = _micDeviceName,
             ActiveFilePath = _activeFilePath,
             Mode = _activeMode,
             DetectedMeetingApp = _detectedApp,

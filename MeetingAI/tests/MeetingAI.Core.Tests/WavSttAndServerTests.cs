@@ -43,22 +43,70 @@ public sealed class WavSttAndServerTests : IDisposable
 
     private sealed class DummyRecorder : IAudioRecorder
     {
-        public bool IsRecording => false;
+        public bool IsRecording { get; private set; }
         public bool IsPaused => false;
+        public bool SimulateCapture { get; set; }
+        public string? LastOutputDevice { get; private set; }
+        public string? LastMicDevice { get; private set; }
+        private string? _activePath;
+        private RecordingMode _mode;
         public float LastSysGain { get; private set; }
         public float LastMicGain { get; private set; }
         public IReadOnlyList<AudioDeviceInfo> GetOutputDevices() => new List<AudioDeviceInfo> { new() { Id = "out1", Name = "Speakers", IsDefault = true, IsLoopback = true } };
         public IReadOnlyList<AudioDeviceInfo> GetInputDevices() => new List<AudioDeviceInfo> { new() { Id = "in1", Name = "Mic", IsDefault = true } };
         public string DetectActiveMeetingApp() => "Microsoft Teams";
-        public void StartRecording(string outputWavPath, RecordingMode mode, string? outputDeviceId, string? micDeviceId, float systemGain, float micGain) { }
+        public void StartRecording(string outputWavPath, RecordingMode mode, string? outputDeviceId, string? micDeviceId, float systemGain, float micGain)
+        {
+            LastOutputDevice=outputDeviceId; LastMicDevice=micDeviceId;
+            if (!SimulateCapture) return;
+            _activePath=outputWavPath; _mode=mode;
+            WavUtils.Write16kMonoPcmWav(outputWavPath,Enumerable.Repeat(0.1f,32000).ToArray());
+            IsRecording=true;
+        }
         public void UpdateGains(float systemGain, float micGain) { LastSysGain = systemGain; LastMicGain = micGain; }
         public void PauseRecording() { }
         public void ResumeRecording() { }
-        public RecordingStatusSnapshot StopRecording() => new();
-        public RecordingStatusSnapshot GetStatus() => new() { DetectedMeetingApp = "Microsoft Teams" };
+        public RecordingStatusSnapshot StopRecording()
+        {
+            var snapshot=GetStatus();IsRecording=false;snapshot.IsRecording=false;return snapshot;
+        }
+        public RecordingStatusSnapshot GetStatus() => new() { DetectedMeetingApp = "Microsoft Teams", IsRecording=IsRecording, ActiveFilePath=_activePath, Mode=_mode,
+            ElapsedSeconds=IsRecording?2:0, SystemSourceActive=SimulateCapture?true:null, MicSourceActive=SimulateCapture?true:null,
+            SystemDeviceName=SimulateCapture?"Synthetic speaker":null, MicDeviceName=SimulateCapture?"Synthetic mic":null };
         public double GetAudioDurationSeconds(string filePath) => WavUtils.GetDurationSeconds(filePath);
         public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); error = null; return false; }
         public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task AudioCheck_ExplicitDefaultClearsStaleEndpointAndSavesLabeledTestWithoutCaption()
+    {
+        var store=new SettingsStore(_tempRoot);
+        store.Update(s=>{s.SelectedOutputDeviceId="old-speaker";s.SelectedMicDeviceId="old-mic";});
+        var repo=new MeetingRepository(_tempRoot);
+        using var recorder=new DummyRecorder {SimulateCapture=true};
+        using var server=new LocalWebApiServer(store,repo,recorder,new LlmService(),new SttService(),new LocalWhisperManager(_tempRoot),_=>null);
+        server.Start();
+        using var client=new HttpClient {BaseAddress=new Uri(server.BaseUrl)};
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session",new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        using var start=await client.PostAsync("/api/recorder/start",new StringContent(
+            """{"isAudioCheck":true,"liveCaptionEnabled":true,"mode":"Both","outputDeviceId":"","micDeviceId":""}""",Encoding.UTF8,"application/json"));
+        start.EnsureSuccessStatusCode();
+        Assert.Null(recorder.LastOutputDevice);
+        Assert.Null(recorder.LastMicDevice);
+        Assert.Null(store.GetSnapshot().SelectedOutputDeviceId);
+        using var status=System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/recorder/status"));
+        Assert.True(status.RootElement.GetProperty("isAudioCheck").GetBoolean());
+        Assert.True(status.RootElement.GetProperty("systemSourceActive").GetBoolean());
+        Assert.Equal("Synthetic mic",status.RootElement.GetProperty("micDeviceName").GetString());
+        Assert.Equal("off",status.RootElement.GetProperty("liveCaption").GetProperty("state").GetString());
+        (await client.PostAsync("/api/recorder/stop",null)).EnsureSuccessStatusCode();
+        var record=Assert.Single(repo.ListAll());
+        Assert.True(record.IsAudioCheck);
+        Assert.StartsWith("Kiểm tra âm thanh",record.Title);
+        Assert.Contains("Bản ghi kiểm tra",record.Notes);
+        Assert.True(File.Exists(record.AudioFilePath));
+        Assert.Empty(record.FullTranscript);
     }
 
     [Fact]

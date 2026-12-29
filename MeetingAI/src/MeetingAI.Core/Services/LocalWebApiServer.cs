@@ -214,7 +214,7 @@ public sealed class LocalWebApiServer : IDisposable
                     outputDevices = _recorder.GetOutputDevices(),
                     inputDevices = _recorder.GetInputDevices(),
                     detectedMeetingApp = _recorder.DetectActiveMeetingApp(),
-                    recorderStatus = _recorder.GetStatus(),
+                    recorderStatus = GetRecorderStatus(),
                     whisperModels = _whisperManager.GetCatalog(),
                     whisperDownload = _whisperManager.GetDownloadProgress(),
                     meetings = _repo.ListAll(),
@@ -422,7 +422,7 @@ public sealed class LocalWebApiServer : IDisposable
 
             if (method == "GET" && path == "/api/recorder/status")
             {
-                var status = _recorder.GetStatus();
+                var status = GetRecorderStatus();
                 if (!status.IsRecording)
                 {
                     status.DetectedMeetingApp = _recorder.DetectActiveMeetingApp();
@@ -437,11 +437,11 @@ public sealed class LocalWebApiServer : IDisposable
                 var body = await ReadJsonAsync<LiveCaptionRequest>(req) ?? new LiveCaptionRequest();
                 lock (_recordingFinalizeLock)
                 {
-                    if (body.Enabled && _recorder.IsRecording)
+                    if (body.Enabled && _recorder.IsRecording && _activePendingRecording?.IsAudioCheck != true)
                         StartLiveCaptionIfIdle();
                     else _ = _liveCaption.Stop();
                 }
-                var caption = _recorder.GetStatus();
+                var caption = GetRecorderStatus();
                 caption.LiveCaption = _liveCaption.Snapshot;
                 await WriteJsonAsync(res, caption);
                 return;
@@ -471,8 +471,10 @@ public sealed class LocalWebApiServer : IDisposable
                 _settingsStore.Update(settings =>
                 {
                     mode = body.Mode ?? settings.RecordingMode;
-                    outDev = body.OutputDeviceId ?? settings.SelectedOutputDeviceId;
-                    micDev = body.MicDeviceId ?? settings.SelectedMicDeviceId;
+                    // Empty string means the user explicitly chose the Windows default;
+                    // null alone retains prior preferences for backward-compatible callers.
+                    outDev = body.OutputDeviceId == null ? settings.SelectedOutputDeviceId : (string.IsNullOrWhiteSpace(body.OutputDeviceId) ? null : body.OutputDeviceId);
+                    micDev = body.MicDeviceId == null ? settings.SelectedMicDeviceId : (string.IsNullOrWhiteSpace(body.MicDeviceId) ? null : body.MicDeviceId);
                     sysGain = body.SystemGain ?? settings.SystemGain;
                     micGain = body.MicGain ?? settings.MicGain;
 
@@ -484,7 +486,7 @@ public sealed class LocalWebApiServer : IDisposable
                 });
 
                 var detectedApp = _recorder.DetectActiveMeetingApp();
-                var title = !string.IsNullOrWhiteSpace(body.Title)
+                var title = body.IsAudioCheck ? $"Kiểm tra âm thanh - {DateTime.Now:dd/MM HH:mm:ss}" : !string.IsNullOrWhiteSpace(body.Title)
                     ? body.Title.Trim()
                     : $"{(string.IsNullOrWhiteSpace(detectedApp) ? "Cuộc họp" : detectedApp)} - {DateTime.Now:dd/MM HH:mm}";
 
@@ -499,6 +501,7 @@ public sealed class LocalWebApiServer : IDisposable
                         var pending = new MeetingRecord
                         {
                             Title = title,
+                            IsAudioCheck = body.IsAudioCheck,
                             DetectedApp = string.IsNullOrWhiteSpace(detectedApp) ? "Ghi âm trực tiếp" : detectedApp,
                             AudioFilePath = wavPath,
                             TranscriptLanguage = _settingsStore.GetSnapshot().SttLanguage
@@ -511,8 +514,8 @@ public sealed class LocalWebApiServer : IDisposable
                         _activeRecordingDetectedApp = string.IsNullOrWhiteSpace(detectedApp) ? "Ghi âm trực tiếp" : detectedApp;
                         _activeRecordingFilePath = wavPath;
                         activeApp = _activeRecordingDetectedApp;
-                        status = _recorder.GetStatus();
-                        if (body.LiveCaptionEnabled) StartLiveCaptionIfIdle();
+                        status = GetRecorderStatus();
+                        if (body.LiveCaptionEnabled && !body.IsAudioCheck) StartLiveCaptionIfIdle();
                         status.LiveCaption = _liveCaption.Snapshot;
                         started = true;
                     }
@@ -530,14 +533,14 @@ public sealed class LocalWebApiServer : IDisposable
             if (method == "POST" && path == "/api/recorder/pause")
             {
                 _recorder.PauseRecording();
-                await WriteJsonAsync(res, new { ok = true, status = _recorder.GetStatus() });
+                await WriteJsonAsync(res, new { ok = true, status = GetRecorderStatus() });
                 return;
             }
 
             if (method == "POST" && path == "/api/recorder/resume")
             {
                 _recorder.ResumeRecording();
-                await WriteJsonAsync(res, new { ok = true, status = _recorder.GetStatus() });
+                await WriteJsonAsync(res, new { ok = true, status = GetRecorderStatus() });
                 return;
             }
 
@@ -1105,6 +1108,8 @@ public sealed class LocalWebApiServer : IDisposable
                     meeting.Notes = "Ghi âm bị gián đoạn: " + (snap.WarningMessage ?? "Kiểm tra âm thanh.");
                 else if (!string.IsNullOrWhiteSpace(snap.WarningMessage))
                     meeting.Notes = "Lưu ý khi ghi âm: " + snap.WarningMessage;
+                if (meeting.IsAudioCheck)
+                    meeting.Notes = ("Bản ghi kiểm tra âm thanh có chủ đích; nghe lại để đối chiếu Loa/Micro. " + meeting.Notes).Trim();
                 _repo.CompletePendingRecording(meeting);
             }
 
@@ -1164,6 +1169,13 @@ public sealed class LocalWebApiServer : IDisposable
         LlmProviderType.Groq => SttProviderType.GroqWhisper,
         _ => configured
     };
+
+    private RecordingStatusSnapshot GetRecorderStatus()
+    {
+        var status = _recorder.GetStatus();
+        status.IsAudioCheck = status.IsRecording && _activePendingRecording?.IsAudioCheck == true;
+        return status;
+    }
 
     private void StartLiveCaptionIfIdle()
     {
@@ -1559,6 +1571,7 @@ public sealed class LocalWebApiServer : IDisposable
     private sealed class LiveCaptionRequest { public bool Enabled { get; set; } }
     private sealed class StartRecordingRequest
     {
+        public bool IsAudioCheck { get; set; }
         public bool LiveCaptionEnabled { get; set; }
         public string? Title { get; set; }
         public RecordingMode? Mode { get; set; }

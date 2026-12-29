@@ -10,6 +10,11 @@ public sealed class RecordingStatusSnapshot
     public double ElapsedSeconds { get; set; }
     public float SystemLevel { get; set; }
     public float MicLevel { get; set; }
+    public bool? SystemSourceActive { get; set; }
+    public bool? MicSourceActive { get; set; }
+    public string? SystemDeviceName { get; set; }
+    public string? MicDeviceName { get; set; }
+    public bool IsAudioCheck { get; set; }
     public string? ActiveFilePath { get; set; }
     public RecordingMode Mode { get; set; }
     public string DetectedMeetingApp { get; set; } = string.Empty;

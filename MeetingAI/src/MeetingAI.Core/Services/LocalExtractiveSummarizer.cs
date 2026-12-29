@@ -56,7 +56,7 @@ public static class LocalExtractiveSummarizer
     private static readonly string[] ActionSignals =
     [
         "phụ trách", "triển khai", "hoàn thành", "chuẩn bị", "gửi lại", "gửi cho", "gửi ",
-        "kiểm tra", "cập nhật", "báo cáo", "liên hệ", "làm việc với", "theo dõi", "xử lý",
+        "kiểm tra", "kiểm lại", "cập nhật", "báo cáo", "liên hệ", "làm việc với", "theo dõi", "xử lý",
         "tạo ", "viết ", "sửa ", "fix ", "deploy", "review", "test", "deadline", "hạn chót",
         "cần làm", "phải làm", "nhớ ", "bàn giao", "lên kế hoạch", "sắp xếp", "đặt lịch",
         "action item", "follow up", "follow-up", "todo", "to-do", "deliver", "assign", "will "
@@ -65,7 +65,7 @@ public static class LocalExtractiveSummarizer
     private static readonly string[] RiskSignals =
     [
         "rủi ro", "vướng", "khó khăn", "chậm", "trễ", "lỗi", "bug", "sự cố", "tồn đọng",
-        "chưa rõ", "cần làm rõ", "chưa chốt", "còn thiếu", "phát sinh", "chờ ", "đợi ",
+        "chưa rõ", "chưa nghe rõ", "chưa có người phụ trách", "chưa xác định", "cần làm rõ", "chưa chốt", "còn thiếu", "phát sinh", "chờ ", "đợi ",
         "blocker", "risk", "issue", "delay", "problem", "pending", "concern", "warning", "?"
     ];
 
@@ -630,6 +630,8 @@ public static class LocalExtractiveSummarizer
         foreach (var s in matched)
         {
             var lower = s.CleanText.ToLowerInvariant();
+            // An explicitly unassigned issue belongs in open questions, not a fabricated assignment.
+            if (lower.Contains("chưa có người phụ trách") || lower.Contains("chưa xác định người phụ trách")) continue;
             bool selfAssigned = !string.IsNullOrWhiteSpace(s.Speaker) &&
                 (lower.StartsWith("em sẽ") || lower.StartsWith("mình sẽ") || lower.StartsWith("tôi sẽ") ||
                  lower.StartsWith("em phụ trách") || lower.StartsWith("mình phụ trách") || lower.StartsWith("tôi phụ trách") ||
@@ -648,9 +650,17 @@ public static class LocalExtractiveSummarizer
                 var explicitAssignment = Regex.Match(s.CleanText,
                     @"(?:giao\s+cho\s+|phân\s+công\s+cho\s+)(?<name>(?:anh|chị|em|bạn|nhóm|phòng|team)\s+[\p{L}\d]+(?:\s+(?-i:[\p{Lu}])[\p{L}]+)?)|(?<name>(?:anh|chị|em|bạn|nhóm|phòng|team)\s+[\p{L}\d]+(?:\s+(?-i:[\p{Lu}])[\p{L}]+)?)\s+(?:sẽ|phụ trách|chịu trách nhiệm)",
                     RegexOptions.IgnoreCase);
+                // A bare proper name at the beginning, followed by an imperative task
+                // and explicit deadline, e.g. "Minh kiểm lại 12 tấm trước thứ Sáu".
+                // Keep other mentions and questions unassigned.
+                var namedDeadline = Regex.Match(s.CleanText,
+                    @"^(?<name>\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?)\s+(?:kiểm lại|kiểm tra|gửi|cập nhật|báo cáo|hoàn thành|xử lý)\b",
+                    RegexOptions.CultureInvariant);
                 assignee = explicitAssignment.Success
                     ? explicitAssignment.Groups["name"].Value.Trim()
-                    : "Chưa chỉ định";
+                    : namedDeadline.Success && DeadlineRx.IsMatch(s.CleanText) && !lower.Contains('?')
+                        ? namedDeadline.Groups["name"].Value.Trim()
+                        : "Chưa chỉ định";
             }
 
             var uncertain = s.RawText.Contains("[Cần xác minh]", StringComparison.OrdinalIgnoreCase) ||

@@ -95,6 +95,38 @@ public class MeetingWorkflowTests
     }
 
     [Fact]
+    public void PhanVuFictionalSiteMeetingPreservesOwnerQuantityDeadlineAndUncertainty()
+    {
+        var text = """
+            [00:01] Chưa chốt nghiệm thu khu A.
+            [00:05] Minh kiểm lại 12 tấm trước thứ Sáu.
+            [00:10] Khu B chưa có người phụ trách.
+            [00:15] Số lượng khu C chưa nghe rõ.
+            """;
+        var summary=LocalExtractiveSummarizer.Summarize(text,"phanvu");
+        var decisions=summary.Split("## III.")[1].Split("## IV.")[0];
+        var actions=summary.Split("## IV.")[1].Split("## V.")[0];
+        var risks=summary.Split("## V.")[1];
+        Assert.DoesNotContain("Chưa chốt nghiệm thu khu A",decisions);
+        Assert.Contains("Minh kiểm lại 12 tấm trước thứ Sáu.",actions);
+        Assert.Contains("| Minh | trước thứ Sáu |",actions);
+        Assert.DoesNotContain("Khu B chưa có người phụ trách",actions);
+        Assert.Contains("Khu B chưa có người phụ trách",risks);
+        Assert.Contains("Số lượng khu C chưa nghe rõ",risks);
+        var m=new MeetingRecord {SummaryTemplateId="phanvu", SummaryMarkdown=summary, FullTranscript=text};
+        foreach(var format in new[]{"docx","xlsx"})
+        {
+            var export=OfficeExportService.Export(m,format);
+            using var zip=new ZipArchive(new MemoryStream(export.Bytes));
+            var values=string.Join(" ",zip.Entries.Where(e=> e.FullName.EndsWith(".xml")).Select(e=>XDocument.Load(e.Open()).Root!.Value));
+            Assert.Contains("12 tấm",values);
+            Assert.Contains("thứ Sáu",values);
+            if (format=="docx") Assert.Contains("chưa nghe rõ",values);
+            else Assert.DoesNotContain("Khu B chưa có người phụ trách",values);
+        }
+    }
+
+    [Fact]
     public void PhanVuDraftTemplateDoesNotImpersonateOfficialForm()
     {
         Assert.Equal("phanvu", new AppSettings().DefaultTemplateId);

@@ -10,6 +10,8 @@
     fault: {key:'fault', title:'Thu âm bị gián đoạn', body:'Bấm Dừng & Lưu để giữ phần đã ghi. Kiểm tra thiết bị và dung lượng trước khi ghi tiếp.', action:'studio', label:'Về ghi âm'},
     device: {key:'device', title:'Thiết bị thu âm cần kiểm tra', body:'Kiểm tra lại loa, tai nghe hoặc micro đang dùng trong cuộc họp.', action:'studio', label:'Kiểm tra thiết bị'},
     quiet: {key:'quiet', title:'Chưa thấy tín hiệu âm thanh', body:'Hơn 20 giây chưa có tín hiệu đáng kể. Có thể phòng đang im lặng; anh kiểm tra âm lượng và thiết bị nhé.', action:'studio', label:'Kiểm tra thiết bị'},
+    micQuiet: {key:'micQuiet', title:'Micro chưa có tín hiệu', body:'Loa có âm thanh nhưng micro chưa có tín hiệu đáng kể. Nếu anh đang nói, kiểm tra đúng micro và quyền Windows.', action:'studio', label:'Kiểm tra thiết bị'},
+    systemQuiet: {key:'systemQuiet', title:'Loa chưa có tín hiệu', body:'Micro có âm thanh nhưng loa chưa có tín hiệu đáng kể. Nếu người bên kia đang nói, đối chiếu loa/tai nghe trong Teams hoặc Zoom.', action:'studio', label:'Kiểm tra thiết bị'},
     recovery: {key:'recovery', title:'Đã khôi phục bản ghi', body:'Anh kiểm tra phần cuối âm thanh trong lịch sử trước khi nhận diện lại.', action:'studio', label:'Xem lịch sử'},
     audio: {key:'audio', title:'File ghi âm chưa hợp lệ', body:'Thử chọn file WAV, MP3 hoặc M4A có thể phát được. File gốc vẫn giữ nguyên.', action:'studio', label:'Về ghi âm'},
     network: {key:'network', title:'Chưa kết nối được dịch vụ AI', body:'Kiểm tra kết nối hoặc dùng Whisper Offline để tiếp tục mà không cần Internet.', action:'provider', label:'Cài đặt AI'},
@@ -43,13 +45,56 @@
     const start = silentFrom == null || silentFrom > now ? now : silentFrom;
     return {silentFrom:start, tip:now-start >= 20 ? tips.quiet : null};
   }
+  function sourceState(status, source) {
+    if (!status?.isRecording) return 'idle';
+    const requested=source==='system' ? status.mode!=='MicOnly' : status.mode!=='SystemOnly';
+    if (!requested) return 'disabled';
+    if (status.isPaused) return 'paused';
+    const active=source==='system' ? status.systemSourceActive : status.micSourceActive;
+    if (active === false || status.hasRecordingFault) return 'failed';
+    const level=Number(source==='system'?status.systemLevel:status.micLevel)||0;
+    return level>=0.01 ? 'signal' : 'quiet';
+  }
+  // Per-channel advisory only after sustained asymmetry; natural silence is not treated as failure.
+  function observeSources(status, previous = {}) {
+    if (!status?.isRecording || status.isPaused || status.mode!=='Both' || status.isAudioCheck ||
+        status.hasRecordingFault || status.systemSourceActive!==true || status.micSourceActive!==true)
+      return {system:null,mic:null,tip:null};
+    const now=Number(status.elapsedSeconds);
+    if (!Number.isFinite(now)) return {system:null,mic:null,tip:null};
+    const sys=sourceState(status,'system'), mic=sourceState(status,'mic');
+    function channel(quiet, otherSignal, prior) {
+      if (!quiet) return null;
+      const p=prior && prior.since<=now ? {...prior} : {since:now,otherSeconds:0,lastSecond:-1};
+      const second=Math.floor(now);
+      if (otherSignal && second!==p.lastSecond) {p.otherSeconds++;p.lastSecond=second;}
+      return p;
+    }
+    const system=channel(sys==='quiet',mic==='signal',previous.system);
+    const micro=channel(mic==='quiet',sys==='signal',previous.mic);
+    // Require evidence from the other source in at least three distinct seconds.
+    // A conversation can legitimately be one-sided; always phrase advice conditionally.
+    const tip=system && now-system.since>=45 && system.otherSeconds>=3 && mic==='signal' ? tips.systemQuiet
+      : micro && now-micro.since>=45 && micro.otherSeconds>=3 && sys==='signal' ? tips.micQuiet : null;
+    return {system,mic:micro,tip};
+  }
+  function stepAudioCheck(status, previous={}) {
+    const elapsed=Number(status?.elapsedSeconds)||0, both=status.mode==='Both';
+    const phase=both?(elapsed<10?'system':elapsed<20?'mic':'complete'):(elapsed<10?(status.mode==='SystemOnly'?'system':'mic'):'complete');
+    const out={systemSeen:!!previous.systemSeen,micSeen:!!previous.micSeen,phase};
+    if (status.isRecording && status.isAudioCheck && !status.isPaused && !status.hasRecordingFault) {
+      if (phase==='system' && sourceState(status,'system')==='signal') out.systemSeen=true;
+      if (phase==='mic' && sourceState(status,'mic')==='signal') out.micSeen=true;
+    }
+    return out;
+  }
   function shouldNotify(tip, enabled, alerts, now, last) {
     return !!tip && !!enabled && !!alerts && (!last.has(tip.key) || now-last.get(tip.key) >= 120000);
   }
   function localVietnameseVoice(voices) {
     return (voices || []).find(v => v.localService === true && /^vi(?:-|$)/i.test(v.lang || '')) || null;
   }
-  const api = {tips,fromError,observeRecording,shouldNotify,localVietnameseVoice};
+  const api = {tips,fromError,observeRecording,sourceState,observeSources,stepAudioCheck,shouldNotify,localVietnameseVoice};
   if (typeof module !== 'undefined' && module.exports) module.exports=api;
   else root.MeetingAssistantRules=Object.freeze(api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

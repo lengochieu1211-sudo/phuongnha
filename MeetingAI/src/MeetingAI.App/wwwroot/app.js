@@ -28,7 +28,7 @@
   const $ = (id) => document.getElementById(id);
 
   const assistantRules = window.MeetingAssistantRules;
-  const assistantState = {history:[], last:new Map(), current:null, expanded:false, timer:null, silentFrom:null, starting:false, saving:false};
+  const assistantState = {history:[], last:new Map(), current:null, expanded:false, timer:null, silentFrom:null, sourceObservation:{}, starting:false, saving:false};
 
   function assistantEnabled() { return state.settings?.assistantEnabled !== false && !!state.settings; }
   function stopAssistantSpeech() { try { window.speechSynthesis?.cancel(); } catch {} }
@@ -66,6 +66,7 @@
       assistantState.expanded = false;
       assistantState.current = null;
       assistantState.silentFrom = null;
+      assistantState.sourceObservation = {};
       stopAssistantSpeech();
     }
     const showAlerts = enabled && state.settings.assistantAlertsEnabled !== false;
@@ -131,7 +132,9 @@
     if (st.isRecording) stopAssistantSpeech();
     const observed=assistantRules.observeRecording(st,assistantState.silentFrom);
     assistantState.silentFrom=observed.silentFrom;
+    assistantState.sourceObservation=assistantRules.observeSources(st,assistantState.sourceObservation);
     if (observed.tip) assistantNotify(observed.tip);
+    else if (assistantState.sourceObservation.tip) assistantNotify(assistantState.sourceObservation.tip);
     if (assistantState.expanded) renderAssistant();
   }
   function renderAssistantSettings() {
@@ -526,7 +529,7 @@
   function updateDetectedApp(appName) {
     const pill = $('detectedAppPill');
     if (appName) {
-      $('detectedAppText').textContent = `Đang mở: ${appName} — sẵn sàng ghi âm`;
+      $('detectedAppText').textContent = `Phát hiện: ${appName}`;
       pill.classList.remove('hidden');
     } else {
       pill.classList.add('hidden');
@@ -534,39 +537,22 @@
   }
 
   // ---------- AUDIO DEVICES & RECORDER ----------
-  function populateDevices() {
-    const outSel = $('outputDeviceSelect');
-    const inSel = $('micDeviceSelect');
-
-    outSel.innerHTML = '';
-    if (state.outputDevices.length === 0) {
-      outSel.innerHTML = '<option value="">Thiết bị loa mặc định (Windows)</option>';
-    } else {
-      state.outputDevices.forEach((d) => {
-        const opt = document.createElement('option');
-        opt.value = d.id;
-        opt.textContent = d.isDefault ? `★ ${d.name} (Mặc định)` : d.name;
-        outSel.appendChild(opt);
-      });
-      if (state.settings?.selectedOutputDeviceId) {
-        outSel.value = state.settings.selectedOutputDeviceId;
+  function populateDevices(preserveSelection=false) {
+    const outSel = $('outputDeviceSelect'), inSel = $('micDeviceSelect');
+    function populate(select, devices, saved, label) {
+      const selected=preserveSelection?select.value:(saved||'');
+      select.replaceChildren();
+      const def=document.createElement('option');def.value='';def.textContent=label;select.appendChild(def);
+      for (const d of devices) {
+        const opt=document.createElement('option');opt.value=d.id;opt.textContent=d.isDefault?`★ ${d.name} (Mặc định)`:d.name;select.appendChild(opt);
       }
-    }
-
-    inSel.innerHTML = '';
-    if (state.inputDevices.length === 0) {
-      inSel.innerHTML = '<option value="">Micro mặc định (Windows)</option>';
-    } else {
-      state.inputDevices.forEach((d) => {
-        const opt = document.createElement('option');
-        opt.value = d.id;
-        opt.textContent = d.isDefault ? `★ ${d.name} (Mặc định)` : d.name;
-        inSel.appendChild(opt);
-      });
-      if (state.settings?.selectedMicDeviceId) {
-        inSel.value = state.settings.selectedMicDeviceId;
+      if (selected && !devices.some(d=>d.id===selected)) {
+        const missing=document.createElement('option');missing.value=selected;missing.textContent='Thiết bị đã chọn không còn khả dụng — chọn lại';select.appendChild(missing);
       }
+      select.value=selected;
     }
+    populate(outSel,state.outputDevices,state.settings?.selectedOutputDeviceId,'Loa mặc định (Windows)');
+    populate(inSel,state.inputDevices,state.settings?.selectedMicDeviceId,'Micro mặc định (Windows)');
 
     document.querySelectorAll('#recModeGroup .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === state.recMode);
@@ -608,11 +594,41 @@
     } catch { /* ignore transient poll errors */ }
   }
 
+  let audioCheckProgress={}, activeAudioCheckPath=null;
+  const sourceLabels={idle:'Chưa thu',disabled:'Không chọn',paused:'Tạm dừng',failed:'Không hoạt động',signal:'Có tín hiệu',quiet:'Chưa thấy tín hiệu'};
+  function updateSourceStatus(st) {
+    const active=!!st.isRecording;
+    $('audioSourceStates').classList.toggle('hidden',!active);
+    for (const [source,id,label] of [['system','systemSourceState','Loa'],['mic','micSourceState','Micro']]) {
+      const el=$(id), status=assistantRules.sourceState(st,source);
+      el.textContent=label+': '+sourceLabels[status];el.dataset.state=status;
+      const name=source==='system'?st.systemDeviceName:st.micDeviceName;
+      el.title=name||label;
+    }
+    const test=active && st.isAudioCheck;
+    $('audioCheckPanel').classList.toggle('hidden',!test);
+    $('audioCheckBtn').classList.toggle('hidden',active);
+    $('liveCaptionCheckbox').disabled=test;
+    if (!test) {audioCheckProgress={};activeAudioCheckPath=null;return;}
+    if(activeAudioCheckPath!==st.activeFilePath) {audioCheckProgress={};activeAudioCheckPath=st.activeFilePath;}
+    audioCheckProgress=assistantRules.stepAudioCheck(st,audioCheckProgress);
+    const phase=audioCheckProgress.phase;
+    $('audioCheckInstruction').textContent=st.hasRecordingFault?'Nguồn thu bị gián đoạn. Dừng và lưu phần đã ghi.':st.isPaused?'Tạm dừng kiểm tra.':phase==='system'?'Bước Loa: phát âm thử từ Teams/Zoom, giữ im lặng.':phase==='mic'?'Bước Micro: tắt tiếng loa, nói một câu ngắn.':'Kiểm tra đủ thời gian. Bấm Dừng & Lưu rồi nghe lại.';
+    const detail=(source,seen,name,label)=>{
+      const status=assistantRules.sourceState(st,source);
+      if(status==='disabled')return label+': Không chọn';
+      return label+' — '+(name||'Chưa xác định thiết bị')+' · '+(status==='failed'?'Không hoạt động':seen?'Đã thấy tín hiệu':sourceLabels[status]);
+    };
+    $('audioCheckSystem').textContent=detail('system',audioCheckProgress.systemSeen,st.systemDeviceName,'Loa');
+    $('audioCheckMic').textContent=detail('mic',audioCheckProgress.micSeen,st.micDeviceName,'Micro');
+  }
+
   function updateRecorderUi(st) {
     if (!st) return;
     state.isRecording = !!st.isRecording;
     state.isPaused = !!st.isPaused;
     observeAssistantRecorder(st);
+    updateSourceStatus(st);
 
     const caption = st.liveCaption;
     if (state.isRecording && caption) {
@@ -642,7 +658,7 @@
 
     const badge = $('recLiveBadge');
     if (state.isRecording) {
-      badge.textContent = st.hasRecordingFault ? 'Thu âm gián đoạn' : (state.isPaused ? 'Tạm dừng' : '● Đang ghi âm');
+      badge.textContent = st.hasRecordingFault ? 'Thu âm gián đoạn' : (state.isPaused ? 'Tạm dừng' : st.isAudioCheck ? '● Đang ghi thử' : '● Đang ghi âm');
       badge.classList.toggle('recording', !state.isPaused && !st.hasRecordingFault);
       $('recStateText').textContent = state.isPaused && !st.hasRecordingFault
         ? 'Đã tạm dừng ghi âm — bấm Tiếp tục để ghi tiếp'
@@ -654,7 +670,7 @@
     }
   }
 
-  async function startRecording() {
+  async function startRecording(isAudioCheck=false) {
     if (assistantState.starting) return;
     assistantState.starting=true;
     const wasSpeaking=!!window.speechSynthesis?.speaking;
@@ -664,9 +680,10 @@
       const body = {
         title: $('recTitleInput').value.trim(),
         mode: state.recMode,
-        liveCaptionEnabled: $('liveCaptionCheckbox').checked,
-        outputDeviceId: $('outputDeviceSelect').value || null,
-        micDeviceId: $('micDeviceSelect').value || null,
+        isAudioCheck: isAudioCheck===true,
+        liveCaptionEnabled: isAudioCheck!==true && $('liveCaptionCheckbox').checked,
+        outputDeviceId: $('outputDeviceSelect').value || '',
+        micDeviceId: $('micDeviceSelect').value || '', 
         systemGain: Number($('systemGainRange').value) / 100,
         micGain: Number($('micGainRange').value) / 100
       };
@@ -682,13 +699,17 @@
     try {
       const res = await api('/api/recorder/stop', { method: 'POST' });
       updateRecorderUi({ isRecording: false, isPaused: false, elapsedSeconds: 0, systemLevel: 0, micLevel: 0 });
-      $('recTitleInput').value = '';
-      $('liveCaptionCheckbox').checked = false;
+      if (!res.meeting?.isAudioCheck) {
+        $('recTitleInput').value = '';
+        $('liveCaptionCheckbox').checked = false;
+      }
       await reloadMeetingsList();
       if (res.meeting) {
         await openMeeting(res.meeting.id);
         if (res.silentWarning) {
           toast(res.silentWarning, 'error');
+        } else if (res.meeting.isAudioCheck) {
+          toast('Đã lưu bản ghi kiểm tra. Anh nghe lại để đối chiếu hai nguồn.', 'success');
         } else {
           toast('Đã lưu bản ghi cuộc họp!', 'success');
           if ($('autoProcessCheckbox').checked) {
@@ -1787,7 +1808,7 @@
       const d = await api('/api/recorder/devices');
       state.outputDevices = d.outputDevices || [];
       state.inputDevices = d.inputDevices || [];
-      populateDevices();
+      populateDevices(true);
       updateDetectedApp(d.detectedMeetingApp);
       toast('Đã cập nhật danh sách thiết bị âm thanh!', 'info');
     });
@@ -1799,7 +1820,8 @@
         updateRecorderUi(st);
       } catch (err) { toast('Không đổi được phụ đề: ' + err.message, 'error'); }
     });
-    $('startRecBtn').addEventListener('click', startRecording);
+    $('startRecBtn').addEventListener('click', () => startRecording(false));
+    $('audioCheckBtn').addEventListener('click', () => startRecording(true));
     $('pauseRecBtn').addEventListener('click', async () => {
       const r = await api('/api/recorder/pause', { method: 'POST' });
       updateRecorderUi(r.status);

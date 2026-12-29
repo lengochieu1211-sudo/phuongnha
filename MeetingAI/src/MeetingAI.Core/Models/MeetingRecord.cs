@@ -56,5 +56,6 @@ public sealed class MeetingRecord
     public bool SummaryNeedsReview { get; set; }
 
     public List<MeetingChatMessage> ChatHistory { get; set; } = new();
+    public bool IsAudioCheck { get; set; }
     public string Notes { get; set; } = string.Empty;
 }
