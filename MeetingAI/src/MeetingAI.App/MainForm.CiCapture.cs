@@ -61,6 +61,24 @@ public sealed partial class MainForm
             await Eval("document.querySelector('#liveCaptionCheckbox').click();true");
             await Wait("document.querySelector('#liveCaptionCheckbox').checked && document.querySelector('#liveCaptionPanel').classList.contains('hidden')", "live captions opt-in before recording");
             await Eval("document.querySelector('#liveCaptionCheckbox').click();true");
+            await Wait("!document.querySelector('#assistantWidget').classList.contains('hidden') && document.querySelector('#assistantPanel').classList.contains('hidden')", "assistant collapsed");
+            await Wait("!document.querySelector('#assistantBubble').classList.contains('hidden') && document.querySelector('#assistantBubbleTitle').textContent.includes('Whisper')", "proactive missing local model");
+            await Capture("11-assistant-warning");
+            await Eval("document.querySelector('#assistantBubbleAction').click();true");
+            await Wait("!document.querySelector('#stabStt').classList.contains('hidden')", "assistant guidance opens STT");
+            await Eval("document.querySelector('#navStudioBtn').click();true");
+            await Capture("10-assistant-collapsed");
+            await Eval("document.querySelector('#assistantLauncher').click();true");
+            await Wait("!document.querySelector('#assistantPanel').classList.contains('hidden') && document.querySelector('#assistantHistory').innerText.includes('Whisper')", "assistant expanded history");
+            await Capture("12-assistant-expanded");
+            await Eval("document.querySelector('#assistantSettingsBtn').click();true");
+            await Wait("!document.querySelector('#stabPrompt').classList.contains('hidden') && document.querySelector('#assistantEnabled').checked && !document.querySelector('#assistantVoice').checked", "assistant settings defaults");
+            await Capture("13-assistant-settings");
+            await Eval("document.querySelector('#assistantEnabled').click();true");
+            await Wait("document.querySelector('#assistantWidget').classList.contains('hidden') && !document.querySelector('#assistantEnabled').disabled", "disable assistant persists");
+            await Eval("document.querySelector('#assistantEnabled').click();true");
+            await Wait("!document.querySelector('#assistantWidget').classList.contains('hidden') && !document.querySelector('#assistantEnabled').disabled", "enable assistant persists");
+            await Eval("document.querySelector('#navStudioBtn').click();true");
             await Capture("01-studio");
             await Eval("document.querySelector('#navSettingsBtn').click();document.querySelector('[data-stab=stt]').click();document.querySelector('#localWhisperSection').scrollIntoView({block:'nearest'});true");
             await Wait("!document.querySelector('#stabStt').classList.contains('hidden') && !document.querySelector('#localWhisperSection').classList.contains('hidden')", "Whisper settings");
@@ -96,7 +114,7 @@ public sealed partial class MainForm
             await Eval("document.querySelector('#themeToggleBtn').click();true");
             await Wait("document.documentElement.dataset.theme==='light'", "light theme");
             await Capture("08-light-theme");
-            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions" }));
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings" }));
         }
         catch (Exception ex)
         {

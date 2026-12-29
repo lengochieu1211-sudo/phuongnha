@@ -27,6 +27,142 @@
 
   const $ = (id) => document.getElementById(id);
 
+  const assistantRules = window.MeetingAssistantRules;
+  const assistantState = {history:[], last:new Map(), current:null, expanded:false, timer:null, silentFrom:null, starting:false, saving:false};
+
+  function assistantEnabled() { return state.settings?.assistantEnabled !== false && !!state.settings; }
+  function stopAssistantSpeech() { try { window.speechSynthesis?.cancel(); } catch {} }
+  function localAssistantVoice() {
+    try { return assistantRules.localVietnameseVoice(window.speechSynthesis?.getVoices()); } catch { return null; }
+  }
+  function speakAssistant(tip) {
+    if (!assistantEnabled() || !state.settings.assistantVoiceEnabled || state.isRecording || assistantState.starting ||
+        document.visibilityState !== 'visible') return;
+    try {
+      const voice = localAssistantVoice();
+      if (!voice || typeof SpeechSynthesisUtterance === 'undefined') return;
+      stopAssistantSpeech();
+      const speech = new SpeechSynthesisUtterance(tip.title + '. ' + tip.body);
+      speech.voice = voice;
+      speech.lang = voice.lang;
+      speech.rate = 1;
+      window.speechSynthesis.speak(speech);
+    } catch { /* text remains available */ }
+  }
+  function assistantContextText() {
+    if (state.isRecording) return state.isPaused ? 'Anh đang tạm dừng ghi âm.' : 'Anh đang ghi âm cuộc họp. Em sẽ theo dõi tín hiệu và lỗi thiết bị.';
+    if (state.activeJobId) return 'Đang xử lý cuộc họp. Em sẽ báo nếu có lỗi.';
+    const view = activeViewId();
+    if (view === 'viewSettings') return 'Anh đang cấu hình phần mềm. Kiểm tra đúng nhà cung cấp và model.';
+    if (view === 'viewMeeting') return 'Anh đang xem cuộc họp. Kiểm tra lời thoại, số liệu và biên bản trước khi xuất.';
+    return 'Sẵn sàng đồng hành cùng anh. Em sẽ nhắc khi phát hiện vấn đề.';
+  }
+  function renderAssistant() {
+    const widget = $('assistantWidget');
+    if (!widget) return;
+    const enabled = assistantEnabled();
+    widget.classList.toggle('hidden', !enabled);
+    if (!enabled) {
+      assistantState.expanded = false;
+      assistantState.current = null;
+      assistantState.silentFrom = null;
+      stopAssistantSpeech();
+    }
+    const showAlerts = enabled && state.settings.assistantAlertsEnabled !== false;
+    $('assistantPanel').classList.toggle('hidden', !enabled || !assistantState.expanded);
+    $('assistantBubble').classList.toggle('hidden', !showAlerts || !assistantState.current || assistantState.expanded);
+    $('assistantLauncher').setAttribute('aria-expanded', String(assistantState.expanded));
+    $('assistantBadge').classList.toggle('hidden', !showAlerts || assistantState.history.length === 0);
+    $('assistantContext').textContent = assistantContextText();
+    if (assistantState.current) {
+      $('assistantBubbleTitle').textContent = assistantState.current.title;
+      $('assistantBubbleBody').textContent = assistantState.current.body;
+      $('assistantBubbleAction').textContent = assistantState.current.label;
+    }
+    const history = $('assistantHistory');
+    // History updates only when notices change; avoid replacing focused buttons on polls.
+    const keys = assistantState.history.map(x=>x.key).join('|');
+    if (history.dataset.keys !== keys) {
+      history.dataset.keys = keys;
+      history.replaceChildren();
+      if (!assistantState.history.length) {
+        const row = document.createElement('p'); row.className='muted'; row.textContent='Hiện chưa có lưu ý.'; history.appendChild(row);
+      }
+      for (const tip of assistantState.history) {
+        const row=document.createElement('div');row.className='assistant-history-item';
+        const title=document.createElement('strong');title.textContent=tip.title;
+        const body=document.createElement('p');body.textContent=tip.body;
+        const btn=document.createElement('button');btn.className='btn btn-secondary btn-sm';btn.textContent=tip.label;
+        btn.addEventListener('click',()=>assistantGo(tip.action));
+        row.append(title,body,btn);history.appendChild(row);
+      }
+    }
+  }
+  function assistantNotify(tip) {
+    if (!assistantEnabled() || !assistantRules || $('quickTipsDialog')?.open) return;
+    const now=Date.now();
+    if (!assistantRules.shouldNotify(tip,true,state.settings.assistantAlertsEnabled !== false,now,assistantState.last)) return;
+    assistantState.last.set(tip.key,now);
+    assistantState.history=[tip,...assistantState.history.filter(x=>x.key!==tip.key)].slice(0,8);
+    assistantState.current=tip;
+    clearTimeout(assistantState.timer);
+    assistantState.timer=setTimeout(()=>{assistantState.current=null;renderAssistant();},14000);
+    renderAssistant();
+    speakAssistant(tip);
+  }
+  function assistantGo(action) {
+    assistantState.current=null;assistantState.expanded=false;renderAssistant();
+    if (action==='studio') $('navStudioBtn').click();
+    else if (action==='provider' || action==='stt' || action==='settings') {
+      $('navSettingsBtn').click();
+      document.querySelector(`[data-stab="${action==='stt'?'stt':action==='settings'?'prompt':'llm'}"]`)?.click();
+      if(action==='settings') $('assistantEnabled').scrollIntoView({block:'nearest'});
+    } else if (action==='meeting' && state.currentMeeting) showView('viewMeeting');
+  }
+  function observeAssistantContext() {
+    if (!assistantEnabled()) return;
+    renderAssistant();
+    if (activeViewId()==='viewStudio' && !state.isRecording && state.settings.quickGuideCompleted &&
+        state.settings.activeSttProvider==='LocalWhisper' && !state.settings.localWhisperModelPath &&
+        !state.whisperModels.some(m=>m.isDownloaded)) assistantNotify(assistantRules.tips.model);
+  }
+  function observeAssistantRecorder(st) {
+    if (!assistantEnabled()) return;
+    if (st.isRecording) stopAssistantSpeech();
+    const observed=assistantRules.observeRecording(st,assistantState.silentFrom);
+    assistantState.silentFrom=observed.silentFrom;
+    if (observed.tip) assistantNotify(observed.tip);
+    if (assistantState.expanded) renderAssistant();
+  }
+  function renderAssistantSettings() {
+    if (!state.settings || !$('assistantEnabled')) return;
+    const enabled=state.settings.assistantEnabled!==false;
+    $('assistantEnabled').checked=enabled;
+    $('assistantAlerts').checked=state.settings.assistantAlertsEnabled!==false;
+    $('assistantVoice').checked=!!state.settings.assistantVoiceEnabled;
+    $('assistantAlerts').disabled=!enabled||assistantState.saving;
+    $('assistantVoice').disabled=!enabled||assistantState.saving;
+    $('assistantEnabled').disabled=assistantState.saving;
+    $('assistantVoiceStatus').textContent=localAssistantVoice() ? 'Dùng giọng tiếng Việt có sẵn trên Windows; không đọc khi ghi âm.' : 'Chưa thấy giọng tiếng Việt offline trên máy. Trợ lý vẫn hiện chữ.';
+    renderAssistant();
+  }
+  async function saveAssistantPreferences() {
+    if(assistantState.saving) return;
+    $('saveAllSettingsBtn').disabled=true;
+    const requested={enabled:$('assistantEnabled').checked,alerts:$('assistantAlerts').checked,voice:$('assistantVoice').checked};
+    assistantState.saving=true;
+    $('assistantEnabled').disabled=$('assistantAlerts').disabled=$('assistantVoice').disabled=true;
+    try {
+      const r=await api('/api/settings/assistant',{method:'POST',body:JSON.stringify(requested)});
+      state.settings.assistantEnabled=r.enabled;
+      state.settings.assistantAlertsEnabled=r.alerts;
+      state.settings.assistantVoiceEnabled=r.voice;
+      if(!r.enabled||!r.voice) stopAssistantSpeech();
+      if(!r.enabled||!r.alerts) assistantState.current=null;
+    } catch(err) {toast('Không lưu được cài đặt trợ lý: '+err.message,'error');}
+    finally {assistantState.saving=false;$('saveAllSettingsBtn').disabled=false;renderAssistantSettings();}
+  }
+
   // ---------- API HELPERS ----------
   const launchSession = new URLSearchParams(location.hash.slice(1)).get('session');
   if (launchSession && /^[A-F0-9]{64}$/.test(launchSession)) {
@@ -55,6 +191,7 @@
     el.textContent = message;
     container.appendChild(el);
     setTimeout(() => el.remove(), 4500);
+    if (type==='error' && assistantRules) assistantNotify(assistantRules.fromError(message));
   }
 
   function formatTime(totalSec) {
@@ -226,6 +363,7 @@
     if (viewId !== 'viewMeeting') {
       document.querySelectorAll('.meeting-item.active').forEach((el) => el.classList.remove('active'));
     }
+    queueMicrotask(observeAssistantContext);
   }
 
   function activeViewId() {
@@ -298,6 +436,7 @@
       $('quickTipsSkip').disabled = false;
       $('quickTipsNext').disabled = false;
       quickTipsFinishing = false;
+      observeAssistantContext();
     }
   }
 
@@ -321,8 +460,10 @@
     populateDevices();
     populateTemplates();
     renderMeetingsList();
-    if (data.recoveredRecordingCount > 0)
+    if (data.recoveredRecordingCount > 0) {
+      assistantNotify(assistantRules.tips.recovery);
       toast(`Đã khôi phục ${data.recoveredRecordingCount} bản ghi bị gián đoạn. Xem trong lịch sử cuộc họp.`, 'success');
+    }
     renderSettingsUi();
     updateTopBadges();
     updateOnboardingBanner();
@@ -337,6 +478,7 @@
     if (state.pollTimer) clearInterval(state.pollTimer);
     state.pollTimer = setInterval(pollRecorderStatus, 220);
     if (!state.settings.quickGuideCompleted && !state.isRecording) openQuickTips();
+    else observeAssistantContext();
   }
 
   function applyTheme(theme) {
@@ -470,6 +612,7 @@
     if (!st) return;
     state.isRecording = !!st.isRecording;
     state.isPaused = !!st.isPaused;
+    observeAssistantRecorder(st);
 
     const caption = st.liveCaption;
     if (state.isRecording && caption) {
@@ -512,7 +655,12 @@
   }
 
   async function startRecording() {
+    if (assistantState.starting) return;
+    assistantState.starting=true;
+    const wasSpeaking=!!window.speechSynthesis?.speaking;
+    stopAssistantSpeech();
     try {
+      if (wasSpeaking) await new Promise(resolve=>setTimeout(resolve,300));
       const body = {
         title: $('recTitleInput').value.trim(),
         mode: state.recMode,
@@ -527,7 +675,7 @@
       toast(`Đang ghi âm: ${res.title}`, 'success');
     } catch (err) {
       toast(`Không thể bắt đầu ghi âm: ${err.message}`, 'error');
-    }
+    } finally {assistantState.starting=false;}
   }
 
   async function stopRecording() {
@@ -1150,6 +1298,7 @@
     $('tempRange').value = tempPct;
     $('tempValue').textContent = (tempPct / 100).toFixed(2);
     $('minimizeTrayCheckbox').checked = s.minimizeToTray ?? true;
+    renderAssistantSettings();
   }
 
   function populateSettingsModelDropdown(cfg) {
@@ -1892,6 +2041,13 @@
 
     $('loadModelsBtn').addEventListener('click', loadModelsFromApi);
     $('testConnBtn').addEventListener('click', testProviderConnection);
+    $('assistantLauncher').addEventListener('click',()=>{assistantState.expanded=!assistantState.expanded;assistantState.current=null;renderAssistant();});
+    $('assistantCollapse').addEventListener('click',()=>{assistantState.expanded=false;renderAssistant();});
+    $('assistantBubbleDismiss').addEventListener('click',()=>{assistantState.current=null;renderAssistant();});
+    $('assistantBubbleAction').addEventListener('click',()=>{const tip=assistantState.current;if(tip)assistantGo(tip.action);});
+    $('assistantSettingsBtn').addEventListener('click',()=>assistantGo('settings'));
+    ['assistantEnabled','assistantAlerts','assistantVoice'].forEach(id=>$(id).addEventListener('change',saveAssistantPreferences));
+    if(window.speechSynthesis) window.speechSynthesis.addEventListener('voiceschanged',renderAssistantSettings);
     $('saveAllSettingsBtn').addEventListener('click', saveAllSettings);
     $('sttProviderSelect').addEventListener('change', toggleSttSections);
     $('tempRange').addEventListener('input', (e) => { $('tempValue').textContent = (Number(e.target.value) / 100).toFixed(2); });

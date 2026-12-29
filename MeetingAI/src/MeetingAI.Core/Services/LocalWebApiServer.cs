@@ -238,6 +238,24 @@ public sealed class LocalWebApiServer : IDisposable
                 return;
             }
 
+            if (method == "POST" && path == "/api/settings/assistant")
+            {
+                var body = await ReadJsonAsync<AssistantSettingsRequest>(req);
+                if (body == null || body.Enabled == null || body.Alerts == null || body.Voice == null)
+                {
+                    await WriteErrorAsync(res, 400, "Thiếu tùy chọn trợ lý.");
+                    return;
+                }
+                var updated = _settingsStore.Update(settings =>
+                {
+                    settings.AssistantEnabled = body.Enabled.Value;
+                    settings.AssistantAlertsEnabled = body.Alerts.Value;
+                    settings.AssistantVoiceEnabled = body.Voice.Value;
+                });
+                await WriteJsonAsync(res, new { ok = true, enabled = updated.AssistantEnabled, alerts = updated.AssistantAlertsEnabled, voice = updated.AssistantVoiceEnabled });
+                return;
+            }
+
             if (method == "POST" && path == "/api/settings")
             {
                 var incoming = await ReadJsonAsync<AppSettings>(req);
@@ -1085,6 +1103,8 @@ public sealed class LocalWebApiServer : IDisposable
                 meeting.Status = MeetingStatus.Recorded;
                 if (snap.HasRecordingFault)
                     meeting.Notes = "Ghi âm bị gián đoạn: " + (snap.WarningMessage ?? "Kiểm tra âm thanh.");
+                else if (!string.IsNullOrWhiteSpace(snap.WarningMessage))
+                    meeting.Notes = "Lưu ý khi ghi âm: " + snap.WarningMessage;
                 _repo.CompletePendingRecording(meeting);
             }
 
@@ -1530,6 +1550,12 @@ public sealed class LocalWebApiServer : IDisposable
         public string? Format { get; set; }
     }
 
+    private sealed class AssistantSettingsRequest
+    {
+        public bool? Enabled { get; set; }
+        public bool? Alerts { get; set; }
+        public bool? Voice { get; set; }
+    }
     private sealed class LiveCaptionRequest { public bool Enabled { get; set; } }
     private sealed class StartRecordingRequest
     {

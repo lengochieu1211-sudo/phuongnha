@@ -86,6 +86,22 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void AssistantPreferences_DefaultsAndPersistWithoutChangingProvider()
+    {
+        var store = new SettingsStore(_tempRoot);
+        var initial = store.GetSnapshot();
+        Assert.True(initial.AssistantEnabled);
+        Assert.True(initial.AssistantAlertsEnabled);
+        Assert.False(initial.AssistantVoiceEnabled);
+        store.Update(s => { s.ActiveLlmProvider = LlmProviderType.Gemini; s.AssistantEnabled = false; s.AssistantAlertsEnabled = false; });
+        var reopened = new SettingsStore(_tempRoot).GetSnapshot();
+        Assert.False(reopened.AssistantEnabled);
+        Assert.False(reopened.AssistantAlertsEnabled);
+        Assert.False(reopened.AssistantVoiceEnabled);
+        Assert.Equal(LlmProviderType.Gemini, reopened.ActiveLlmProvider);
+    }
+
+    [Fact]
     public void LiveCaptionWindow_BoundedLatestSamplesAndSilence()
     {
         var wav = Path.Combine(_tempRoot, "caption-source.wav");

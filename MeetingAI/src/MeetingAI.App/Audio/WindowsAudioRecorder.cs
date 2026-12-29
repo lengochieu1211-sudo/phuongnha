@@ -36,6 +36,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
     private volatile bool _isRecording;
     private volatile bool _isPaused;
     private volatile bool _mixerFaulted;
+    private volatile bool _systemCaptureFailed;
+    private volatile bool _micCaptureFailed;
     private volatile float _systemGain = 1.0f;
     private volatile float _micGain = 1.15f;
     private float _systemLevel;
@@ -151,6 +153,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
             _micLevel = 0;
             _isPaused = false;
             _mixerFaulted = false;
+            _systemCaptureFailed = false;
+            _micCaptureFailed = false;
             _warningMessage = null;
             if (GetFreeBytes(outputWavPath) is long free && free < 64L * 1024 * 1024)
                 throw new IOException("Dung lượng trống dưới 64 MB. Hãy giải phóng ổ đĩa trước khi ghi âm.");
@@ -160,6 +164,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
 
             try
             {
+                try
+                {
                 if (mode is RecordingMode.Both or RecordingMode.SystemOnly)
                 {
                     _renderDevice = ResolveDevice(enumerator, DataFlow.Render, outputDeviceId);
@@ -173,18 +179,19 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                             BufferDuration = TimeSpan.FromSeconds(2)
                         };
                         _loopbackResampled = BuildMono16kFloatPipeline(_loopbackInputBuf);
-                        _loopbackCapture.DataAvailable += (_, e) =>
+                        _loopbackCapture.DataAvailable += (sender, e) =>
                         {
-                            if (_isRecording && !_isPaused && e.BytesRecorded > 0)
+                            if (ReferenceEquals(sender, _loopbackCapture) && _isRecording && !_isPaused && e.BytesRecorded > 0)
                             {
                                 try { _loopbackInputBuf?.AddSamples(e.Buffer, 0, e.BytesRecorded); } catch { }
                             }
                         };
-                        _loopbackCapture.RecordingStopped += (_, e) =>
+                        _loopbackCapture.RecordingStopped += (sender, e) =>
                         {
-                            if (e.Exception != null && _isRecording)
+                            if (ReferenceEquals(sender, _loopbackCapture) && _isRecording)
                             {
-                                _warningMessage = $"Thiết bị loa hệ thống bị gián đoạn: {e.Exception.Message}";
+                                _systemCaptureFailed = true;
+                                _warningMessage = "Thiết bị loa hệ thống bị gián đoạn. Kiểm tra loa/tai nghe.";
                             }
                         };
                     }
@@ -198,6 +205,17 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                     }
                 }
 
+                }
+                catch (Exception ex) when (mode == RecordingMode.Both)
+                {
+                    _systemCaptureFailed = true;
+                    AppLogger.Error("System audio initialization failed", ex);
+                    try { _loopbackCapture?.Dispose(); } catch {}
+                    _loopbackCapture = null; _loopbackInputBuf = null; _loopbackResampled = null;
+                    _warningMessage = "Không khởi tạo được loa hệ thống — sẽ thử ghi âm từ Micro.";
+                }
+                try
+                {
                 if (mode is RecordingMode.Both or RecordingMode.MicOnly)
                 {
                     _micDevice = ResolveDevice(enumerator, DataFlow.Capture, micDeviceId);
@@ -211,18 +229,19 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                             BufferDuration = TimeSpan.FromSeconds(2)
                         };
                         _micResampled = BuildMono16kFloatPipeline(_micInputBuf);
-                        _micCapture.DataAvailable += (_, e) =>
+                        _micCapture.DataAvailable += (sender, e) =>
                         {
-                            if (_isRecording && !_isPaused && e.BytesRecorded > 0)
+                            if (ReferenceEquals(sender, _micCapture) && _isRecording && !_isPaused && e.BytesRecorded > 0)
                             {
                                 try { _micInputBuf?.AddSamples(e.Buffer, 0, e.BytesRecorded); } catch { }
                             }
                         };
-                        _micCapture.RecordingStopped += (_, e) =>
+                        _micCapture.RecordingStopped += (sender, e) =>
                         {
-                            if (e.Exception != null && _isRecording)
+                            if (ReferenceEquals(sender, _micCapture) && _isRecording)
                             {
-                                _warningMessage = $"Thiết bị Micro bị ngắt kết nối: {e.Exception.Message}";
+                                _micCaptureFailed = true;
+                                _warningMessage = "Thiết bị Micro bị ngắt kết nối. Kiểm tra quyền và thiết bị thu âm.";
                             }
                         };
                     }
@@ -236,6 +255,16 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                     }
                 }
 
+                }
+                catch (Exception ex) when (mode == RecordingMode.Both)
+                {
+                    _micCaptureFailed = true;
+                    AppLogger.Error("Microphone initialization failed", ex);
+                    try { _micCapture?.Dispose(); } catch {}
+                    _micCapture = null; _micInputBuf = null; _micResampled = null;
+                    _warningMessage = "Không khởi tạo được Micro — sẽ thử ghi âm từ loa.";
+                }
+
                 if (_loopbackCapture == null && _micCapture == null)
                     throw new InvalidOperationException("Không thể khởi tạo thiết bị ghi âm (cả Loa và Micro đều không khả dụng).");
 
@@ -246,8 +275,26 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                 _mixerCts = new CancellationTokenSource();
                 _isRecording = true;
 
-                _loopbackCapture?.StartRecording();
-                _micCapture?.StartRecording();
+                try { _loopbackCapture?.StartRecording(); }
+                catch (Exception ex) when (mode == RecordingMode.Both)
+                {
+                    _systemCaptureFailed = true;
+                    AppLogger.Error("System audio capture failed", ex);
+                    try { _loopbackCapture?.Dispose(); } catch {}
+                    _loopbackCapture = null; _loopbackInputBuf = null; _loopbackResampled = null;
+                    _warningMessage = "Không mở được loa hệ thống. Nếu Micro hoạt động, chỉ thu Micro.";
+                }
+                try { _micCapture?.StartRecording(); }
+                catch (Exception ex) when (mode == RecordingMode.Both)
+                {
+                    _micCaptureFailed = true;
+                    AppLogger.Error("Microphone capture failed", ex);
+                    try { _micCapture?.Dispose(); } catch {}
+                    _micCapture = null; _micInputBuf = null; _micResampled = null;
+                    _warningMessage = "Không mở được Micro. Kiểm tra quyền hoặc thiết bị đang dùng độc quyền. Nếu loa hoạt động, chỉ thu loa.";
+                }
+                if ((_loopbackCapture == null || _systemCaptureFailed) && (_micCapture == null || _micCaptureFailed))
+                    throw new InvalidOperationException("Không thể mở bất kỳ nguồn âm thanh nào. Kiểm tra thiết bị hoặc chế độ độc quyền.");
 
                 _mixerThread = new Thread(() => RunMixerLoop(_mixerCts.Token))
                 {
@@ -410,6 +457,14 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                 nextTickMs = sw.ElapsedMilliseconds + chunkMs;
             }
 
+            if ((_loopbackCapture == null || _systemCaptureFailed) && (_micCapture == null || _micCaptureFailed))
+            {
+                _warningMessage = "Không còn nguồn âm thanh hoạt động. Bấm Dừng để lưu phần đã ghi.";
+                _mixerFaulted = true;
+                _systemLevel = 0; _micLevel = 0;
+                break;
+            }
+
             if (_isPaused)
             {
                 sysPrimed = false;
@@ -426,8 +481,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
             Array.Clear(sysBuf);
             Array.Clear(micBuf);
 
-            bool hasSys = ReadWithJitterControl(_loopbackInputBuf, _loopbackResampled, sysBuf, samplesPerChunk, ref sysPrimed, ref sysStaleTicks, out bool sysDrainedTail);
-            bool hasMic = ReadWithJitterControl(_micInputBuf, _micResampled, micBuf, samplesPerChunk, ref micPrimed, ref micStaleTicks, out bool micDrainedTail);
+            bool hasSys = ReadWithJitterControl(_systemCaptureFailed ? null : _loopbackInputBuf, _loopbackResampled, sysBuf, samplesPerChunk, ref sysPrimed, ref sysStaleTicks, out bool sysDrainedTail);
+            bool hasMic = ReadWithJitterControl(_micCaptureFailed ? null : _micInputBuf, _micResampled, micBuf, samplesPerChunk, ref micPrimed, ref micStaleTicks, out bool micDrainedTail);
 
             if (hasSys && !prevHasSys) ApplyFadeIn(sysBuf, fadeSamples);
             if (hasMic && !prevHasMic) ApplyFadeIn(micBuf, fadeSamples);
@@ -617,6 +672,8 @@ public sealed class WindowsAudioRecorder : IAudioRecorder
                 found?.Dispose();
             }
             catch { }
+            // An explicit missing/unavailable device must not silently be replaced.
+            return null;
         }
 
         try

@@ -616,6 +616,13 @@
                 </div>
               </div>
             </div>
+            <div class="card assistant-settings">
+              <div class="card-section-title">Trợ lý thông minh</div>
+              <label class="checkbox-row"><input type="checkbox" id="assistantEnabled" checked /><span>Hiện trợ lý</span></label>
+              <label class="checkbox-row"><input type="checkbox" id="assistantAlerts" checked /><span>Cảnh báo chủ động</span></label>
+              <label class="checkbox-row"><input type="checkbox" id="assistantVoice" /><span>Đọc cảnh báo bằng giọng nói offline</span></label>
+              <p id="assistantVoiceStatus" class="muted assistant-voice-note"></p>
+            </div>
           </div>
         </div>
       </section>
@@ -647,7 +654,7 @@
             <figure class="guide-light-example"><img src="/guide/08-light-theme.png" alt="Ảnh thực tế giao diện sáng" loading="lazy"/><figcaption>Giao diện sáng của MeetingAI</figcaption></figure>
           </div></article>
           <article id="guideVersion" class="guide-card guide-textonly"><div><h2>Thông tin phiên bản</h2><dl class="version-details"><dt>Phiên bản</dt><dd id="helpVersion">Đang đọc...</dd><dt>Mốc mã nguồn gốc</dt><dd id="helpCreatedDate">28/12/2026</dd><dt>Ngày giờ tạo bản cập nhật</dt><dd id="helpBuildTime">Đang đọc...</dd><dt>Mã nguồn chính xác</dt><dd id="helpSourceCommit">Đang đọc...</dd><dt>Kênh phát hành</dt><dd id="helpChannel">TEST</dd></dl>
-            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li><li>1.0.6 TEST: hướng dẫn nhanh lần mở đầu, có sáu bước, bỏ qua và mở lại.</li><li>1.0.7 TEST: độ bền nhập/chuẩn hóa audio, hủy xử lý và khôi phục tiến độ; chỉnh bộ đếm hướng dẫn.</li><li>1.0.8 TEST: tự khôi phục bản ghi bị gián đoạn, cảnh báo lưu trữ và tối ưu WAV nhiều giờ.</li><li>1.0.9 TEST: phụ đề trực tiếp offline tùy chọn; bản phụ đề tạm không thay thế văn bản đầy đủ.</li></ul>
+            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li><li>1.0.6 TEST: hướng dẫn nhanh lần mở đầu, có sáu bước, bỏ qua và mở lại.</li><li>1.0.7 TEST: độ bền nhập/chuẩn hóa audio, hủy xử lý và khôi phục tiến độ; chỉnh bộ đếm hướng dẫn.</li><li>1.0.8 TEST: tự khôi phục bản ghi bị gián đoạn, cảnh báo lưu trữ và tối ưu WAV nhiều giờ.</li><li>1.0.9 TEST: phụ đề trực tiếp offline tùy chọn; bản phụ đề tạm không thay thế văn bản đầy đủ.</li><li>1.0.10 TEST: trợ lý nổi chủ động với cảnh báo theo ngữ cảnh, cài đặt bật/tắt và giọng nói offline tùy chọn.</li></ul>
           </div></article>
         </div>
       </section>
@@ -697,8 +704,27 @@
 </dialog>
 <dialog id="guideImageDialog" class="guide-lightbox"><button id="guideImageClose" type="button" class="btn btn-secondary btn-sm">Đóng ✕</button><img id="guideImageFull" alt="Ảnh chụp giao diện kích thước lớn" /></dialog>
   <!-- TOAST -->
+  <div id="assistantWidget" class="assistant-widget hidden">
+    <section id="assistantBubble" class="assistant-bubble hidden" aria-live="polite">
+      <div class="assistant-kicker">TRỢ LÝ MEETINGAI</div>
+      <strong id="assistantBubbleTitle"></strong><p id="assistantBubbleBody"></p>
+      <div class="assistant-actions"><button id="assistantBubbleAction" class="btn btn-primary btn-sm"></button><button id="assistantBubbleDismiss" class="btn btn-secondary btn-sm">Bỏ qua</button></div>
+    </section>
+    <section id="assistantPanel" class="assistant-panel hidden" aria-label="Trợ lý MeetingAI">
+      <header><span><b>Trợ lý MeetingAI</b><small>● Offline · Đồng hành cùng anh</small></span><button id="assistantCollapse" class="icon-btn" title="Thu gọn" aria-label="Thu gọn">−</button></header>
+      <div class="assistant-panel-body"><div class="assistant-kicker">TRẠNG THÁI HIỆN TẠI</div><p id="assistantContext"></p>
+        <div class="assistant-kicker">LƯU Ý GẦN ĐÂY</div><div id="assistantHistory"></div>
+        <button id="assistantSettingsBtn" class="btn btn-secondary btn-sm">Cài đặt trợ lý</button>
+      </div>
+    </section>
+    <button id="assistantLauncher" class="assistant-launcher" title="Trợ lý MeetingAI" aria-label="Trợ lý MeetingAI" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v3m0-3h.01"/><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M7 12h.7m8.6 0h.7M9 16h6M2 12v3m20-3v3"/></svg>
+      <span id="assistantBadge" class="hidden">!</span>
+    </button>
+  </div>
   <div id="toastContainer" class="toast-container"></div>
 
+  <script src="/assistant-rules.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -30,6 +30,9 @@ public sealed class AppSettings
     // App behavior
     public string Theme { get; set; } = "dark";
     public bool QuickGuideCompleted { get; set; }
+    public bool AssistantEnabled { get; set; } = true;
+    public bool AssistantAlertsEnabled { get; set; } = true;
+    public bool AssistantVoiceEnabled { get; set; }
     public bool AutoSummarizeAfterTranscribe { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
 
