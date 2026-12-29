@@ -179,15 +179,17 @@ public sealed partial class MainForm
             if (failed.GetProperty("state").GetString() != "failed" || !failed.GetProperty("message").GetString()!.Contains("Whisper dừng bất thường"))
                 throw new InvalidOperationException("Invalid native model was not isolated: " + failed.ToString());
             await Task.Delay(750); // let the failed job release its meeting lock
-            if (!originalAudio.SequenceEqual(await File.ReadAllBytesAsync(audioPath))) throw new InvalidOperationException("Recording changed after worker error.");
+            byte[] afterFailureAudio = await File.ReadAllBytesAsync(audioPath);
+            if (!originalAudio.SequenceEqual(afterFailureAudio)) throw new InvalidOperationException("Recording changed after worker error.");
             await SetModel(model);
             var completed = await Analyze();
             if (completed.GetProperty("state").GetString() != "completed")
                 throw new InvalidOperationException("Worker retry failed: " + completed.ToString());
             using var finalMeeting = JsonDocument.Parse(await client.GetStringAsync($"/api/meetings/{meetingId}"));
+            byte[] afterRetryAudio = await File.ReadAllBytesAsync(audioPath);
             if (!finalMeeting.RootElement.GetProperty("fullTranscript").GetString()!.Contains("project", StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(finalMeeting.RootElement.GetProperty("summaryMarkdown").GetString()) ||
-                !originalAudio.SequenceEqual(await File.ReadAllBytesAsync(audioPath)))
+                !originalAudio.SequenceEqual(afterRetryAudio))
                 throw new InvalidOperationException("Worker retry transcript/summary/audio mismatch");
             if ((await Eval("document.body!=null")).ValueKind != JsonValueKind.True)
                 throw new InvalidOperationException("UI no longer responsive after worker failure/retry.");
