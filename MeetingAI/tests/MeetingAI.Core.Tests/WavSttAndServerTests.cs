@@ -317,7 +317,55 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Null(LiveCaptionService.ReadWindow(wav, 0, double.NaN));
         Assert.Null(LiveCaptionService.ReadWindow(wav, 0, 40, 20));
         latest.Pcm[1] = 0x10;
+        Assert.False(LiveCaptionService.HasSignal(latest.Pcm)); // one click is not speech
+        for (int i = 0; i < 4000; i++)
+        {
+            short sample = (short)(600 * Math.Sin(i * 0.14));
+            latest.Pcm[2 * i] = (byte)sample;
+            latest.Pcm[2 * i + 1] = (byte)(sample >> 8);
+        }
         Assert.True(LiveCaptionService.HasSignal(latest.Pcm));
+    }
+
+    [Fact]
+    public void LiveCaption_QuietSignalAndSuspectTextRemainPreviewOnly()
+    {
+        byte[] quiet = new byte[320000];
+        for (int i = 0; i < 10000; i++)
+        {
+            short v = (short)(700 * Math.Sin(i * 0.13));
+            quiet[2 * i] = (byte)v;
+            quiet[2 * i + 1] = (byte)(v >> 8);
+        }
+        byte[] original = (byte[])quiet.Clone();
+        Assert.True(LiveCaptionService.HasSignal(quiet));
+        var boosted = LiveCaptionService.PrepareCaptionPcm(quiet);
+        Assert.NotSame(quiet, boosted);
+        Assert.Equal(original, quiet);
+        Assert.Equal(quiet.Length, boosted.Length);
+        Assert.False(quiet.SequenceEqual(boosted));
+    }
+
+    [Theory]
+    [InlineData("Hãy subscribe cho kênh Ghiền Mì Gõ Để không bỏ lỡ những video hấp dẫn", 0.95f, 0.1f)]
+    [InlineData("Hãy subscribe cho kênh La La School Để không bỏ lỡ những video hấp dẫn.", 0.95f, 0.1f)]
+    [InlineData("Ngày 12 tháng 12", 0.2f, 0.1f)]
+    [InlineData("Kiểm tra tiến độ", 0.5f, 0.8f)]
+    public void LiveCaption_SuspectSegmentsAreMarked(string text, float probability, float noSpeech)
+    {
+        Assert.Equal("[Đoạn phụ đề chưa chắc chắn]", LiveCaptionService.ReviewCaptionSegment(text, probability, noSpeech));
+    }
+
+    [Fact]
+    public void LiveCaption_NormalSpeechAndBlankAudio()
+    {
+        Assert.Equal("Ngày 12 tháng 12", LiveCaptionService.ReviewCaptionSegment("Ngày 12 tháng 12", .92f, .05f));
+        Assert.Equal("Please subscribe to the internal channel", LiveCaptionService.ReviewCaptionSegment("Please subscribe to the internal channel", .91f, .03f));
+        Assert.Equal("", LiveCaptionService.ReviewCaptionSegment("[BLANK_AUDIO]", .99f, 0));
+        var dc = new byte[320000];
+        for (int i = 0; i < dc.Length; i += 2) dc[i+1] = 2;
+        Assert.False(LiveCaptionService.HasSignal(dc));
+        Assert.Same(dc, LiveCaptionService.PrepareCaptionPcm(dc));
     }
 
     [Fact]
@@ -359,10 +407,21 @@ public sealed class WavSttAndServerTests : IDisposable
         for (int i = 0; i < 1200 && caption.Snapshot.State is not ("ready" or "error"); i++) await Task.Delay(50);
         Assert.Equal("ready", caption.Snapshot.State);
         Assert.Contains("project", caption.Snapshot.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(original, File.ReadAllBytes(wav));
+        // Advance the synthetic recorder by 10 seconds of silence. The old caption
+        // must disappear rather than being repeated as if it were current speech.
+        var next = new float[20 * 16000];
+        samples.CopyTo(next, 0);
+        WavUtils.Write16kMonoPcmWav(wav, next);
+        byte[] extendedOriginal = File.ReadAllBytes(wav);
+        status.ElapsedSeconds = 20;
+        for (int i = 0; i < 150 && caption.Snapshot.State != "waiting"; i++) await Task.Delay(50);
+        Assert.Equal("waiting", caption.Snapshot.State);
+        Assert.Equal("", caption.Snapshot.Text);
         await caption.Stop();
         Assert.Equal("off", caption.Snapshot.State);
         Assert.True(status.IsRecording);
-        Assert.Equal(original, File.ReadAllBytes(wav));
+        Assert.Equal(extendedOriginal, File.ReadAllBytes(wav));
     }
 
     [Fact]

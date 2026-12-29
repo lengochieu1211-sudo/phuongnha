@@ -84,10 +84,15 @@ public sealed class LiveCaptionService : IDisposable
                         cursor = window.EndSample;
                         if (HasSignal(window.Pcm))
                         {
-                            var prior = Snapshot;
-                            Publish(ct, prior with { State = "processing", Message = "Đang nhận diện đoạn ngắn…" });
+                            Publish(ct, new("processing", Message: "Đang nhận diện đoạn ngắn…"));
                             string text = await RecognizeWindowAsync(factory, window, settings, ct);
-                            Publish(ct, new("ready", text, "Phụ đề tạm · Có thể thiếu đoạn khi máy bận", window.StartSample / (double)SampleRate));
+                            Publish(ct, new("ready", text,
+                                string.IsNullOrWhiteSpace(text) ? "Chưa nhận diện được lời nói rõ." :
+                                "Phụ đề tạm · Đoạn chưa chắc chắn cần nghe lại", window.StartSample / (double)SampleRate));
+                        }
+                        else
+                        {
+                            Publish(ct, new("waiting", Message: "Đang chờ tiếng nói rõ…"));
                         }
                     }
                 }
@@ -125,25 +130,85 @@ public sealed class LiveCaptionService : IDisposable
         catch (IOException) { return null; } // header may be in the middle of a flush; retry
     }
 
+    // Energy gate, not a speech classifier: require sustained signal across
+    // multiple 20 ms frames. One click or constant DC cannot start inference.
     public static bool HasSignal(byte[] pcm)
     {
-        for (int i = 0; i + 1 < pcm.Length; i += 2)
-            if (Math.Abs((int)(short)(pcm[i] | pcm[i + 1] << 8)) >= 160) return true;
+        const int frameSamples = 320;
+        int active = 0;
+        for (int i = 0; i + frameSamples * 2 <= pcm.Length; i += frameSamples * 2)
+        {
+            double sum = 0, sq = 0, peak = 0;
+            for (int j = i; j < i + frameSamples * 2; j += 2)
+            {
+                double x = (short)(pcm[j] | pcm[j + 1] << 8) / 32768.0;
+                sum += x; sq += x * x; peak = Math.Max(peak, Math.Abs(x));
+            }
+            double mean = sum / frameSamples;
+            double rms = Math.Sqrt(Math.Max(0, sq / frameSamples - mean * mean));
+            if (peak >= 0.006 && rms >= 0.0025 && ++active >= 10) return true;
+        }
         return false;
+    }
+
+    public static byte[] PrepareCaptionPcm(byte[] pcm)
+    {
+        // Apply only to an independent bounded inference buffer, never the recorder.
+        if (!HasSignal(pcm)) return pcm;
+        double peak = 0, sum = 0;
+        int count = pcm.Length / 2;
+        for (int i = 0; i < count * 2; i += 2)
+        {
+            double x = (short)(pcm[i] | pcm[i + 1] << 8) / 32768.0;
+            peak = Math.Max(peak, Math.Abs(x)); sum += x * x;
+        }
+        double rms = Math.Sqrt(sum / count);
+        double gain = peak >= 0.004 && peak < 0.25 && rms > 0 && rms < 0.035 && peak / rms >= 3
+            ? Math.Max(1, Math.Min(8, Math.Min(0.70 / peak, 0.045 / rms))) : 1;
+        if (gain <= 1.05) return pcm;
+        byte[] result = (byte[])pcm.Clone();
+        for (int i = 0; i < count * 2; i += 2)
+        {
+            short sample = (short)(pcm[i] | pcm[i + 1] << 8);
+            short value = (short)Math.Clamp(Math.Round(sample * gain), short.MinValue, short.MaxValue);
+            result[i] = (byte)value; result[i + 1] = (byte)(value >> 8);
+        }
+        return result;
+    }
+
+    // Whisper probabilities are model heuristics, not verified correctness.
+    // Common promotional hallucinations are explicitly flagged in the live
+    // preview even when the model is overconfident; final audio is untouched.
+    public static string ReviewCaptionSegment(string? value, float probability, float noSpeech)
+    {
+        value = value?.Trim();
+        if (string.IsNullOrWhiteSpace(value) || value.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
+            value.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase)) return "";
+        if (!float.IsFinite(probability) || probability < 0.30f ||
+            (float.IsFinite(noSpeech) && noSpeech >= 0.60f && probability < 0.65f))
+            return "[Đoạn phụ đề chưa chắc chắn]";
+        string normalized = value.Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        if ((normalized.Contains("subscribe") || normalized.Contains("đăng ký")) &&
+            normalized.Contains("kênh") && (normalized.Contains("không bỏ lỡ") || normalized.Contains("video hấp dẫn")))
+            return "[Đoạn phụ đề chưa chắc chắn]";
+        return value;
     }
 
     public static async Task<string> RecognizeWindowAsync(WhisperFactory factory, LiveAudioWindow window, AppSettings settings, CancellationToken ct)
     {
-        using var wave = new MemoryStream(window.Pcm.Length + 44);
+        if (!HasSignal(window.Pcm)) return "";
+        byte[] pcm = PrepareCaptionPcm(window.Pcm);
+        using var wave = new MemoryStream(pcm.Length + 44);
         using (var bw = new BinaryWriter(wave, Encoding.ASCII, leaveOpen: true))
         {
-            bw.Write(Encoding.ASCII.GetBytes("RIFF")); bw.Write(36 + window.Pcm.Length);
+            bw.Write(Encoding.ASCII.GetBytes("RIFF")); bw.Write(36 + pcm.Length);
             bw.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); bw.Write(16); bw.Write((short)1); bw.Write((short)1);
             bw.Write(SampleRate); bw.Write(SampleRate * 2); bw.Write((short)2); bw.Write((short)16);
-            bw.Write(Encoding.ASCII.GetBytes("data")); bw.Write(window.Pcm.Length); bw.Write(window.Pcm);
+            bw.Write(Encoding.ASCII.GetBytes("data")); bw.Write(pcm.Length); bw.Write(pcm);
         }
         wave.Position = 0;
-        var builder = factory.CreateBuilder().WithThreads(Math.Clamp(Environment.ProcessorCount - 1, 1, 2));
+        var builder = factory.CreateBuilder().WithThreads(Math.Clamp(Environment.ProcessorCount - 1, 1, 2))
+            .WithNoContext().WithProbabilities().WithNoSpeechThreshold(0.5f);
         if (string.IsNullOrWhiteSpace(settings.SttLanguage) || settings.SttLanguage.Equals("auto", StringComparison.OrdinalIgnoreCase))
             builder.WithLanguageDetection();
         else builder.WithLanguage(settings.SttLanguage.Trim());
@@ -152,9 +217,8 @@ public sealed class LiveCaptionService : IDisposable
         var text = new List<string>();
         await foreach (var segment in processor.ProcessAsync(wave, ct))
         {
-            var value = segment.Text?.Trim();
-            if (!string.IsNullOrWhiteSpace(value) && !value.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) &&
-                !value.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase))
+            var value = ReviewCaptionSegment(segment.Text, segment.Probability, segment.NoSpeechProbability);
+            if (!string.IsNullOrWhiteSpace(value) && (value != "[Đoạn phụ đề chưa chắc chắn]" || text.LastOrDefault() != value))
                 text.Add(value);
         }
         return string.Join(" ", text);
