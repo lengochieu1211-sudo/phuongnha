@@ -86,6 +86,70 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void LiveCaptionWindow_BoundedLatestSamplesAndSilence()
+    {
+        var wav = Path.Combine(_tempRoot, "caption-source.wav");
+        WavUtils.Write16kMonoPcmWav(wav, new float[40 * 16000]);
+        var latest = LiveCaptionService.ReadWindow(wav, 0, 40);
+        Assert.NotNull(latest);
+        Assert.Equal(30 * 16000L, latest!.StartSample);
+        Assert.Equal(40 * 16000L, latest.EndSample);
+        Assert.Equal(320000, latest.Pcm.Length);
+        Assert.False(LiveCaptionService.HasSignal(latest.Pcm));
+        Assert.Null(LiveCaptionService.ReadWindow(wav, latest.EndSample, 40));
+        Assert.Null(LiveCaptionService.ReadWindow(wav, 0, 9));
+        Assert.Null(LiveCaptionService.ReadWindow(wav, 0, double.NaN));
+        Assert.Null(LiveCaptionService.ReadWindow(wav, 0, 40, 20));
+        latest.Pcm[1] = 0x10;
+        Assert.True(LiveCaptionService.HasSignal(latest.Pcm));
+    }
+
+    [Fact]
+    public async Task LiveCaptionMissingModelLeavesRecordingStatusUnchanged()
+    {
+        using var service = new LiveCaptionService();
+        var status = new RecordingStatusSnapshot { IsRecording = true, ElapsedSeconds = 10 };
+        Assert.True(service.Start(Path.Combine(_tempRoot, "missing.bin"), new AppSettings(), () => status));
+        for (int i = 0; i < 100 && service.Snapshot.State != "error"; i++)
+            await Task.Delay(20);
+        Assert.Equal("error", service.Snapshot.State);
+        Assert.True(status.IsRecording);
+        await service.Stop();
+        Assert.Equal("off", service.Snapshot.State);
+    }
+
+    [OfflineModelFact]
+    public async Task OfflinePipelineRealModel_LiveCaptionProducesTemporaryTextWithoutChangingRecording()
+    {
+        var model = Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
+        var input = Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
+        var normalized = Path.Combine(_tempRoot, "caption-normalized.wav");
+        WavUtils.ConvertWavTo16kMono(input, normalized);
+        var h = WavUtils.ReadHeader(normalized)!;
+        var samples = new float[10 * 16000];
+        using (var fs = File.OpenRead(normalized))
+        using (var br = new BinaryReader(fs))
+        {
+            fs.Position = h.DataOffset;
+            for (int i = 0; i < Math.Min(samples.Length, h.DataLength / 2); i++)
+                samples[i] = br.ReadInt16() / 32768f;
+        }
+        var wav = Path.Combine(_tempRoot, "active-caption.wav");
+        WavUtils.Write16kMonoPcmWav(wav, samples);
+        var original = File.ReadAllBytes(wav);
+        var status = new RecordingStatusSnapshot { IsRecording = true, ElapsedSeconds = 10, ActiveFilePath = wav };
+        using var caption = new LiveCaptionService();
+        Assert.True(caption.Start(model, new AppSettings { SttLanguage = "en" }, () => status));
+        for (int i = 0; i < 1200 && caption.Snapshot.State is not ("ready" or "error"); i++) await Task.Delay(50);
+        Assert.Equal("ready", caption.Snapshot.State);
+        Assert.Contains("project", caption.Snapshot.Text, StringComparison.OrdinalIgnoreCase);
+        await caption.Stop();
+        Assert.Equal("off", caption.Snapshot.State);
+        Assert.True(status.IsRecording);
+        Assert.Equal(original, File.ReadAllBytes(wav));
+    }
+
+    [Fact]
     public void InterruptedNativeRecording_RecoversFlushedSamplesExactlyOnce()
     {
         var repo = new MeetingRepository(_tempRoot);

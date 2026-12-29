@@ -57,6 +57,10 @@ public sealed partial class MainForm
             await Wait("document.querySelector('#quickTipsDialog').open", "reopen from guide");
             await Eval("document.querySelector('#quickTipsSkip').click();document.querySelector('#navStudioBtn').click();true");
             await Wait("!document.querySelector('#quickTipsDialog').open", "reopened guide close");
+            await Wait("!document.querySelector('#liveCaptionCheckbox').checked && document.querySelector('#liveCaptionPanel').classList.contains('hidden')", "live captions default off");
+            await Eval("document.querySelector('#liveCaptionCheckbox').click();true");
+            await Wait("document.querySelector('#liveCaptionCheckbox').checked && document.querySelector('#liveCaptionPanel').classList.contains('hidden')", "live captions opt-in before recording");
+            await Eval("document.querySelector('#liveCaptionCheckbox').click();true");
             await Capture("01-studio");
             await Eval("document.querySelector('#navSettingsBtn').click();document.querySelector('[data-stab=stt]').click();document.querySelector('#localWhisperSection').scrollIntoView({block:'nearest'});true");
             await Wait("!document.querySelector('#stabStt').classList.contains('hidden') && !document.querySelector('#localWhisperSection').classList.contains('hidden')", "Whisper settings");
@@ -92,7 +96,7 @@ public sealed partial class MainForm
             await Eval("document.querySelector('#themeToggleBtn').click();true");
             await Wait("document.documentElement.dataset.theme==='light'", "light theme");
             await Capture("08-light-theme");
-            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme" }));
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions" }));
         }
         catch (Exception ex)
         {

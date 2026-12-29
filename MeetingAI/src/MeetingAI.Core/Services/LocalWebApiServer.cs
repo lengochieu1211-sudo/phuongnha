@@ -52,6 +52,7 @@ public sealed class LocalWebApiServer : IDisposable
     private readonly ConcurrentDictionary<string, string> _activeJobByMeeting = new();
     private readonly object _recordingFinalizeLock = new();
     private readonly object _jobStartLock = new();
+    private readonly LiveCaptionService _liveCaption = new();
     private Task? _listenTask;
     private string? _activeRecordingMeetingTitle;
     private string? _activeRecordingDetectedApp;
@@ -408,7 +409,23 @@ public sealed class LocalWebApiServer : IDisposable
                 {
                     status.DetectedMeetingApp = _recorder.DetectActiveMeetingApp();
                 }
+                status.LiveCaption = _liveCaption.Snapshot;
                 await WriteJsonAsync(res, status);
+                return;
+            }
+
+            if (method == "POST" && path == "/api/recorder/captions")
+            {
+                var body = await ReadJsonAsync<LiveCaptionRequest>(req) ?? new LiveCaptionRequest();
+                lock (_recordingFinalizeLock)
+                {
+                    if (body.Enabled && _recorder.IsRecording)
+                        StartLiveCaptionIfIdle();
+                    else _ = _liveCaption.Stop();
+                }
+                var caption = _recorder.GetStatus();
+                caption.LiveCaption = _liveCaption.Snapshot;
+                await WriteJsonAsync(res, caption);
                 return;
             }
 
@@ -477,6 +494,8 @@ public sealed class LocalWebApiServer : IDisposable
                         _activeRecordingFilePath = wavPath;
                         activeApp = _activeRecordingDetectedApp;
                         status = _recorder.GetStatus();
+                        if (body.LiveCaptionEnabled) StartLiveCaptionIfIdle();
+                        status.LiveCaption = _liveCaption.Snapshot;
                         started = true;
                     }
                 }
@@ -1037,6 +1056,7 @@ public sealed class LocalWebApiServer : IDisposable
             if (!_recorder.IsRecording && string.IsNullOrWhiteSpace(_activeRecordingFilePath))
                 return null;
 
+            _ = _liveCaption.Stop();
             var snap = _recorder.StopRecording();
             var wavPath = snap.ActiveFilePath ?? _activeRecordingFilePath;
             var duration = snap.ElapsedSeconds;
@@ -1125,6 +1145,28 @@ public sealed class LocalWebApiServer : IDisposable
         _ => configured
     };
 
+    private void StartLiveCaptionIfIdle()
+    {
+        lock (_jobStartLock)
+        {
+            if (!_activeJobByMeeting.IsEmpty)
+            {
+                _liveCaption.ReportUnavailable("Đang có tác vụ AI khác. Hãy bật lại phụ đề khi tác vụ kết thúc.");
+                return;
+            }
+            try
+            {
+                var settings = _settingsStore.GetSnapshot();
+                var model = _whisperManager.ResolveInstalledModel(settings.LocalWhisperModelPath);
+                _liveCaption.Start(model, settings, _recorder.GetStatus);
+            }
+            catch (Exception)
+            {
+                _liveCaption.ReportUnavailable("Chưa có model Whisper Offline. Ghi âm chính vẫn tiếp tục.");
+            }
+        }
+    }
+
     private (JobStatus Job, bool AlreadyRunning) StartOrGetBackgroundAiJob(string meetingId, string action, AiActionRequest body)
     {
         lock (_jobStartLock)
@@ -1155,6 +1197,7 @@ public sealed class LocalWebApiServer : IDisposable
             State = "running",
             Message = action == "summarize" ? "Đang chuẩn bị tóm tắt cuộc họp..." : "Đang chuẩn bị chuyển giọng nói sang văn bản..."
         };
+        var captionDrain = _liveCaption.Stop();
         var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         _jobs[job.JobId] = job;
         _jobTokens[job.JobId] = jobCts;
@@ -1165,6 +1208,7 @@ public sealed class LocalWebApiServer : IDisposable
             try
             {
                 var ct = jobCts.Token;
+                await captionDrain.WaitAsync(ct); // release caption model before full recognition
                 var settings = _settingsStore.GetSnapshot();
 
                 if (action is "transcribe" or "pipeline")
@@ -1452,6 +1496,7 @@ public sealed class LocalWebApiServer : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        _liveCaption.Dispose();
         foreach (var kv in _jobTokens)
         {
             try { kv.Value.Cancel(); kv.Value.Dispose(); } catch { }
@@ -1485,8 +1530,10 @@ public sealed class LocalWebApiServer : IDisposable
         public string? Format { get; set; }
     }
 
+    private sealed class LiveCaptionRequest { public bool Enabled { get; set; } }
     private sealed class StartRecordingRequest
     {
+        public bool LiveCaptionEnabled { get; set; }
         public string? Title { get; set; }
         public RecordingMode? Mode { get; set; }
         public string? OutputDeviceId { get; set; }

@@ -14,6 +14,7 @@ public sealed class RecordingStatusSnapshot
     public RecordingMode Mode { get; set; }
     public string DetectedMeetingApp { get; set; } = string.Empty;
     public string? WarningMessage { get; set; }
+    public MeetingAI.Core.Services.LiveCaptionSnapshot? LiveCaption { get; set; }
 }
 
 public interface IAudioRecorder : IDisposable

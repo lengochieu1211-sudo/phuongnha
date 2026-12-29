@@ -471,6 +471,16 @@
     state.isRecording = !!st.isRecording;
     state.isPaused = !!st.isPaused;
 
+    const caption = st.liveCaption;
+    if (state.isRecording && caption) {
+      $('liveCaptionCheckbox').checked = caption.state !== 'off';
+      $('liveCaptionPanel').classList.toggle('hidden', caption.state === 'off');
+      $('liveCaptionText').textContent = caption.text || '';
+      $('liveCaptionTime').textContent = caption.text ? formatTime(caption.startSeconds || 0) : '';
+      $('liveCaptionStatus').textContent = caption.message || '';
+    } else if (!state.isRecording) {
+      $('liveCaptionPanel').classList.add('hidden');
+    }
     const formatted = formatTime(st.elapsedSeconds || 0);
     $('recTimer').textContent = formatted;
     $('miniRecTimer').textContent = formatted;
@@ -506,6 +516,7 @@
       const body = {
         title: $('recTitleInput').value.trim(),
         mode: state.recMode,
+        liveCaptionEnabled: $('liveCaptionCheckbox').checked,
         outputDeviceId: $('outputDeviceSelect').value || null,
         micDeviceId: $('micDeviceSelect').value || null,
         systemGain: Number($('systemGainRange').value) / 100,
@@ -524,6 +535,7 @@
       const res = await api('/api/recorder/stop', { method: 'POST' });
       updateRecorderUi({ isRecording: false, isPaused: false, elapsedSeconds: 0, systemLevel: 0, micLevel: 0 });
       $('recTitleInput').value = '';
+      $('liveCaptionCheckbox').checked = false;
       await reloadMeetingsList();
       if (res.meeting) {
         await openMeeting(res.meeting.id);
@@ -1631,6 +1643,13 @@
       toast('Đã cập nhật danh sách thiết bị âm thanh!', 'info');
     });
 
+    $('liveCaptionCheckbox').addEventListener('change', async () => {
+      if (!state.isRecording) return;
+      try {
+        const st = await api('/api/recorder/captions', {method:'POST', body: JSON.stringify({enabled: $('liveCaptionCheckbox').checked})});
+        updateRecorderUi(st);
+      } catch (err) { toast('Không đổi được phụ đề: ' + err.message, 'error'); }
+    });
     $('startRecBtn').addEventListener('click', startRecording);
     $('pauseRecBtn').addEventListener('click', async () => {
       const r = await api('/api/recorder/pause', { method: 'POST' });
