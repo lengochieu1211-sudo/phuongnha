@@ -31,11 +31,11 @@
         <div class="btn-row">
           <button id="importAudioBtn" class="btn btn-secondary btn-sm" title="Nhập file ghi âm từ máy tính">
             <svg class="ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <span>Nhập Audio</span>
+            <span>Nhập ghi âm</span>
           </button>
           <button id="pasteTextBtn" class="btn btn-secondary btn-sm" title="Dán transcript để tóm tắt ngay">
             <svg class="ic-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-            <span>Dán Text</span>
+            <span>Dán văn bản</span>
           </button>
         </div>
       </div>
@@ -56,7 +56,7 @@
         <button id="navSettingsBtn" class="settings-pill">
           <div class="settings-pill-top">
             <svg class="ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span>Cài đặt AI &amp; API Key</span>
+            <span>Cài đặt</span>
           </div>
           <div id="activeAiBadge" class="settings-pill-sub">Nội bộ Offline (Không cần API)</div>
         </button>
@@ -91,7 +91,7 @@
             <div>
               <h1>Phòng ghi âm cuộc họp</h1>
               <p class="muted">
-                Thu song song <strong>Âm thanh cuộc họp (Microsoft Teams, Zoom, Google Meet, Webex...)</strong> và <strong>Micro của bạn</strong> trực tiếp trên Windows 10/11.
+                Thu âm từ Teams, Zoom, Meet và micro. Chọn nguồn rồi bắt đầu ghi.
               </p>
             </div>
           </div>
@@ -111,7 +111,7 @@
             <div class="card stage-card">
               <div class="stage-top">
                 <span class="stage-badge" id="recLiveBadge">Sẵn sàng</span>
-                <span class="muted">16kHz Mono PCM · Chuẩn Whisper</span>
+                <span class="muted">WAV · 16 kHz</span>
               </div>
 
               <div class="timer-display" id="recTimer">00:00:00</div>
@@ -161,14 +161,16 @@
                 </button>
               </div>
 
-              <label class="checkbox-row">
+              <div class="record-options">
+              <label class="checkbox-row" title="Tự chuyển lời thoại và tóm tắt sau khi dừng ghi">
                 <input type="checkbox" id="autoProcessCheckbox" checked />
-                <span>Tự động chuyển tiếng sang text &amp; tóm tắt ngay sau khi dừng</span>
+                <span>Tự xử lý sau khi dừng</span>
               </label>
               <label class="checkbox-row live-caption-toggle">
                 <input type="checkbox" id="liveCaptionCheckbox" />
-                <span>Phụ đề trực tiếp (Offline)</span>
+                <span>Phụ đề trực tiếp (cục bộ)</span>
               </label>
+              </div>
               <div id="liveCaptionPanel" class="live-caption-panel hidden" aria-live="polite">
                 <div class="live-caption-head"><span>Phụ đề tạm</span><span id="liveCaptionTime"></span></div>
                 <div id="liveCaptionText"></div>
@@ -179,10 +181,10 @@
             <!-- RIGHT: AUDIO CONFIG & IMPORT -->
             <div class="studio-side">
               <div class="card">
-                <div class="card-section-title">Thiết lập nguồn thu âm</div>
+                <div class="card-section-title">Nguồn thu âm</div>
 
                 <div class="form-group">
-                  <label for="recTitleInput">Tên cuộc họp (tuỳ chọn)</label>
+                  <label for="recTitleInput">Tên cuộc họp (tùy chọn)</label>
                   <input id="recTitleInput" type="text" placeholder="VD: Họp giao ban tuần — Dự án ERP" />
                 </div>
 
@@ -211,14 +213,14 @@
                 <div class="grid-2">
                   <div class="form-group" style="margin-bottom:0;">
                     <div class="label-row">
-                      <label for="systemGainRange">Âm lượng Loa</label>
+                      <label for="systemGainRange">Loa</label>
                       <span id="systemGainValue" class="muted">100%</span>
                     </div>
                     <input id="systemGainRange" type="range" min="0" max="200" value="100" />
                   </div>
                   <div class="form-group" style="margin-bottom:0;">
                     <div class="label-row">
-                      <label for="micGainRange">Âm lượng Micro</label>
+                      <label for="micGainRange">Micro</label>
                       <span id="micGainValue" class="muted">115%</span>
                     </div>
                     <input id="micGainRange" type="range" min="0" max="200" value="115" />
@@ -226,10 +228,10 @@
                 </div>
               </div>
 
-              <div id="audioDropzone" class="dropzone">
+              <div id="audioDropzone" class="dropzone" role="button" tabindex="0" aria-label="Nhập file ghi âm">
                 <svg class="dropzone-ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <div class="dropzone-title">Kéo thả file ghi âm hoặc nhấn để chọn</div>
-                <div class="muted">WAV, MP3, M4A, OGG, FLAC, WEBM, MP4 từ Teams / Zoom / điện thoại</div>
+                <div class="dropzone-title">Nhập file ghi âm</div>
+                <div class="muted">Kéo thả hoặc nhấn chọn · WAV, MP3, M4A, MP4…</div>
                 <input id="hiddenFileInput" type="file" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,.mp4,.wma" class="hidden" />
               </div>
             </div>
@@ -290,16 +292,18 @@
           <div class="ai-action-group">
             <button id="runPipelineBtn" class="btn btn-primary btn-sm">
               <svg class="ic-sm" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
-              <span>Chuyển Text &amp; Tóm tắt</span>
+              <span>Xử lý &amp; tóm tắt</span>
             </button>
-            <button id="runTranscribeBtn" class="btn btn-secondary btn-sm">Chuyển tiếng sang Text</button>
-            <button id="runSummarizeBtn" class="btn btn-secondary btn-sm">Tóm tắt AI</button>
+            <button id="runTranscribeBtn" class="btn btn-secondary btn-sm">Chuyển lời thoại</button>
+            <button id="runSummarizeBtn" class="btn btn-secondary btn-sm">Tóm tắt</button>
             <button id="runOfflineSummarizeBtn" class="btn btn-offline btn-sm" title="Chuyển giọng nói bằng Whisper trên máy rồi tóm tắt; dùng văn bản sẵn có nếu đã chuyển text. Cần tải model một lần.">
               <svg class="ic-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              <span>Xử lý cục bộ (Không API)</span>
+              <span>Xử lý cục bộ</span>
             </button>
           </div>
-          <div class="ai-quick-selects">
+          <details class="ai-config" id="quickConfigDetails">
+            <summary>Thiết lập xử lý <span class="config-hint">STT · AI · Mẫu biên bản</span></summary>
+            <div class="ai-quick-selects">
             <select id="quickSttSelect" aria-label="Công cụ chuyển giọng nói" title="Tự động dùng cùng hệ AI hoặc chọn riêng để kết hợp hai bước">
               <option value="auto">STT: Tự động</option>
               <option value="LocalWhisper">STT: Whisper cục bộ</option>
@@ -327,11 +331,11 @@
             </select>
             <select id="quickProviderSelect" aria-label="AI tóm tắt" title="Chọn nhà cung cấp AI tóm tắt"></select>
             <select id="quickModelSelect" title="Chọn model AI"></select>
-            <select id="quickTemplateSelect" title="Chọn mẫu tóm tắt"></select>
-          </div>
+            <select id="quickTemplateSelect" aria-label="Mẫu biên bản" title="Chọn mẫu tóm tắt"></select>
+            </div>
+          </details>
+          <div id="processingPlanInfo" class="processing-plan" role="status"></div>
         </div>
-
-        <div id="processingPlanInfo" class="muted" style="padding:4px 0 8px;" role="status"></div>
 
         <!-- JOB PROGRESS -->
         <div id="jobProgressBanner" class="progress-banner hidden">
@@ -347,16 +351,17 @@
 
         <!-- TABS -->
         <div class="tabs-bar">
-          <button class="tab-btn active" data-tab="summary">Tóm tắt cuộc họp</button>
-          <button class="tab-btn" data-tab="transcript">Lời thoại (Transcript)</button>
-          <button class="tab-btn" data-tab="chat">Hỏi đáp về cuộc họp</button>
-          <button class="tab-btn" data-tab="notes">Ghi chú cá nhân</button>
+          <button class="tab-btn active" data-tab="summary">Biên bản</button>
+          <button class="tab-btn" data-tab="transcript">Lời thoại</button>
+          <button class="tab-btn" data-tab="chat">Hỏi đáp</button>
+          <button class="tab-btn" data-tab="notes">Ghi chú</button>
         </div>
 
         <!-- TAB: SUMMARY -->
         <div id="tabSummary" class="tab-panel">
           <div class="panel-toolbar">
             <span class="muted" id="summarySourceInfo"></span>
+            <span id="summaryReviewBadge" class="review-badge hidden" role="status">Cần cập nhật biên bản</span>
             <div class="btn-row">
               <button id="copySummaryBtn" class="btn btn-secondary btn-xs">Sao chép</button>
               <button id="toggleEditSummaryBtn" class="btn btn-secondary btn-xs">Chỉnh sửa</button>
@@ -370,14 +375,14 @@
         <!-- TAB: TRANSCRIPT -->
         <div id="tabTranscript" class="tab-panel hidden">
           <div class="panel-toolbar">
-            <div class="btn-row" style="flex:1;">
+            <div class="btn-row transcript-search-row">
               <input id="transcriptSearchInput" class="inline-search" type="text" placeholder="Tìm từ khóa trong lời thoại..." />
               <span id="transcriptStats" class="muted"></span>
             </div>
             <div class="btn-row">
               <button id="copyTranscriptBtn" class="btn btn-secondary btn-xs">Sao chép</button>
               <button id="copyForChatGptBtn" class="btn btn-secondary btn-xs" title="Chỉ sao chép vào máy; không tự gửi ra mạng">Sao chép cho ChatGPT</button>
-              <button id="toggleEditTranscriptBtn" class="btn btn-secondary btn-xs">Chỉnh sửa văn bản</button>
+              <button id="toggleEditTranscriptBtn" class="btn btn-secondary btn-xs">Sửa lời thoại</button>
               <button id="saveTranscriptBtn" class="btn btn-primary btn-xs hidden">Lưu văn bản</button>
             </div>
           </div>
@@ -417,16 +422,16 @@
         <div class="settings-container">
           <div class="settings-header">
             <div>
-              <h1>Cài đặt AI, API Key &amp; Model</h1>
+              <h1>Cài đặt xử lý AI</h1>
               <p class="muted">Hỗ trợ cả <strong>Tóm tắt Nội bộ Offline (Không cần API)</strong> lẫn <strong>ChatGPT, Google Gemini, Claude, Groq, Ollama</strong>. API Key được mã hoá bằng Windows DPAPI.</p>
             </div>
-            <button id="saveAllSettingsBtn" class="btn btn-primary">Lưu toàn bộ cài đặt</button>
+            <button id="saveAllSettingsBtn" class="btn btn-primary">Lưu cài đặt</button>
           </div>
 
           <div class="tabs-bar">
-            <button class="tab-btn settings-tab active" data-stab="llm">1. AI Tóm tắt &amp; Load Model</button>
-            <button class="tab-btn settings-tab" data-stab="stt">2. Chuyển tiếng sang Text (STT &amp; Whisper)</button>
-            <button class="tab-btn settings-tab" data-stab="prompt">3. Mẫu tóm tắt &amp; Hệ thống</button>
+            <button class="tab-btn settings-tab active" data-stab="llm">AI tóm tắt</button>
+            <button class="tab-btn settings-tab" data-stab="stt">Lời thoại &amp; Whisper</button>
+            <button class="tab-btn settings-tab" data-stab="prompt">Mẫu &amp; hệ thống</button>
           </div>
 
           <!-- SETTINGS TAB 1: LLM -->
@@ -449,7 +454,7 @@
               <div id="offlineBuiltInInfo" class="offline-info-card hidden">
                 <div class="offline-info-title">Chế độ Tóm tắt Nội bộ Offline — Sẵn sàng 100%, không cần API Key</div>
                 <p class="muted" style="margin:6px 0 10px;">
-                  Chạy hoàn toàn trên máy Windows của bạn, bảo mật dữ liệu tuyệt đối và hoạt động không cần Internet:
+                  Chạy hoàn toàn trên máy Windows của bạn, không gửi lời thoại tới dịch vụ tóm tắt bên ngoài và không cần Internet khi đã cài model:
                 </p>
                 <ul class="offline-feature-list">
                   <li>Tự động xếp hạng câu quan trọng (TF-IDF tiếng Việt &amp; tiếng Anh) tạo <strong>Tóm tắt tổng quan</strong> &amp; <strong>Từ khóa nổi bật</strong>.</li>
@@ -501,7 +506,7 @@
                 <div class="form-group">
                   <label for="sttProviderSelect">Công cụ chuyển tiếng sang Text (Speech-to-Text)</label>
                   <select id="sttProviderSelect">
-                    <option value="LocalWhisper">Whisper Offline trên máy (Miễn phí 100%, không cần API Key)</option>
+                    <option value="LocalWhisper">Whisper cục bộ (không API)</option>
                     <option value="OpenAIWhisper">OpenAI Whisper / GPT-4o Transcribe (dùng API Key OpenAI)</option>
                     <option value="GroqWhisper">Groq Whisper Large-v3 Turbo (siêu nhanh, dùng API Key Groq)</option>
                     <option value="GeminiAudio">Google Gemini Native Audio (chỉ cần 1 API Key Gemini!)</option>
@@ -513,7 +518,7 @@
                   <select id="sttLanguageSelect">
                     <option value="vi">Tiếng Việt (vi)</option>
                     <option value="en">Tiếng Anh (en)</option>
-                    <option value="auto">Tự động nhận diện (Đa ngôn ngữ)</option>
+                    <option value="auto">Tự động nhận diện</option>
                     <option value="ja">Tiếng Nhật (ja)</option>
                     <option value="ko">Tiếng Hàn (ko)</option>
                     <option value="zh">Tiếng Trung (zh)</option>
@@ -664,7 +669,7 @@
             <figure class="guide-light-example"><img src="/guide/08-light-theme.png" alt="Ảnh thực tế giao diện sáng" loading="lazy"/><figcaption>Giao diện sáng của MeetingAI</figcaption></figure>
           </div></article>
           <article id="guideVersion" class="guide-card guide-textonly"><div><h2>Thông tin phiên bản</h2><dl class="version-details"><dt>Phiên bản</dt><dd id="helpVersion">Đang đọc...</dd><dt>Mốc mã nguồn gốc</dt><dd id="helpCreatedDate">28/12/2026</dd><dt>Ngày giờ tạo bản cập nhật</dt><dd id="helpBuildTime">Đang đọc...</dd><dt>Mã nguồn chính xác</dt><dd id="helpSourceCommit">Đang đọc...</dd><dt>Kênh phát hành</dt><dd id="helpChannel">TEST</dd></dl>
-            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li><li>1.0.6 TEST: hướng dẫn nhanh lần mở đầu, có sáu bước, bỏ qua và mở lại.</li><li>1.0.7 TEST: độ bền nhập/chuẩn hóa audio, hủy xử lý và khôi phục tiến độ; chỉnh bộ đếm hướng dẫn.</li><li>1.0.8 TEST: tự khôi phục bản ghi bị gián đoạn, cảnh báo lưu trữ và tối ưu WAV nhiều giờ.</li><li>1.0.9 TEST: phụ đề trực tiếp offline tùy chọn; bản phụ đề tạm không thay thế văn bản đầy đủ.</li><li>1.0.10 TEST: trợ lý nổi chủ động với cảnh báo theo ngữ cảnh, cài đặt bật/tắt và giọng nói offline tùy chọn.</li><li>1.0.11 TEST: kiểm tra riêng Loa/Micro, hiển thị trạng thái từng nguồn, ghi thử tự nguyện và cảnh báo nguồn im lặng kéo dài.</li><li>1.0.12 TEST: giữ lời thoại xuống dòng, nhãn xác minh, chống lưu đè và cảnh báo biên bản cũ khi sao chép/xuất file.</li></ul>
+            <h3>Lịch sử cập nhật</h3><ul><li>28/12/2026: hồ sơ mã nguồn gốc.</li><li>29/12/2026 – 1.0.1 TEST: STT/AI riêng, offline, đa ngôn ngữ, sao chép cho ChatGPT.</li><li>29/12/2026 – 1.0.2 TEST: người nói, kiểm tra lời thoại, lưu tiến độ, DOCX/XLSX/PDF.</li><li>1.0.3–1.0.4 TEST: kiểm soát suy diễn, cảnh báo biên bản cũ và mẫu Phan Vũ.</li><li>1.0.5 TEST: hướng dẫn bằng ảnh thực và thông tin build.</li><li>1.0.6 TEST: hướng dẫn nhanh lần mở đầu, có sáu bước, bỏ qua và mở lại.</li><li>1.0.7 TEST: độ bền nhập/chuẩn hóa audio, hủy xử lý và khôi phục tiến độ; chỉnh bộ đếm hướng dẫn.</li><li>1.0.8 TEST: tự khôi phục bản ghi bị gián đoạn, cảnh báo lưu trữ và tối ưu WAV nhiều giờ.</li><li>1.0.9 TEST: phụ đề trực tiếp offline tùy chọn; bản phụ đề tạm không thay thế văn bản đầy đủ.</li><li>1.0.10 TEST: trợ lý nổi chủ động với cảnh báo theo ngữ cảnh, cài đặt bật/tắt và giọng nói offline tùy chọn.</li><li>1.0.11 TEST: kiểm tra riêng Loa/Micro, hiển thị trạng thái từng nguồn, ghi thử tự nguyện và cảnh báo nguồn im lặng kéo dài.</li><li>1.0.12 TEST: giữ lời thoại xuống dòng, nhãn xác minh, chống lưu đè và cảnh báo biên bản cũ khi sao chép/xuất file.</li><li>1.0.13 TEST: giao diện ghi âm gọn, thiết lập xử lý thu gọn, ưu tiên vùng đọc biên bản và lời thoại; hỗ trợ cửa sổ nhỏ.</li></ul>
           </div></article>
         </div>
       </section>

@@ -359,7 +359,9 @@
   }
 
   // ---------- NAVIGATION ----------
+  let meetingOpenSerial = 0;
   function showView(viewId) {
+    if (viewId !== 'viewMeeting') meetingOpenSerial++;
     ['viewStudio', 'viewMeeting', 'viewSettings', 'viewHelp'].forEach((id) => {
       $(id).classList.toggle('hidden', id !== viewId);
     });
@@ -771,7 +773,11 @@
   }
 
   async function openMeeting(meetingId) {
-    const m = await api(`/api/meetings/${encodeURIComponent(meetingId)}`);
+    const serial = ++meetingOpenSerial;
+    let m;
+    try { m = await api(`/api/meetings/${encodeURIComponent(meetingId)}`); }
+    catch (error) { if (serial === meetingOpenSerial) toast(error.message, 'error'); return; }
+    if (serial !== meetingOpenSerial) return;
     state.currentMeeting = m;
     showView('viewMeeting');
     renderMeetingsList();
@@ -779,6 +785,7 @@
 
     try {
       const aj = await api(`/api/meetings/${encodeURIComponent(meetingId)}/active-job`);
+      if (serial !== meetingOpenSerial) return;
       if (aj && aj.active && aj.job) {
         if (state.activeJobId !== aj.job.jobId) {
           state.activeJobId = aj.job.jobId;
@@ -791,7 +798,7 @@
         setJobProgress(false);
       }
     } catch {
-      setJobProgress(false);
+      if (serial === meetingOpenSerial) setJobProgress(false);
     }
   }
 
@@ -855,7 +862,8 @@
     $('summarySourceInfo').textContent = m.summaryModelUsed
       ? `Tạo bởi ${m.summaryProviderUsed} (${m.summaryModelUsed})`
       : 'Chưa có bản tóm tắt';
-    if (m.summaryNeedsReview) $('summarySourceInfo').textContent += ' · Lời thoại đã thay đổi, cần cập nhật biên bản';
+    $('summaryReviewBadge').classList.toggle('hidden', !m.summaryNeedsReview);
+    $('summaryReviewBadge').title = 'Lời thoại đã thay đổi từ lần tạo biên bản.';
     const summaryEl = $('summaryRendered');
     summaryEl.innerHTML = renderMarkdown(m.summaryMarkdown);
     const emptyOffBtn = summaryEl.querySelector('[data-empty-offline]');
@@ -1105,8 +1113,13 @@
     const summaryName = state.providers.find(p => p.id === summary)?.name || summary;
     const audio = stt === 'LocalWhisper' ? 'Âm thanh giữ trên máy' : 'Âm thanh gửi đến dịch vụ STT đã chọn';
     const transcript = summary === 'OfflineBuiltIn' ? 'text giữ trên máy' : 'text gửi đến máy chủ tóm tắt đã chọn';
-    const modelHint = stt === 'LocalWhisper' && !state.settings.localWhisperModelPath && !state.whisperModels.some(m => m.isDownloaded) ? ' · Chưa có model Whisper: tải trong Cài đặt.' : '';
-    $('processingPlanInfo').textContent = `${sttLabels[stt] || stt} → ${summaryName} · ${audio}; ${transcript}${modelHint}`;
+    const hasAudio = !!state.currentMeeting?.audioFilePath;
+    const hasTranscript = !!state.currentMeeting?.fullTranscript?.trim();
+    const modelHint = hasAudio && stt === 'LocalWhisper' && !state.settings.localWhisperModelPath && !state.whisperModels.some(m => m.isDownloaded) ? ' · Chưa có model Whisper: tải trong Cài đặt.' : '';
+    const route = hasAudio ? `${sttLabels[stt] || stt} → ${summaryName} · ${audio}; ${transcript}${modelHint}` :
+      `${summaryName} · ${transcript}${hasTranscript ? ' · Dùng lời thoại hiện có' : ''}`;
+    $('processingPlanInfo').textContent = route;
+    $('processingPlanInfo').classList.toggle('remote-route', (hasAudio && stt !== 'LocalWhisper') || summary !== 'OfflineBuiltIn');
   }
 
   // ---------- AI PIPELINE / TRANSCRIBE / SUMMARIZE ----------
@@ -1121,6 +1134,13 @@
     const m = state.currentMeeting;
     if (!m) return;
 
+    const editingSummary = !$('summaryEditor').classList.contains('hidden') && $('summaryEditor').value !== (m.summaryMarkdown || '');
+    const editingTranscript = !$('transcriptEditor').classList.contains('hidden') && $('transcriptEditor').value !== (m.fullTranscript || '');
+    const editingNotes = $('meetingNotesEditor').value !== (m.notes || '');
+    if (editingSummary || editingTranscript || editingNotes) {
+      toast('Hãy lưu hoặc bỏ thay đổi đang sửa trước khi xử lý AI.', 'info');
+      return;
+    }
     const selectedStt = overrides?.sttProvider || $('quickSttSelect')?.value || 'auto';
     const payload = {
       provider: (overrides && overrides.provider) || $('quickProviderSelect').value || 'OfflineBuiltIn',
@@ -1152,7 +1172,7 @@
   function setJobProgress(visible, text = '') {
     $('jobProgressBanner').classList.toggle('hidden', !visible);
     $('jobProgressText').textContent = text;
-    ['runPipelineBtn', 'runTranscribeBtn', 'runSummarizeBtn', 'runOfflineSummarizeBtn'].forEach((id) => {
+    ['runPipelineBtn', 'runTranscribeBtn', 'runSummarizeBtn', 'runOfflineSummarizeBtn', 'toggleEditSummaryBtn', 'toggleEditTranscriptBtn'].forEach((id) => {
       const el = $(id);
       if (el) el.disabled = visible;
     });
@@ -1663,12 +1683,14 @@
     const m = state.currentMeeting;
     if (!m) return;
     const val = $('meetingNotesEditor').value;
-    const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ notes: val })
-    });
-    state.currentMeeting = r.meeting;
-    toast('Đã lưu ghi chú cá nhân!', 'success');
+    try {
+      const r = await api(`/api/meetings/${encodeURIComponent(m.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ notes: val })
+      });
+      if (state.currentMeeting?.id === m.id) state.currentMeeting = r.meeting;
+      toast('Đã lưu ghi chú cá nhân!', 'success');
+    } catch (error) { toast(error.message, 'error'); }
   }
 
   async function createPastedTextMeeting(forceOffline) {
@@ -1753,6 +1775,7 @@
     $('importAudioBtn').addEventListener('click', importAudioViaNativeOrInput);
 
     const dz = $('audioDropzone');
+    dz.addEventListener('keydown', (event) => { if (event.target === dz && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); dz.click(); } });
     dz.addEventListener('click', importAudioViaNativeOrInput);
     dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
     dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
@@ -1908,6 +1931,10 @@
 
     $('toggleEditSummaryBtn').addEventListener('click', () => {
       const editing = !$('summaryEditor').classList.contains('hidden');
+      if (editing && $('summaryEditor').value !== (state.currentMeeting?.summaryMarkdown || '')) {
+        if (!confirm('Bỏ thay đổi chưa lưu của biên bản?')) return;
+        $('summaryEditor').value = state.currentMeeting?.summaryMarkdown || '';
+      }
       $('summaryRendered').classList.toggle('hidden', !editing);
       $('summaryEditor').classList.toggle('hidden', editing);
       $('saveSummaryBtn').classList.toggle('hidden', editing);
@@ -1916,6 +1943,10 @@
 
     $('toggleEditTranscriptBtn').addEventListener('click', () => {
       const editing = !$('transcriptEditor').classList.contains('hidden');
+      if (editing && $('transcriptEditor').value !== (state.currentMeeting?.fullTranscript || '')) {
+        if (!confirm('Bỏ thay đổi lời thoại chưa lưu?')) return;
+        $('transcriptEditor').value = state.currentMeeting?.fullTranscript || '';
+      }
       $('transcriptSegmentsView').classList.toggle('hidden', !editing);
       $('transcriptEditor').classList.toggle('hidden', editing);
       $('saveTranscriptBtn').classList.toggle('hidden', editing);

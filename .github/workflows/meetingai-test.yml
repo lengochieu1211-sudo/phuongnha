@@ -76,7 +76,7 @@ jobs:
             $status = Get-Content dist/native-evidence/capture-status.json -Raw | ConvertFrom-Json
             if ($p.ExitCode -ne 0 -or $status.status -ne 'PASS') { throw "Actual UI test failed: $($status.error)" }
             $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme','09-first-launch')
-            foreach ($name in @('10-assistant-collapsed','11-assistant-warning','12-assistant-expanded','13-assistant-settings')) {
+            foreach ($name in @('10-assistant-collapsed','11-assistant-warning','12-assistant-expanded','13-assistant-settings','14-compact-studio')) {
               if (!(Test-Path "dist/native-evidence/$name.png") -or (Get-Item "dist/native-evidence/$name.png").Length -lt 10000) { throw "Missing assistant screenshot $name" }
             }
             New-Item -ItemType Directory -Force src/MeetingAI.App/wwwroot/guide | Out-Null
@@ -124,7 +124,7 @@ jobs:
             }
             if (!$loaded) { throw 'Shipping WebView2 did not load' }
             $info = Invoke-RestMethod "$url/build-info.json"
-            if ($info.version -notmatch '^1\.0\.12' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
+            if ($info.version -notmatch '^1\.0\.13' -or $info.sourceCommit -ne $env:GITHUB_SHA -or !$info.buildTimestampUtc) { throw 'Version metadata invalid' }
             $names = @('01-studio','02-whisper','03-provider','04-transcript','05-summary','06-export','07-speaker-dialog','08-light-theme','09-first-launch')
             foreach ($name in $names) {
               $file = Join-Path $env:RUNNER_TEMP "$name.png"
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: MeetingAI-1.0.12-TEST-win-x64
+          name: MeetingAI-1.0.13-TEST-win-x64
           path: |
             MeetingAI/dist/win-x64/MeetingAI.exe
             MeetingAI/dist/win-x64/SHA256SUMS.txt
@@ -161,36 +161,36 @@ jobs:
           } finally { $inputStream.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.12-part-0
+          name: MeetingAI-1.0.13-part-0
           path: MeetingAI/dist/win-x64/part-0.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.12-part-1
+          name: MeetingAI-1.0.13-part-1
           path: MeetingAI/dist/win-x64/part-1.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.12-part-2
+          name: MeetingAI-1.0.13-part-2
           path: MeetingAI/dist/win-x64/part-2.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.12-part-3
+          name: MeetingAI-1.0.13-part-3
           path: MeetingAI/dist/win-x64/part-3.bin
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAI-1.0.12-checksum
+          name: MeetingAI-1.0.13-checksum
           path: MeetingAI/dist/win-x64/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: MeetingAI-1.0.12-native-evidence
+          name: MeetingAI-1.0.13-native-evidence
           path: MeetingAI/dist/native-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
