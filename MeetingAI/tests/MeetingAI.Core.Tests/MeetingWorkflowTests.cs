@@ -94,6 +94,19 @@ public class MeetingWorkflowTests
         Assert.Contains("Đã thống nhất phương án B", decisions);
     }
 
+    [Theory]
+    [InlineData("Cần kiểm tra bản vẽ trước ngày 30/12.")]
+    [InlineData("Phải kiểm lại số lượng trước thứ Sáu.")]
+    [InlineData("Hãy cập nhật số liệu trước ngày mai.")]
+    [InlineData("Nhớ gửi hồ sơ trước thứ Sáu.")]
+    [InlineData("Vui Lòng kiểm tra hồ sơ trước ngày mai.")]
+    public void ModalWordsAreNotAssignees(string input)
+    {
+        var summary=LocalExtractiveSummarizer.Summarize("[00:01] Minh: "+input,"standard");
+        var actions=summary.Split("## 4.")[1].Split("## 5.")[0];
+        Assert.Contains("Chưa chỉ định",actions);
+    }
+
     [Fact]
     public void PhanVuFictionalSiteMeetingPreservesOwnerQuantityDeadlineAndUncertainty()
     {

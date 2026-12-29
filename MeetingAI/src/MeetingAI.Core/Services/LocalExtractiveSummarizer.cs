@@ -101,6 +101,17 @@ public static class LocalExtractiveSummarizer
         "status", "summary", "topic", "agenda", "decision", "risk", "blocker", "issue", "deadline", "step"
     };
 
+    // Modal words, pronouns, locations and sentence starters are not personal names.
+    // This guard applies only to the conservative bare-name + task + deadline heuristic.
+    private static readonly HashSet<string> NonAssigneeNameWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cần", "phải", "hãy", "nhớ", "nên", "sẽ", "đang", "đã", "chưa", "không",
+        "tôi", "mình", "ta", "chúng", "họ", "em", "anh", "chị", "bạn", "người", "ai",
+        "việc", "công", "tác", "bên", "khu", "mảng", "phòng", "nhóm", "ban", "đội",
+        "tổ", "dự", "án", "còn", "vẫn", "sau", "trước", "hôm", "ngày", "mai", "tuần",
+        "lưu", "ý", "đề", "xuất", "vui", "lòng", "yêu", "cầu", "tiếp", "tục"
+    };
+
     public static string Summarize(string transcript, string? templateId, string summaryLanguage = "vi")
     {
         if (string.IsNullOrWhiteSpace(transcript))
@@ -658,7 +669,9 @@ public static class LocalExtractiveSummarizer
                     RegexOptions.CultureInvariant);
                 assignee = explicitAssignment.Success
                     ? explicitAssignment.Groups["name"].Value.Trim()
-                    : namedDeadline.Success && DeadlineRx.IsMatch(s.CleanText) && !lower.Contains('?')
+                    : namedDeadline.Success &&
+                        !Regex.Split(namedDeadline.Groups["name"].Value.Trim(), @"\s+").Any(NonAssigneeNameWords.Contains) &&
+                        DeadlineRx.IsMatch(s.CleanText) && !lower.Contains('?')
                         ? namedDeadline.Groups["name"].Value.Trim()
                         : "Chưa chỉ định";
             }
