@@ -4,8 +4,8 @@ using Whisper.net;
 
 namespace MeetingAI.Core.Services;
 
-public sealed record WhisperChunkRequest(string ModelPath, string AudioPath, string Language, string? Prompt, int Threads);
-public sealed record WhisperChunkSegment(double Start, double End, string Text, string Language);
+public sealed record WhisperChunkRequest(string ModelPath, string AudioPath, string Language, string? Prompt, int Threads, bool LiveCaption = false);
+public sealed record WhisperChunkSegment(double Start, double End, string Text, string Language, bool NeedsReview = false);
 public interface IWhisperChunkRunner
 {
     Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct);
@@ -93,17 +93,35 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
                 if (!File.Exists(req.ModelPath) || !File.Exists(req.AudioPath) ||
                     !SttService.CanUseNativePcmDirectly(req.AudioPath) || new FileInfo(req.AudioPath).Length > 9_600_044)
                     return 2;
+                if (req.LiveCaption && new FileInfo(req.AudioPath).Length > 480_044) return 2;
                 using var factory = WhisperFactory.FromPath(req.ModelPath);
-                var builder = factory.CreateBuilder().WithThreads(Math.Clamp(req.Threads, 1, 8));
-                if (!string.IsNullOrWhiteSpace(req.Language) && !req.Language.Equals("auto", StringComparison.OrdinalIgnoreCase))
-                    builder.WithLanguage(req.Language.Trim());
-                else builder.WithLanguageDetection();
-                if (!string.IsNullOrWhiteSpace(req.Prompt)) builder.WithPrompt(req.Prompt.Trim());
-                using var processor = builder.Build();
-                await using var wav = File.OpenRead(req.AudioPath);
                 var segments = new List<WhisperChunkSegment>();
-                await foreach (var seg in processor.ProcessAsync(wav, CancellationToken.None))
-                    segments.Add(new(seg.Start.TotalSeconds, seg.End.TotalSeconds, seg.Text ?? "", seg.Language ?? ""));
+                if (req.LiveCaption)
+                {
+                    using var source = File.OpenRead(req.AudioPath);
+                    var header = WavUtils.ReadHeader(source) ?? throw new InvalidDataException();
+                    source.Position = header.DataOffset;
+                    var pcm = new byte[checked((int)header.DataLength)];
+                    source.ReadExactly(pcm);
+                    var caption = await LiveCaptionService.RecognizeWindowAsync(factory,
+                        new LiveAudioWindow(pcm, 0, pcm.Length / 2),
+                        new MeetingAI.Core.Models.AppSettings { SttLanguage = req.Language, SttInitialPrompt = req.Prompt ?? "" },
+                        CancellationToken.None);
+                    if (!string.IsNullOrWhiteSpace(caption)) segments.Add(new(0, header.DurationSeconds, caption, ""));
+                }
+                else
+                {
+                    var builder = factory.CreateBuilder().WithThreads(Math.Clamp(req.Threads, 1, 8)).WithProbabilities();
+                    if (!string.IsNullOrWhiteSpace(req.Language) && !req.Language.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                        builder.WithLanguage(req.Language.Trim());
+                    else builder.WithLanguageDetection();
+                    if (!string.IsNullOrWhiteSpace(req.Prompt)) builder.WithPrompt(req.Prompt.Trim());
+                    using var processor = builder.Build();
+                    await using var wav = File.OpenRead(req.AudioPath);
+                    await foreach (var seg in processor.ProcessAsync(wav, CancellationToken.None))
+                        segments.Add(new(seg.Start.TotalSeconds, seg.End.TotalSeconds, seg.Text ?? "", seg.Language ?? "",
+                            LiveCaptionService.IsSuspectSegment(seg.Text, seg.Probability, seg.NoSpeechProbability)));
+                }
                 string result = Path.Combine(dir, "result.json");
                 string stage = result + ".part";
                 await File.WriteAllTextAsync(stage, JsonSerializer.Serialize(segments));

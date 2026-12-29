@@ -52,7 +52,7 @@ public sealed class LocalWebApiServer : IDisposable
     private readonly ConcurrentDictionary<string, string> _activeJobByMeeting = new();
     private readonly object _recordingFinalizeLock = new();
     private readonly object _jobStartLock = new();
-    private readonly LiveCaptionService _liveCaption = new();
+    private readonly LiveCaptionService _liveCaption;
     // Keep native STT/AI work serialized: multiple full-sized Whisper models
     // and audio conversions at once can exhaust RAM on a modest Windows PC.
     private readonly SemaphoreSlim _aiJobGate = new(1, 1);
@@ -84,7 +84,7 @@ public sealed class LocalWebApiServer : IDisposable
         Func<string, (byte[] Bytes, string ContentType)?> staticAssetResolver,
         IDesktopDialogService? dialogs = null,
         int? preferredPort = null,
-        int recoveredRecordingCount = 0)
+        int recoveredRecordingCount = 0, IWhisperChunkRunner? captionRunner = null)
     {
         _settingsStore = settingsStore;
         _repo = repo;
@@ -95,6 +95,7 @@ public sealed class LocalWebApiServer : IDisposable
         _staticAssetResolver = staticAssetResolver;
         _dialogs = dialogs;
         _recoveredRecordingCount = recoveredRecordingCount;
+        _liveCaption = new LiveCaptionService(captionRunner);
 
         Port = preferredPort ?? GetFreeTcpPort();
         _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -1344,7 +1345,10 @@ public sealed class LocalWebApiServer : IDisposable
                     if (string.IsNullOrWhiteSpace(snapshot.FullTranscript))
                         throw new InvalidOperationException("Chưa có văn bản cuộc họp (transcript) để tóm tắt.");
 
-                    var transcriptToSummarize = snapshot.FullTranscript;
+                    int reviewCount = MeetingEvidence.ReviewCount(snapshot);
+                    var transcriptToSummarize = MeetingEvidence.UsableTranscript(snapshot);
+                    if (string.IsNullOrWhiteSpace(transcriptToSummarize))
+                        throw new InvalidOperationException("Tất cả lời thoại đang cần xác minh. Hãy nghe lại và xác nhận trước khi lập biên bản. Bản ghi và biên bản cũ vẫn được giữ.");
                     var provider = body.Provider ?? settings.ActiveLlmProvider;
                     var cfg = settings.GetProviderConfig(provider);
                     if (!string.IsNullOrWhiteSpace(body.Model)) cfg.SelectedModel = body.Model;
@@ -1371,8 +1375,9 @@ public sealed class LocalWebApiServer : IDisposable
                     ct.ThrowIfCancellationRequested();
                     _repo.Update(meetingId, m =>
                     {
-                        m.SummaryMarkdown = summary;
-                        m.SummaryNeedsReview = false;
+                        m.SummaryMarkdown = reviewCount == 0 ? summary :
+                            $"> Biên bản tạm: {reviewCount} đoạn lời thoại cần xác minh chưa được đưa vào nội dung.\n\n" + summary;
+                        m.SummaryNeedsReview = reviewCount > 0;
                         m.SummaryTemplateId = templateId;
                         m.SummaryProviderUsed = ProviderConfig.GetDisplayName(provider);
                         m.SummaryModelUsed = cfg.SelectedModel;

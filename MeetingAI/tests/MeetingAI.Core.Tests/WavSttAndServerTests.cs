@@ -1177,6 +1177,56 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(before, System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
     }
 
+    private sealed class ReviewWhisperRunner : IWhisperChunkRunner
+    {
+        public Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
+            => Task.FromResult(new List<WhisperChunkSegment> {
+                new(0, 1, "Minh will send the project report Friday.", "en"),
+                new(1, 2, "UNVERIFIED_9999 approved all quantities.", "en", NeedsReview: true)
+            });
+    }
+
+    [Fact]
+    public async Task FlaggedSpeech_IsRetainedButNotPromotedToSummaryOrQuestionAnswer()
+    {
+        string wav = Path.Combine(_tempRoot, "review.wav"), model = Path.Combine(_tempRoot, "fake.bin");
+        WavUtils.Write16kMonoPcmWav(wav, new float[48000]);
+        File.WriteAllBytes(model, new byte[] { 1, 2, 3 });
+        var store = new SettingsStore(_tempRoot);
+        store.Update(s => { s.ActiveSttProvider = SttProviderType.LocalWhisper; s.ActiveLlmProvider = LlmProviderType.OfflineBuiltIn; s.LocalWhisperModelPath = model; s.SttLanguage = "en"; });
+        var repo = new MeetingRepository(_tempRoot);
+        var meeting = repo.Save(new MeetingRecord { Title = "Synthetic review", AudioFilePath = wav, DurationSeconds = 3 });
+        using var recorder = new DummyRecorder();
+        using var server = new LocalWebApiServer(store, repo, recorder, new LlmService(), new SttService(localRunner: new ReviewWhisperRunner()), new LocalWhisperManager(_tempRoot), _ => null);
+        server.Start();
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        client.DefaultRequestHeaders.Add("X-MeetingAI-Session", new Uri(server.LaunchUrl).Fragment.Split('=')[1]);
+        using var request = await client.PostAsync($"/api/meetings/{meeting.Id}/pipeline", new StringContent("""{"provider":"OfflineBuiltIn"}""", Encoding.UTF8, "application/json"));
+        request.EnsureSuccessStatusCode();
+        using var response = System.Text.Json.JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+        string id = response.RootElement.GetProperty("job").GetProperty("jobId").GetString()!;
+        string state = "";
+        for (int i = 0; i < 100; i++)
+        {
+            await Task.Delay(50);
+            using var result = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/jobs/{id}"));
+            state = result.RootElement.GetProperty("job").GetProperty("state").GetString()!;
+            if (state != "running") break;
+        }
+        Assert.Equal("completed", state);
+        var done = repo.GetById(meeting.Id)!;
+        Assert.Contains("UNVERIFIED_9999", done.FullTranscript);
+        Assert.True(done.Segments[1].NeedsReview);
+        Assert.DoesNotContain("UNVERIFIED_9999", done.SummaryMarkdown);
+        Assert.Contains("Biên bản tạm", done.SummaryMarkdown);
+        Assert.True(done.SummaryNeedsReview);
+        Assert.DoesNotContain("approved all quantities", LocalExtractiveSummarizer.AnswerQuestionOffline(done, "What quantities approved?"));
+        done.Segments[1].NeedsReview = false;
+        Assert.Contains("UNVERIFIED_9999", MeetingEvidence.UsableTranscript(done));
+        foreach (var segment in done.Segments) segment.NeedsReview = true;
+        Assert.True(string.IsNullOrWhiteSpace(MeetingEvidence.UsableTranscript(done)));
+    }
+
     [OfflineModelFact]
     public async Task OfflinePipelineRealModel_TranscribesAndSummarizesWithoutHttp()
     {

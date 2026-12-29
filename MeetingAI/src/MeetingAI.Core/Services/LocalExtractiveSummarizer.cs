@@ -167,8 +167,9 @@ public static class LocalExtractiveSummarizer
         var q = question.Trim();
         var qLower = q.ToLowerInvariant();
         var combinedSource = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(meeting.FullTranscript))
-            combinedSource.AppendLine(meeting.FullTranscript);
+        string usableTranscript = MeetingEvidence.UsableTranscript(meeting);
+        if (!string.IsNullOrWhiteSpace(usableTranscript))
+            combinedSource.AppendLine(usableTranscript);
         if (!string.IsNullOrWhiteSpace(meeting.Notes))
             combinedSource.AppendLine(meeting.Notes);
 

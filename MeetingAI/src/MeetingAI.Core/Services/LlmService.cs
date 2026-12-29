@@ -155,9 +155,13 @@ public sealed class LlmService
         contextBuilder.AppendLine("Bạn là trợ lý AI phân tích cuộc họp. Hãy trả lời chính xác câu hỏi của người dùng dựa trên nội dung cuộc họp dưới đây. Nếu thông tin không xuất hiện trong cuộc họp, hãy nói rõ là không được đề cập.");
         contextBuilder.AppendLine($"Tiêu đề cuộc họp: {meeting.Title}");
         contextBuilder.AppendLine($"Thời gian: {meeting.CreatedAt:dd/MM/yyyy HH:mm}");
-        if (meeting.SummaryNeedsReview)
+        bool hasUnverified = MeetingEvidence.ReviewCount(meeting) > 0;
+        bool staleContext = meeting.SummaryNeedsReview || hasUnverified;
+        if (hasUnverified)
+            contextBuilder.AppendLine("Một số đoạn lời thoại cần xác minh đã được loại khỏi ngữ cảnh. Không suy diễn nội dung còn thiếu.");
+        if (staleContext)
             contextBuilder.AppendLine("\nBiên bản trước đây chưa cập nhật. Chỉ đối chiếu lời thoại hiện có và ghi chú, không coi kết luận cũ là sự thật.");
-        if (!meeting.SummaryNeedsReview && !string.IsNullOrWhiteSpace(meeting.SummaryMarkdown))
+        if (!staleContext && !string.IsNullOrWhiteSpace(meeting.SummaryMarkdown))
         {
             contextBuilder.AppendLine("\n=== TÓM TẮT HIỆN TẠI ===");
             contextBuilder.AppendLine(meeting.SummaryMarkdown);
@@ -167,12 +171,13 @@ public sealed class LlmService
             contextBuilder.AppendLine("\n=== GHI CHÚ CỦA NGƯỜI DÙNG ===");
             contextBuilder.AppendLine(meeting.Notes);
         }
-        if (!string.IsNullOrWhiteSpace(meeting.FullTranscript))
+        string usableTranscript = MeetingEvidence.UsableTranscript(meeting);
+        if (!string.IsNullOrWhiteSpace(usableTranscript))
         {
             int maxTranscriptForChat = GetSafeChunkCharBudget(config.Provider);
-            var transcriptExcerpt = meeting.FullTranscript.Length > maxTranscriptForChat
-                ? meeting.FullTranscript[..maxTranscriptForChat] + "\n...[đã rút gọn phần cuối do giới hạn ngữ cảnh]..."
-                : meeting.FullTranscript;
+            var transcriptExcerpt = usableTranscript.Length > maxTranscriptForChat
+                ? usableTranscript[..maxTranscriptForChat] + "\n...[đã rút gọn phần cuối do giới hạn ngữ cảnh]..."
+                : usableTranscript;
 
             contextBuilder.AppendLine("\n=== TOÀN BỘ NỘI DUNG LỜI THOẠI (TRANSCRIPT) ===");
             contextBuilder.AppendLine(transcriptExcerpt);
@@ -183,7 +188,7 @@ public sealed class LlmService
             ("system", contextBuilder.ToString())
         };
 
-        foreach (var turn in meeting.SummaryNeedsReview ? Enumerable.Empty<MeetingChatMessage>() : meeting.ChatHistory.TakeLast(10))
+        foreach (var turn in staleContext ? Enumerable.Empty<MeetingChatMessage>() : meeting.ChatHistory.TakeLast(10))
         {
             var role = string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user";
             messages.Add((role, turn.Content));

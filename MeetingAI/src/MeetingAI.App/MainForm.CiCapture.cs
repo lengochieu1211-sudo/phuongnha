@@ -194,8 +194,40 @@ public sealed partial class MainForm
             if ((await Eval("document.body!=null")).ValueKind != JsonValueKind.True)
                 throw new InvalidOperationException("UI no longer responsive after worker failure/retry.");
             File.Delete(corrupt);
+            // Actual caption worker on a bounded synthetic window, with the same
+            // executable used by the desktop host. Never uses microphone hardware.
+            var captionWav = Path.Combine(Path.GetTempPath(), "meetingai-ci-caption.wav");
+            var captionNormalized = Path.Combine(Path.GetTempPath(), "meetingai-ci-caption-16.wav");
+            WavUtils.ConvertWavTo16kMono(fixture, captionNormalized);
+            var header = WavUtils.ReadHeader(captionNormalized)!;
+            var samples = new float[10 * 16000];
+            using (var fs = File.OpenRead(captionNormalized))
+            using (var br = new BinaryReader(fs))
+            {
+                fs.Position = header.DataOffset;
+                for (int i = 0; i < Math.Min(samples.Length, header.DataLength / 2); i++)
+                    samples[i] = br.ReadInt16() / 32768f;
+            }
+            WavUtils.Write16kMonoPcmWav(captionWav, samples);
+            byte[] captionOriginal = await File.ReadAllBytesAsync(captionWav);
+            using (var caption = new LiveCaptionService(new WhisperProcessRunner(Environment.ProcessPath!)))
+            {
+                var status = new MeetingAI.Core.Interfaces.RecordingStatusSnapshot { IsRecording = true, ElapsedSeconds = 10, ActiveFilePath = captionWav };
+                if (!caption.Start(model, new MeetingAI.Core.Models.AppSettings { SttLanguage = "en" }, () => status))
+                    throw new InvalidOperationException("Isolated caption did not start");
+                for (int i = 0; i < 120 && caption.Snapshot.State is not ("ready" or "error"); i++) await Task.Delay(250);
+                if (caption.Snapshot.State != "ready" || !caption.Snapshot.Text.Contains("project", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Isolated caption recognition failed: " + caption.Snapshot.Message);
+                await caption.Stop();
+                if (caption.Snapshot.State != "off" || !status.IsRecording)
+                    throw new InvalidOperationException("Stopping caption affected recorder");
+            }
+            byte[] captionAfter = await File.ReadAllBytesAsync(captionWav);
+            if (!captionOriginal.SequenceEqual(captionAfter)) throw new InvalidOperationException("Caption modified audio");
+            File.Delete(captionWav); File.Delete(captionNormalized);
+            await File.WriteAllTextAsync(Path.Combine(dir, "caption-worker-smoke.txt"), "PASS: actual isolated live caption worker, synthetic speech, stop without affecting recording, original audio unchanged.");
             await File.WriteAllTextAsync(Path.Combine(dir, "worker-smoke.txt"), "PASS: real desktop host, synthetic audio, invalid native model isolated, retry successful, transcript+summary and original audio verified; UI responsive.");
-            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap · history stale updated immediately · pending notes preserved · isolated native worker failure and successful retry" }));
+            await File.WriteAllTextAsync(Path.Combine(dir, "capture-status.json"), JsonSerializer.Serialize(new { status="PASS", actualWebView2=true, syntheticFixture=true, guideScreenshots=9, checks="First launch · image · next/back · skip persisted · reopen · Offline summary · speaker edit · review flag · stale summary · DOCX · theme · optional live captions · proactive assistant · STT action · disable/re-enable settings · voluntary source check · compact desktop studio · 840x620 window · collapsible processing settings · text-only route · stale badge and reading space · long meeting title width · status badge nowrap · history stale updated immediately · pending notes preserved · isolated native worker failure and successful retry · isolated live caption worker" }));
         }
         catch (Exception ex)
         {

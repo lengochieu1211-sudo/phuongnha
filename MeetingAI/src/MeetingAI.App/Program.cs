@@ -72,7 +72,8 @@ internal static class Program
         if (recovered > 0) AppLogger.Info($"Recovered {recovered} interrupted recording(s).");
         using var recorder = new WindowsAudioRecorder();
         var llmService = new LlmService();
-        var sttService = new SttService(localRunner: new WhisperProcessRunner(Environment.ProcessPath ?? throw new InvalidOperationException("Không xác định được EXE.")));
+        var whisperRunner = new WhisperProcessRunner(Environment.ProcessPath ?? throw new InvalidOperationException("Không xác định được EXE."));
+        var sttService = new SttService(localRunner: whisperRunner);
         var whisperManager = new LocalWhisperManager();
 
         MainForm? mainForm = null;
@@ -87,7 +88,7 @@ internal static class Program
             whisperManager,
             ResolveEmbeddedAsset,
             dialogBridge,
-            recoveredRecordingCount: recovered);
+            recoveredRecordingCount: recovered, captionRunner: whisperRunner);
 
         apiServer.Start();
         AppLogger.Info("Local server ready: " + apiServer.BaseUrl);

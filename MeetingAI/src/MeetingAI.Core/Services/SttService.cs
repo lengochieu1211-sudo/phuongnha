@@ -465,7 +465,7 @@ public sealed class SttService
                         StartSeconds = chunk.StartOffsetSeconds + start,
                         EndSeconds = chunk.StartOffsetSeconds + end,
                         Text = txt,
-                        NeedsReview = Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
+                        NeedsReview = seg.NeedsReview || Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
                     });
                     onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End)}");
                 }
@@ -477,7 +477,7 @@ public sealed class SttService
                 }
                 else
                 {
-                    var builder = factory!.CreateBuilder().WithThreads(threads);
+                    var builder = factory!.CreateBuilder().WithThreads(threads).WithProbabilities();
                     if (!string.IsNullOrWhiteSpace(settings.SttLanguage) &&
                         !string.Equals(settings.SttLanguage, "auto", StringComparison.OrdinalIgnoreCase))
                         builder.WithLanguage(settings.SttLanguage.Trim());
@@ -487,7 +487,7 @@ public sealed class SttService
                     using var processor = builder.Build();
                     await using var wavStream = File.OpenRead(recognitionPath);
                     await foreach (var seg in processor.ProcessAsync(wavStream, ct))
-                        AddSegment(new(seg.Start.TotalSeconds, seg.End.TotalSeconds, seg.Text ?? "", seg.Language ?? ""));
+                        AddSegment(new(seg.Start.TotalSeconds, seg.End.TotalSeconds, seg.Text ?? "", seg.Language ?? "", LiveCaptionService.IsSuspectSegment(seg.Text, seg.Probability, seg.NoSpeechProbability)));
                 }
                 ct.ThrowIfCancellationRequested();
                 segments.AddRange(chunkSegments);

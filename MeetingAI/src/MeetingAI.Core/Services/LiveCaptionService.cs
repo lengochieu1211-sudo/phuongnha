@@ -17,6 +17,8 @@ public sealed class LiveCaptionService : IDisposable
     private CancellationTokenSource? _cancel;
     private Task _worker = Task.CompletedTask;
     private LiveCaptionSnapshot _snapshot = new("off");
+    private readonly IWhisperChunkRunner? _localRunner;
+    public LiveCaptionService(IWhisperChunkRunner? localRunner = null) => _localRunner = localRunner;
 
     public LiveCaptionSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
 
@@ -67,7 +69,7 @@ public sealed class LiveCaptionService : IDisposable
                 throw new InvalidOperationException("Model chỉ hỗ trợ tiếng Anh. Hãy chọn model đa ngôn ngữ.");
             await LocalWhisperManager.VerifyOfficialModelAsync(model, ct: ct);
             ct.ThrowIfCancellationRequested();
-            using var factory = WhisperFactory.FromPath(model);
+            using var factory = _localRunner == null ? WhisperFactory.FromPath(model) : null;
             long cursor = 0;
             Publish(ct, new("waiting", Message: "Đang chờ đoạn âm thanh đầu tiên…"));
             while (!ct.IsCancellationRequested)
@@ -85,7 +87,9 @@ public sealed class LiveCaptionService : IDisposable
                         if (HasSignal(window.Pcm))
                         {
                             Publish(ct, new("processing", Message: "Đang nhận diện đoạn ngắn…"));
-                            string text = await RecognizeWindowAsync(factory, window, settings, ct);
+                            string text = _localRunner != null
+                                ? await RecognizeIsolatedAsync(_localRunner, model, window, settings, ct)
+                                : await RecognizeWindowAsync(factory!, window, settings, ct);
                             Publish(ct, new("ready", text,
                                 string.IsNullOrWhiteSpace(text) ? "Chưa nhận diện được lời nói rõ." :
                                 "Phụ đề tạm · Đoạn chưa chắc chắn cần nghe lại", window.StartSample / (double)SampleRate));
@@ -184,14 +188,41 @@ public sealed class LiveCaptionService : IDisposable
         value = value?.Trim();
         if (string.IsNullOrWhiteSpace(value) || value.Equals("[BLANK_AUDIO]", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("(BLANK_AUDIO)", StringComparison.OrdinalIgnoreCase)) return "";
+        return IsSuspectSegment(value, probability, noSpeech) ? "[Đoạn phụ đề chưa chắc chắn]" : value;
+    }
+
+    public static bool IsSuspectSegment(string? value, float probability, float noSpeech)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
         if (!float.IsFinite(probability) || probability < 0.30f ||
-            (float.IsFinite(noSpeech) && noSpeech >= 0.60f && probability < 0.65f))
-            return "[Đoạn phụ đề chưa chắc chắn]";
+            (float.IsFinite(noSpeech) && noSpeech >= 0.60f && probability < 0.65f)) return true;
         string normalized = value.Normalize(NormalizationForm.FormC).ToLowerInvariant();
         if ((normalized.Contains("subscribe") || normalized.Contains("đăng ký")) &&
             normalized.Contains("kênh") && (normalized.Contains("không bỏ lỡ") || normalized.Contains("video hấp dẫn")))
-            return "[Đoạn phụ đề chưa chắc chắn]";
-        return value;
+            return true;
+        return false;
+    }
+
+    private static async Task<string> RecognizeIsolatedAsync(IWhisperChunkRunner runner, string model, LiveAudioWindow window, AppSettings settings, CancellationToken ct)
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "MeetingAI_caption_" + Guid.NewGuid().ToString("N") + ".wav");
+        try
+        {
+            using (var wave = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                WriteWindowWav(wave, window.Pcm);
+            var result = await runner.RunAsync(new(model, temp, settings.SttLanguage, settings.SttInitialPrompt, 2, LiveCaption: true), ct);
+            return string.Join(" ", result.Select(x => x.Text));
+        }
+        finally { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
+    private static void WriteWindowWav(Stream wave, byte[] pcm)
+    {
+        using var bw = new BinaryWriter(wave, Encoding.ASCII, leaveOpen: true);
+        bw.Write(Encoding.ASCII.GetBytes("RIFF")); bw.Write(36 + pcm.Length);
+        bw.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); bw.Write(16); bw.Write((short)1); bw.Write((short)1);
+        bw.Write(SampleRate); bw.Write(SampleRate * 2); bw.Write((short)2); bw.Write((short)16);
+        bw.Write(Encoding.ASCII.GetBytes("data")); bw.Write(pcm.Length); bw.Write(pcm);
     }
 
     public static async Task<string> RecognizeWindowAsync(WhisperFactory factory, LiveAudioWindow window, AppSettings settings, CancellationToken ct)
@@ -199,13 +230,7 @@ public sealed class LiveCaptionService : IDisposable
         if (!HasSignal(window.Pcm)) return "";
         byte[] pcm = PrepareCaptionPcm(window.Pcm);
         using var wave = new MemoryStream(pcm.Length + 44);
-        using (var bw = new BinaryWriter(wave, Encoding.ASCII, leaveOpen: true))
-        {
-            bw.Write(Encoding.ASCII.GetBytes("RIFF")); bw.Write(36 + pcm.Length);
-            bw.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); bw.Write(16); bw.Write((short)1); bw.Write((short)1);
-            bw.Write(SampleRate); bw.Write(SampleRate * 2); bw.Write((short)2); bw.Write((short)16);
-            bw.Write(Encoding.ASCII.GetBytes("data")); bw.Write(pcm.Length); bw.Write(pcm);
-        }
+        WriteWindowWav(wave, pcm);
         wave.Position = 0;
         var builder = factory.CreateBuilder().WithThreads(Math.Clamp(Environment.ProcessorCount - 1, 1, 2))
             .WithNoContext().WithProbabilities().WithNoSpeechThreshold(0.5f);
