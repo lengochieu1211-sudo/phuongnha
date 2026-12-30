@@ -61,8 +61,13 @@ internal static class NativeSmoke
             window.SmokeReturnMeeting();
             Check(window.SmokeMeetingVisible,"Return to selected meeting failed");
             checks.Add("Studio / selected meeting navigation preserves imported record");
-            var jobResponse=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{meeting.Id}/pipeline",new{provider="OfflineBuiltIn",sttProvider="LocalWhisper",sttLanguage="en",templateId="phanvu"}));
-            var job=MainWindow.Read<JobStatus>(jobResponse.GetProperty("job"));
+            settings.Update(s=>s.LocalWhisperModelPath=Path.Combine(root,"missing-model.bin"));
+            Check(await window.SmokeClickPipeline()==null&&window.SmokeAnalysisMessage.Contains("Không tìm thấy model Whisper"),"Missing model: analysis button failed silently");
+            Check(!api.HasNativeJobs,"Missing model started a job");
+            settings.Update(s=>{s.LocalWhisperModelPath=model;s.DefaultTemplateId="phanvu";});
+            checks.Add("Real analysis button explains missing model, does not start job");
+            var job=await window.SmokeClickPipeline()??throw new InvalidOperationException("Real WPF analysis click did not start a job: "+window.SmokeAnalysisMessage);
+            checks.Add("Real WPF analysis click starts local worker pipeline");
             var same=await Task.Run(()=>api.InvokeNativeAsync("GET",$"/api/meetings/{meeting.Id}/active-job"));
             if(same.GetProperty("active").GetBoolean())Check(MainWindow.Read<JobStatus>(same.GetProperty("job")).JobId==job.JobId,"Wrong active job");
             var timer=Stopwatch.StartNew();
@@ -109,10 +114,18 @@ internal static class NativeSmoke
                 if(fmt is "docx" or "xlsx"){using var zip=System.IO.Compression.ZipFile.OpenRead(path);Check(zip.Entries.Count>2,"Invalid Office export");}
             }
             checks.Add("Native export-save Word, Excel, SRT, Markdown");
-            var text=await api.InvokeNativeAsync("POST","/api/meetings/create-text",new{title="Cuộc họp mẫu",transcript="Chúng ta thống nhất hoàn thành công việc vào thứ Sáu. Anh Nam gửi báo cáo ngày mai."});
+            var text=await api.InvokeNativeAsync("POST","/api/meetings/create-text",new{title="Cuộc họp mẫu",transcript="Chúng ta thống nhất hoàn thành công việc vào thứ Sáu.\nAnh Nam gửi báo cáo ngày mai."});
             var tm=MainWindow.Read<MeetingRecord>(text.GetProperty("meeting"));
             await api.InvokeNativeAsync("PUT",$"/api/meetings/{tm.Id}",new{notes="Kiểm tra bản nháp",expectedFullTranscript=tm.FullTranscript});
             Check(repo.GetById(tm.Id)?.Notes=="Kiểm tra bản nháp","Native text edit failed");checks.Add("Paste transcript and persist notes");
+            await window.SmokeRefresh(tm.Id);
+            var textJob=await window.SmokeClickPipeline()??throw new InvalidOperationException("Text-only analysis did not start: "+window.SmokeAnalysisMessage);
+            var textTimer=Stopwatch.StartNew();
+            while(textJob.State=="running"&&textTimer.Elapsed<TimeSpan.FromSeconds(30)){
+                await Task.Delay(150);textJob=MainWindow.Read<JobStatus>((await api.InvokeNativeAsync("GET",$"/api/jobs/{textJob.JobId}")).GetProperty("job"));
+            }
+            Check(textJob.State=="completed"&&textJob.Type=="summarize"&&!string.IsNullOrWhiteSpace(repo.GetById(tm.Id)?.SummaryMarkdown),"Text-only analysis failed: "+textJob.Error);
+            checks.Add("Text-only multiline transcript uses real analysis button without STT");
             await window.SmokeRefresh(tm.Id);
             await Capture(window,Path.Combine(dir,"04-native-text.png"));
             // Exercise the real settings window, draft/close vs explicit save.

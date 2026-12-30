@@ -209,7 +209,8 @@ public partial class MainWindow : Window
             if(ReferenceEquals(_historyScan,cts)){_historyScan=null;_historyPending=false;UpdateControls();}
         }
     }
-    private bool HasEdits => _selected != null && (MeetingTitle.Text != _selected.Title || TranscriptText.Text != _selected.FullTranscript || SummaryText.Text != _selected.SummaryMarkdown || NotesText.Text != _selected.Notes);
+    private static bool SameText(string? a,string? b)=>string.Equals((a??"").Replace("\r\n","\n").Replace("\r","\n"),(b??"").Replace("\r\n","\n").Replace("\r","\n"),StringComparison.Ordinal);
+    private bool HasEdits => _selected != null && (!SameText(MeetingTitle.Text,_selected.Title) || !SameText(TranscriptText.Text,_selected.FullTranscript) || !SameText(SummaryText.Text,_selected.SummaryMarkdown) || !SameText(NotesText.Text,_selected.Notes));
     private bool DiscardEdits() => !HasEdits || MessageBox.Show(this,"Bỏ các chỉnh sửa chưa lưu?","MeetingAI",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     private void SearchChanged(object sender,TextChangedEventArgs e)
     {
@@ -336,7 +337,8 @@ public partial class MainWindow : Window
         OfflineButton.IsEnabled=hasMeeting&&!capture&&available&&(hasAudio||!string.IsNullOrWhiteSpace(TranscriptText.Text));
         ImportButton.IsEnabled=PasteButton.IsEnabled=Dropzone.IsEnabled=!capture&&available;AutoProcess.IsEnabled=!capture&&available;
         Search.IsEnabled=!_busy&&!_closeInProgress&&!processing&&!capture;History.IsEnabled=available&&!capture;
-        PipelineButton.IsEnabled=TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
+        PipelineButton.IsEnabled=(hasAudio||hasMeeting&&string.IsNullOrWhiteSpace(_selected?.AudioFilePath)&&!string.IsNullOrWhiteSpace(TranscriptText.Text))&&!capture&&available;
+        TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
         RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=SaveTranscript.IsEnabled=SaveNotes.IsEnabled=ReviewSpeaker.IsEnabled=EditTranscript.IsEnabled=hasMeeting&&available&&!capture;MeetingTitle.IsReadOnly=!hasMeeting||!available||capture;
         PlayButton.IsEnabled=PauseAudioButton.IsEnabled=StopAudioButton.IsEnabled=hasAudio&&!capture&&available;
@@ -415,12 +417,18 @@ public partial class MainWindow : Window
         if(d.ShowDialog()!=true)return;
         await Run(async()=>{var r=await Cmd("POST","/api/meetings/create-text",new{title=d.MeetingName,transcript=d.Transcript});await RefreshHistoryAsync(Read<MeetingRecord>(r.GetProperty("meeting")).Id);ContentTabs.SelectedIndex=1;});
     }
+    private void ProcessingBlocked(string message)
+    {
+        StatusText.Text=message;JobState.Text=message;
+        AppLogger.Warn("Native analysis blocked: "+message);
+    }
     private async Task StartJob(string action,bool offline=false)
     {
-        if(_selected==null){StatusText.Text="Chọn cuộc họp trước.";return;}
-        if(HasEdits){StatusText.Text="Lưu nội dung trước khi xử lý.";return;}
-        if(_recording.IsRecording||_recording.HasPendingSave||_recording.HasRecordingFault){StatusText.Text="Dừng và lưu bản ghi trước khi phân tích.";return;}
-        if(_command.HasNativeJobs){StatusText.Text="Chờ tác vụ AI hiện tại kết thúc.";return;}
+        if(_selected==null){ProcessingBlocked("Chọn cuộc họp trước.");return;}
+        if(HasEdits){ProcessingBlocked("Lưu nội dung trước khi xử lý.");return;}
+        if(_recording.IsRecording||_recording.HasPendingSave||_recording.HasRecordingFault){ProcessingBlocked("Dừng và lưu bản ghi trước khi phân tích.");return;}
+        if(_command.HasNativeJobs){ProcessingBlocked("Chờ tác vụ AI hiện tại kết thúc.");return;}
+        if(action=="pipeline"&&string.IsNullOrWhiteSpace(_selected.AudioFilePath)&&!string.IsNullOrWhiteSpace(TranscriptText.Text))action="summarize";
         var provider=offline?LlmProviderType.OfflineBuiltIn:SummaryProvider.SelectedValue is LlmProviderType p?p:LlmProviderType.OfflineBuiltIn;
         SttProviderType? speech=offline?SttProviderType.LocalWhisper:SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Id:null;
         var actual= speech??LocalWebApiServer.ResolveSpeechProvider(provider,_store.GetSnapshot().ActiveSttProvider);
@@ -429,8 +437,13 @@ public partial class MainWindow : Window
         bool sendsText=action!="transcribe"&&provider!=LlmProviderType.OfflineBuiltIn;
         if((sendsAudio||sendsText)&&MessageBox.Show(this,$"Sử dụng nhà cung cấp đã chọn ({(sendsAudio?"âm thanh ":"")}{(sendsText?"văn bản":"")}). Tiếp tục?","Xác nhận xử lý",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         var s=_store.GetSnapshot();
-        if(willTranscribe&&actual==SttProviderType.LocalWhisper&&!string.IsNullOrWhiteSpace(s.LocalWhisperModelPath)&&!File.Exists(s.LocalWhisperModelPath))
-        {StatusText.Text="Không tìm thấy model Whisper đã chọn. Chọn lại trong Cài đặt.";return;}
+        if(willTranscribe&&actual==SttProviderType.LocalWhisper)
+        {
+            if(!string.IsNullOrWhiteSpace(s.LocalWhisperModelPath)&&!File.Exists(s.LocalWhisperModelPath))
+            {ProcessingBlocked("Không tìm thấy model Whisper đã chọn. Vào Cài đặt → STT & Whisper để chọn lại và Lưu.");return;}
+            if(string.IsNullOrWhiteSpace(_whisper.ResolveInstalledModel(s.LocalWhisperModelPath)))
+            {ProcessingBlocked("Chưa có model Whisper Offline. Vào Cài đặt → STT & Whisper để tải/chọn model và Lưu.");return;}
+        }
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel),sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;UpdateControls();
     }
@@ -445,9 +458,9 @@ public partial class MainWindow : Window
         if(_selected==null)return;
         if(string.IsNullOrWhiteSpace(MeetingTitle.Text)){StatusText.Text="Tên cuộc họp không được để trống.";return;}
         var old=_selected;
-        var summaryChanged=SummaryText.Text!=old.SummaryMarkdown;
+        var summaryChanged=!SameText(SummaryText.Text,old.SummaryMarkdown);
         bool confirm=summaryChanged&&MessageBox.Show(this,"Đã kiểm tra và xác nhận bản tóm tắt mới?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes;
-        var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new {title=MeetingTitle.Text.Trim()==old.Title?null:MeetingTitle.Text.Trim(),fullTranscript=TranscriptText.Text==old.FullTranscript?null:TranscriptText.Text,summaryMarkdown=summaryChanged?SummaryText.Text:null,notes=NotesText.Text,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=confirm});
+        var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new {title=MeetingTitle.Text.Trim()==old.Title?null:MeetingTitle.Text.Trim(),fullTranscript=SameText(TranscriptText.Text,old.FullTranscript)?null:TranscriptText.Text,summaryMarkdown=summaryChanged?SummaryText.Text:null,notes=NotesText.Text,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=confirm});
         ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));await RefreshHistoryAsync(old.Id);StatusText.Text="Đã lưu.";
     });
     private async void RenameMeeting(object sender,RoutedEventArgs e)
@@ -619,6 +632,17 @@ public partial class MainWindow : Window
     }
     internal Task SmokeRefresh(string id)=>RefreshHistoryAsync(id);
 #if MEETINGAI_NATIVE_CI
+    internal async Task<JobStatus?> SmokeClickPipeline()
+    {
+        LoadSettings();UpdateControls();
+        if(!PipelineButton.IsEnabled||!PipelineButton.IsVisible)throw new InvalidOperationException("Analysis button is not enabled/visible.");
+        PipelineButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var deadline=DateTime.UtcNow.AddSeconds(20);
+        while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
+        if(_busy)throw new TimeoutException("Analysis button did not return.");
+        return _job;
+    }
+    internal string SmokeAnalysisMessage=>JobState.Text;
     internal async Task<bool> SmokeTitleSave(string title)
     {
         if(_selected==null)return false;
