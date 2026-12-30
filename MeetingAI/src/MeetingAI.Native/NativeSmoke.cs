@@ -33,6 +33,7 @@ internal static class NativeSmoke
         {
             Check(api.Port==0,"Native allocated a TCP port");checks.Add("No TCP port; in-process commands");
             Check(window.SmokeNativeChrome(),"Native system title bar/minimize/maximize style missing");
+            Check(window.SmokeBuildLabel,"Sidebar/displayed version differs from compiled build");checks.Add("Sidebar shows actual compiled version");
             checks.Add("Win32 native title bar, system close, minimize, maximize and resize styles");
             await Capture(window,Path.Combine(dir,"01-native-home.png"));
             Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Old-style studio must be default, ready; no auto-record");
@@ -89,6 +90,8 @@ internal static class NativeSmoke
             Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input))),"Source modified");
             Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(done.AudioFilePath!))),"Owned audio modified");
             checks.Add("Isolated real Whisper worker + offline summary; source SHA unchanged");
+            Check(await window.SmokeAwaitAnalysisIdle(),"Analysis controls or prior model warning stayed stale after completion");
+            checks.Add("Completed UI clears busy button and prior missing-model status");
             await window.SmokeRefresh(done.Id);
             await Capture(window,Path.Combine(dir,"03-native-summary.png"));
             Check(window.SmokePreviewHeight>=120,"Summary reading area is too small: "+window.SmokePreviewHeight);
@@ -133,6 +136,7 @@ internal static class NativeSmoke
             }
             Check(textJob.State=="completed"&&textJob.Type=="summarize"&&!string.IsNullOrWhiteSpace(repo.GetById(tm.Id)?.SummaryMarkdown),"Text-only analysis failed: "+textJob.Error);
             checks.Add("Text-only multiline transcript uses real analysis button without STT");
+            Check(await window.SmokeAwaitAnalysisIdle(),"Text analysis controls stayed busy after completion");
             await window.SmokeRefresh(tm.Id);
             await Capture(window,Path.Combine(dir,"04-native-text.png"));
             // Exercise the real settings window, draft/close vs explicit save.

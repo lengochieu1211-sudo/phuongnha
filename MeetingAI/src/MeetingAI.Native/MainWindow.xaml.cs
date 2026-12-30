@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     {
         _command = command; _store = store; _repo = repo; _whisper = whisper; _root = root;
         InitializeComponent();
+        VersionLabel.Text="v"+Program.BuildInfo.Split('·')[0].Trim()+" · Native";
         PreviewKeyDown+=SaveShortcut;
         Mode.ItemsSource = new[] { new Choice<RecordingMode>(RecordingMode.Both,"Loa + Micro"), new Choice<RecordingMode>(RecordingMode.SystemOnly,"Chỉ loa"), new Choice<RecordingMode>(RecordingMode.MicOnly,"Chỉ micro") };
         SpeechProvider.ItemsSource = new[] { new Choice<SttProviderType?>(null,"STT: Tự động"), new Choice<SttProviderType?>(SttProviderType.LocalWhisper,"Whisper offline"), new Choice<SttProviderType?>(SttProviderType.GeminiAudio,"Gemini Audio"), new Choice<SttProviderType?>(SttProviderType.OpenAIWhisper,"OpenAI STT"),new Choice<SttProviderType?>(SttProviderType.GroqWhisper,"Groq STT"),new Choice<SttProviderType?>(SttProviderType.CustomOpenAIWhisper,"Custom STT") };
@@ -445,7 +446,7 @@ public partial class MainWindow : Window
             {ProcessingBlocked("Chưa có model Whisper Offline. Vào Cài đặt → STT & Whisper để tải/chọn model và Lưu.");return;}
         }
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel),sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
-        _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;UpdateControls();
+        _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
     }
     private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));
     private async void OfflinePipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob(string.IsNullOrWhiteSpace(TranscriptText.Text)?"pipeline":"summarize",true));
@@ -643,6 +644,13 @@ public partial class MainWindow : Window
         return _job;
     }
     internal string SmokeAnalysisMessage=>JobState.Text;
+    internal bool SmokeBuildLabel=>VersionLabel.Text=="v"+Program.BuildInfo.Split('·')[0].Trim()+" · Native";
+    internal async Task<bool> SmokeAwaitAnalysisIdle()
+    {
+        var deadline=DateTime.UtcNow.AddSeconds(10);
+        while((_busy||_polling||_historyPending||_job?.State=="running"||_command.HasNativeJobs)&&DateTime.UtcNow<deadline)await Task.Delay(100);
+        return !_busy&&!_polling&&!_historyPending&&_job?.State!="running"&&!_command.HasNativeJobs&&PipelineButton.IsEnabled&&CancelButton.Visibility==Visibility.Collapsed&&!StatusText.Text.Contains("Không tìm thấy model Whisper");
+    }
     internal async Task<bool> SmokeTitleSave(string title)
     {
         if(_selected==null)return false;
