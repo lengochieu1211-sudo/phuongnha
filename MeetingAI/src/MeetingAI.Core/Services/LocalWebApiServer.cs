@@ -1472,6 +1472,42 @@ public sealed class LocalWebApiServer : IDisposable
         }
     }
 
+    // Native UI polling must not deserialize and serialize the entire meeting (hours of
+    // transcript/segments). No HTTP endpoint or mutable job reference is exposed here.
+    public JobStatus? GetNativeJobStatus(string jobId)
+    {
+        if (!_inProcessOnly) throw new InvalidOperationException("Native host required.");
+        if (!_jobs.TryGetValue(jobId, out var j)) return null;
+        var state = _activeJobByMeeting.ContainsKey(j.MeetingId) ? "running" : j.State;
+        return new JobStatus { JobId=j.JobId, MeetingId=j.MeetingId, Type=j.Type,
+            State=state, Message=j.Message, Error=j.Error };
+    }
+
+    public bool HasNativeJobs
+    {
+        get
+        {
+            if (!_inProcessOnly) throw new InvalidOperationException("Native host required.");
+            return !_activeJobByMeeting.IsEmpty;
+        }
+    }
+
+    // Cancel every job, including jobs not displayed in the current meeting.
+    // Do not exit while a worker is still committing a checkpoint or history.
+    public async Task<bool> DrainNativeJobsAsync(TimeSpan timeout)
+    {
+        if (!_inProcessOnly) throw new InvalidOperationException("Native host required.");
+        var deadline=System.Diagnostics.Stopwatch.StartNew();
+        while (!_activeJobByMeeting.IsEmpty)
+        {
+            foreach(var cts in _jobTokens.Values)
+                try { cts.Cancel(); } catch(ObjectDisposedException) { }
+            if(deadline.Elapsed>=timeout) return false;
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+        return true;
+    }
+
     private void RequireJobUpdate(string meetingId, Action<MeetingRecord> update)
     {
         if (_repo.Update(meetingId, update) == null)

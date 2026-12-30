@@ -9,7 +9,7 @@
   <SolidColorBrush x:Key="Muted" Color="#AABBD2"/><SolidColorBrush x:Key="BorderColor" Color="#40536C"/>
   <SolidColorBrush x:Key="Blue" Color="#2477C9"/>
   <Style TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
-  <Style TargetType="Button"><Setter Property="Padding" Value="13,8"/><Setter Property="Margin" Value="0,0,7,6"/><Setter Property="MinHeight" Value="32"/><Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="Background" Value="{DynamicResource Input}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value=".8"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+  <Style TargetType="Button"><Setter Property="Padding" Value="10,5"/><Setter Property="Margin" Value="0,0,6,4"/><Setter Property="MinHeight" Value="29"/><Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="Background" Value="{DynamicResource Input}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value=".8"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="TextBox"><Setter Property="Background" Value="{DynamicResource Input}"/><Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/><Setter Property="Padding" Value="8,6"/><Setter Property="CaretBrush" Value="{DynamicResource TextColor}"/></Style>
   
   <Style TargetType="ComboBoxItem">
@@ -20,7 +20,7 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="ComboBox">
-   <Setter Property="Margin" Value="0,0,8,4"/><Setter Property="MinHeight" Value="32"/><Setter Property="Padding" Value="9,5"/>
+   <Setter Property="Margin" Value="0,0,8,4"/><Setter Property="MinHeight" Value="29"/><Setter Property="Padding" Value="9,5"/>
    <Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="Background" Value="{DynamicResource Input}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
     <Grid>
@@ -41,30 +41,30 @@
 
   <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,0,12,6"/></Style>
   <Style TargetType="ListBox"><Setter Property="Background" Value="{DynamicResource Panel}"/><Setter Property="Foreground" Value="{DynamicResource TextColor}"/><Setter Property="BorderThickness" Value="0"/></Style>
-  <Style TargetType="ListBoxItem"><Setter Property="Padding" Value="8"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+  <Style TargetType="ListBoxItem"><Setter Property="Padding" Value="8"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="row" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource Input}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource BorderColor}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="TabItem">
-  <Setter Property="Padding" Value="13,8"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+  <Setter Property="Padding" Value="10,5"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
    <Border x:Name="tab" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}"><ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/></Border>
    <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="tab" Property="BorderBrush" Value="{DynamicResource Blue}"/><Setter TargetName="tab" Property="BorderThickness" Value="0,0,0,3"/><Setter Property="Foreground" Value="{DynamicResource TextColor}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tab" Property="Background" Value="{DynamicResource Input}"/></Trigger></ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  </Window.Resources>
- <Grid Margin="16">
+ <Grid Margin="12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="True">
+  <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="True">
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
     <Button Content="☼ Giao diện" Click="ToggleTheme"/><Button Content="Hướng dẫn" Click="ShowGuide"/><Button Content="⚙ Cài đặt" Click="OpenSettings"/>
    </StackPanel>
-   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
+   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.3" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
   </DockPanel>
   <Grid Grid.Row="1">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="275"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Border Background="{DynamicResource Panel}" CornerRadius="9" Padding="13">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
       <Button Content="● Ghi âm cuộc họp mới" Background="#2477C9" Foreground="White" Click="StartRecording" x:Name="StartButton"/>
-      <WrapPanel><Button Content="Nhập ghi âm" Click="ImportAudio"/><Button Content="Dán văn bản" Click="CreateText"/></WrapPanel>
+      <WrapPanel><Button x:Name="ImportButton" Content="Nhập ghi âm" Click="ImportAudio"/><Button x:Name="PasteButton" Content="Dán văn bản" Click="CreateText"/></WrapPanel>
       <TextBlock Text="LỊCH SỬ CUỘC HỌP" FontWeight="SemiBold" Margin="0,17,0,8"/>
       <TextBox x:Name="Search" ToolTip="Tìm nội dung cuộc họp" TextChanged="SearchChanged" Margin="0,0,0,8"/>
      </StackPanel>
@@ -78,28 +78,31 @@
     <Border Background="{DynamicResource Panel}" CornerRadius="9" Padding="11" Margin="0,0,0,9">
      <StackPanel>
       <DockPanel><TextBlock DockPanel.Dock="Right" x:Name="Elapsed" Text="00:00" FontSize="25" FontWeight="Bold" Foreground="#58ABFF"/><StackPanel><TextBlock Text="Phòng ghi âm" FontSize="19" FontWeight="SemiBold"/><TextBlock x:Name="RecordingState" Text="Sẵn sàng" Foreground="{DynamicResource Muted}"/></StackPanel></DockPanel>
-      <WrapPanel Margin="0,7,0,3"><ComboBox Width="150" x:Name="Mode"/><ComboBox Width="205" x:Name="OutputDevice" DisplayMemberPath="Name" SelectedValuePath="Id"/><ComboBox Width="205" x:Name="InputDevice" DisplayMemberPath="Name" SelectedValuePath="Id"/><Button Content="Làm mới" Click="RefreshDevices"/></WrapPanel>
       <WrapPanel><Button x:Name="CheckButton" Content="Kiểm tra âm thanh (20s)" Click="AudioCheck"/><Button x:Name="PauseButton" Content="Tạm dừng" Click="PauseResume"/><Button x:Name="StopButton" Content="Dừng &amp; lưu" Background="#8C363A" Foreground="White" Click="StopRecording"/><CheckBox x:Name="CaptionToggle" Content="Phụ đề trực tiếp" Checked="CaptionChanged" Unchecked="CaptionChanged"/></WrapPanel>
+      <Expander x:Name="RecorderExpander" Header="Thiết bị &amp; kiểm tra âm thanh" IsExpanded="True" Foreground="{DynamicResource TextColor}"><StackPanel>
+      <WrapPanel Margin="0,4,0,2"><ComboBox Width="150" x:Name="Mode"/><ComboBox Width="205" x:Name="OutputDevice" DisplayMemberPath="Name" SelectedValuePath="Id"/><ComboBox Width="205" x:Name="InputDevice" DisplayMemberPath="Name" SelectedValuePath="Id"/><Button x:Name="RefreshDeviceButton" Content="Làm mới" Click="RefreshDevices"/></WrapPanel>
+
       <Grid Margin="0,2,0,2"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <TextBlock Text="Loa" Margin="0,0,7,0"/><ProgressBar x:Name="SpeakerLevel" Grid.Column="1" Height="8" Maximum="1" Foreground="#52C3A0" Margin="0,0,15,0"/><TextBlock Grid.Column="2" Text="Micro" Margin="0,0,7,0"/><ProgressBar x:Name="MicLevel" Grid.Column="3" Height="8" Maximum="1" Foreground="#58ABFF"/></Grid>
       <TextBlock x:Name="CaptionText" Foreground="{DynamicResource Muted}" MaxHeight="55" Margin="0,4,0,0"/>
+      </StackPanel></Expander>
      </StackPanel>
     </Border>
     <Border Grid.Row="1" Background="{DynamicResource Panel}" CornerRadius="9" Padding="11" Margin="0,0,0,9">
      <StackPanel>
       <TextBlock x:Name="MeetingTitle" Text="Chọn hoặc tạo cuộc họp" FontSize="18" FontWeight="SemiBold"/>
-      <TextBlock x:Name="MeetingMeta" Foreground="{DynamicResource Muted}" Margin="0,3,0,8"/>
+      <TextBlock x:Name="MeetingMeta" Foreground="{DynamicResource Muted}" Margin="0,2,0,4"/>
       <WrapPanel><ComboBox x:Name="SpeechProvider" Width="145"/><ComboBox x:Name="LanguagePicker" Width="122"/><ComboBox x:Name="SummaryProvider" Width="150"/><ComboBox x:Name="TemplatePicker" Width="185"/></WrapPanel>
-      <WrapPanel><Button Content="Xử lý &amp; tóm tắt" Background="#2477C9" Foreground="White" Click="Pipeline"/><Button Content="Chuyển lời thoại" Click="Transcribe"/><Button Content="Tóm tắt" Click="Summarize"/><Button Content="Dừng xử lý" Click="CancelJob" x:Name="CancelButton"/><Button Content="Đổi tên" Click="RenameMeeting"/><Button Content="Xóa" Click="DeleteMeeting"/></WrapPanel>
+      <WrapPanel><Button x:Name="PipelineButton" Content="Xử lý &amp; tóm tắt" Background="#2477C9" Foreground="White" Click="Pipeline"/><Button x:Name="TranscribeButton" Content="Chuyển lời thoại" Click="Transcribe"/><Button x:Name="SummarizeButton" Content="Tóm tắt" Click="Summarize"/><Button Content="Dừng xử lý" Click="CancelJob" x:Name="CancelButton"/><Button x:Name="RenameButton" Content="Đổi tên" Click="RenameMeeting"/><Button x:Name="DeleteButton" Content="Xóa" Click="DeleteMeeting"/></WrapPanel>
       <TextBlock x:Name="JobState" Foreground="{DynamicResource Muted}"/>
      </StackPanel>
     </Border>
     <Border Grid.Row="2" Background="{DynamicResource Panel}" CornerRadius="9" Padding="10">
      <DockPanel>
-      <WrapPanel DockPanel.Dock="Top"><Button Content="▶ Nghe" Click="PlayAudio"/><Button Content="Tạm dừng nghe" Click="PauseAudio"/><Button Content="■ Dừng nghe" Click="StopAudio"/>
-       <ComboBox x:Name="ExportFormat" Width="120"/><Button Content="Xuất file" Click="ExportMeeting"/><Button Content="In PDF" Click="PrintPdf"/><Button Content="Lưu nội dung" Click="SaveEdits"/><Button Content="Sao chép" Click="CopyCurrent"/></WrapPanel>
+      <WrapPanel DockPanel.Dock="Top"><Button x:Name="PlayButton" Content="▶ Nghe" Click="PlayAudio"/><Button Content="Tạm dừng nghe" Click="PauseAudio"/><Button Content="■ Dừng nghe" Click="StopAudio"/>
+       <ComboBox x:Name="ExportFormat" Width="120"/><Button x:Name="ExportButton" Content="Xuất file" Click="ExportMeeting"/><Button x:Name="PrintButton" Content="In PDF" Click="PrintPdf"/><Button x:Name="SaveButton" Content="Lưu nội dung" Click="SaveEdits"/><Button Content="Sao chép" Click="CopyCurrent"/></WrapPanel>
       <TabControl x:Name="ContentTabs" Background="{DynamicResource Input}" BorderBrush="{DynamicResource BorderColor}">
-       <TabItem Header="Biên bản"><TextBox x:Name="SummaryText" TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" BorderThickness="0"/></TabItem>
+       <TabItem Header="Biên bản"><DockPanel><CheckBox x:Name="EditSummary" Content="Chỉnh sửa biên bản" DockPanel.Dock="Top" Margin="8,5" Checked="SummaryModeChanged" Unchecked="SummaryModeChanged"/><Grid><FlowDocumentScrollViewer x:Name="SummaryPreview" VerticalScrollBarVisibility="Auto" IsToolBarVisible="False" Background="{DynamicResource Input}" Foreground="{DynamicResource TextColor}"/><TextBox x:Name="SummaryText" Visibility="Collapsed" TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" BorderThickness="0"/></Grid></DockPanel></TabItem>
        <TabItem Header="Lời thoại"><TextBox x:Name="TranscriptText" TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" BorderThickness="0"/></TabItem>
        <TabItem Header="Đoạn cần kiểm tra"><DockPanel><WrapPanel DockPanel.Dock="Bottom" Margin="4"><Button Content="Nghe từ đoạn" Click="PlaySegment"/><Button Content="Sửa người nói / kiểm tra" Click="ReviewSegment"/></WrapPanel><ListBox x:Name="Segments" DisplayMemberPath="Label"/></DockPanel></TabItem>
        <TabItem Header="Hỏi đáp"><DockPanel><StackPanel DockPanel.Dock="Bottom"><TextBox x:Name="Question" Margin="4" ToolTip="Hỏi nội dung cuộc họp"/><WrapPanel><Button Content="Gửi" Click="SendQuestion"/><Button Content="Xóa hỏi đáp" Click="ClearChat"/></WrapPanel></StackPanel><TextBox x:Name="ChatText" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto"/></DockPanel></TabItem>

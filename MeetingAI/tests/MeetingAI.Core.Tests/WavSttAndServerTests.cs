@@ -216,6 +216,41 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task NativeDrainCancelsAllJobsAndPreservesOldSummary()
+    {
+        var store=new SettingsStore(_tempRoot,true);
+        store.Update(s=>s.GetProviderConfig(LlmProviderType.OpenAI).ApiKey="synthetic-test");
+        var repo=new MeetingRepository(_tempRoot,true);
+        var a=repo.Save(new MeetingRecord{FullTranscript="Meeting A",SummaryMarkdown="Old A",Status=MeetingStatus.Completed});
+        var b=repo.Save(new MeetingRecord{FullTranscript="Meeting B",SummaryMarkdown="Old B",Status=MeetingStatus.Completed});
+        using var recorder=new DummyRecorder();
+        using var handler=new BlockingHttpHandler();
+        using var http=new HttpClient(handler);
+        using var native=new LocalWebApiServer(store,repo,recorder,new LlmService(http),new SttService(),new LocalWhisperManager(_tempRoot),_=>null,inProcessOnly:true);
+        async Task<string> Start(string id)
+        {
+            var r=await native.InvokeNativeAsync("POST",$"/api/meetings/{id}/summarize",new{provider="OpenAI"});
+            return r.GetProperty("job").GetProperty("jobId").GetString()!;
+        }
+        var ja=await Start(a.Id);
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var jb=await Start(b.Id);
+        Assert.True(native.HasNativeJobs);
+        var lean=native.GetNativeJobStatus(ja)!;
+        Assert.Equal("running",lean.State);
+        lean.State="fake";
+        Assert.Equal("running",native.GetNativeJobStatus(ja)!.State);
+        Assert.True(await native.DrainNativeJobsAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(native.HasNativeJobs);
+        Assert.Equal("cancelled",native.GetNativeJobStatus(ja)!.State);
+        Assert.Equal("cancelled",native.GetNativeJobStatus(jb)!.State);
+        Assert.Equal("Old A",repo.GetById(a.Id)!.SummaryMarkdown);
+        Assert.Equal("Old B",repo.GetById(b.Id)!.SummaryMarkdown);
+        Assert.Equal(MeetingStatus.Completed,repo.GetById(a.Id)!.Status);
+        Assert.Equal(MeetingStatus.Completed,repo.GetById(b.Id)!.Status);
+    }
+
+    [Fact]
     public void PortableProfile_RelocatesOwnedRecordingsAndLocalModel()
     {
         var old=Path.Combine(_tempRoot,"before");var next=Path.Combine(_tempRoot,"after");

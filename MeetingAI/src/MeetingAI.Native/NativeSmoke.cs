@@ -61,6 +61,15 @@ internal static class NativeSmoke
             checks.Add("Isolated real Whisper worker + offline summary; source SHA unchanged");
             window.SmokeRefresh(done.Id);
             await Capture(window,Path.Combine(dir,"03-native-summary.png"));
+            Check(window.SmokePreviewHeight>=120,"Summary reading area is too small: "+window.SmokePreviewHeight);
+            window.SmokeSetEdit(true);
+            Check(window.SmokeEditVisible&&window.SmokeSummary==done.SummaryMarkdown,"Summary editor changed original Markdown");
+            window.SmokeSetEdit(false);
+            window.Width=850;window.Height=600;
+            await Capture(window,Path.Combine(dir,"05-native-compact.png"));
+            Check(window.SmokePreviewHeight>=65,"Compact summary reading area unavailable: "+window.SmokePreviewHeight);
+            checks.Add("Native preview/edit preserves Markdown; 850 × 600 layout");
+            window.Width=1220;window.Height=780;
             foreach(var fmt in new[]{"docx","xlsx","srt","md"})
             {
                 var output=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{done.Id}/export-save",new{format=fmt}));
