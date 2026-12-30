@@ -84,6 +84,17 @@ internal static class NativeSmoke
             Check(window.SmokePreviewHeight>=65,"Compact summary reading area unavailable: "+window.SmokePreviewHeight);
             checks.Add("Native preview/edit preserves Markdown; 850 × 600 layout");
             window.Width=1220;window.Height=780;
+            Check(window.SmokeTranscriptTimeline(),"Timeline or editable transcript mode missing");
+            await Capture(window,Path.Combine(dir,"08-native-transcript.png"));
+            checks.Add("Transcript timeline and explicit edit mode in same tab");
+            Check(await window.SmokeTitleSave("CI cuộc họp kiểm thử"),"Inline title was not saved");
+            Check(repo.GetById(done.Id)?.Title=="CI cuộc họp kiểm thử","Inline title persistence mismatch");
+            checks.Add("Inline title saved without rewriting transcript");
+            Check(window.SmokeAssistant(),"Assistant popover did not open and close");
+            checks.Add("Non-modal assistant popover");
+            var guide=new NativeGuideWindow(window,root);guide.Show();
+            await Capture(guide,Path.Combine(dir,"09-native-guide.png"));guide.Close();
+            checks.Add("Native guide displays actual prior WPF screenshot");
             foreach(var fmt in new[]{"docx","xlsx","srt","md"})
             {
                 var output=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{done.Id}/export-save",new{format=fmt}));
@@ -113,8 +124,10 @@ internal static class NativeSmoke
             settingsDialog.Close();
             Check(settings.GetSnapshot().LocalWhisperModelPath==initialPath,"Close changed model without Save");
             var settingsDialog2=new SettingsWindow(settings,manager,api,root){Owner=window};
-            settingsDialog2.Show();settingsDialog2.SmokeDraftModel("");
+            settingsDialog2.Show();settingsDialog2.SmokeSummarySettings();settingsDialog2.SmokeDraftModel("");
             await settingsDialog2.SmokeSave();
+            Check(settings.GetSnapshot().SummaryLanguage=="en"&&Math.Abs(settings.GetSnapshot().Temperature-.35)<.001&&settings.GetSnapshot().SttInitialPrompt.Contains("xương phụ"),"Summary settings/glossary lost");
+            checks.Add("Language, temperature and glossary save");
             Check(string.IsNullOrEmpty(settings.GetSnapshot().LocalWhisperModelPath),"Explicit clearing model did not save");
             settingsDialog2.SmokeDraftModel(model);
             await settingsDialog2.SmokeSave();

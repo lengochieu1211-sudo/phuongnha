@@ -13,7 +13,8 @@ internal sealed class SettingsWindow : Window
 {
     readonly SettingsStore _store; readonly LocalWhisperManager _whisper; readonly LocalWebApiServer _command;
     readonly AppSettings _draft;
-    readonly ComboBox _provider=new(),_stt=new(),_language=new(),_modelCatalog=new(),_template=new();
+    readonly ComboBox _provider=new(),_stt=new(),_language=new(),_modelCatalog=new(),_template=new(),_summaryLanguage=new();
+    readonly Slider _temperature=new(){Minimum=0,Maximum=1,TickFrequency=.05,IsSnapToTickEnabled=true};
     readonly TextBox _url=new(),_model=new(),_sttModel=new(),_customUrl=new(),_prompt=new(),_modelPath=new(){IsReadOnly=true},_systemGain=new(),_micGain=new(),_summaryPrompt=new();
     readonly PasswordBox _key=new(),_customKey=new();
     readonly CheckBox _assistant=new(){Content="Hiện trợ lý"},_alerts=new(){Content="Cảnh báo tự động"};
@@ -26,6 +27,7 @@ internal sealed class SettingsWindow : Window
     private readonly Dictionary<LlmProviderType,RadioButton> _providerCards=new();
     private sealed record ProviderChoice(LlmProviderType Id,string Name);
     private sealed record SpeechChoice(SttProviderType Id,string Name);
+    private sealed record LanguageChoice(string Id,string Name);
     public SettingsWindow(SettingsStore store,LocalWhisperManager whisper,LocalWebApiServer command,string root)
     {
         _store=store;_whisper=whisper;_command=command;_draft=store.GetSnapshot();
@@ -50,7 +52,11 @@ internal sealed class SettingsWindow : Window
             foreach(var provider in group.Types)
             {
                 var card=new RadioButton{Content=new TextBlock{Text=ProviderConfig.GetDisplayName(provider),TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold,FontSize=12.5},GroupName="SummaryProviders",MinHeight=48,Margin=new Thickness(3),Tag=provider};
-                card.SetResourceReference(StyleProperty,"ModeChoice");
+                var details=new StackPanel();
+                details.Children.Add(new TextBlock{Text=ProviderConfig.GetDisplayName(provider),TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold,FontSize=12.5});
+                var hint=new TextBlock{Text=provider==LlmProviderType.OfflineBuiltIn?"Không API Key":provider==LlmProviderType.Ollama||provider==LlmProviderType.CustomOpenAI?"Endpoint tùy chọn":"API Key · Cloud",FontSize=11,Margin=new Thickness(0,3,0,0)};
+                hint.SetResourceReference(TextBlock.ForegroundProperty,"Muted");details.Children.Add(hint);card.Content=details;
+                card.SetResourceReference(StyleProperty,"ProviderCard");
                 card.Checked+=(_,_)=>{if(_ready)_provider.SelectedValue=provider;};
                 _providerCards[provider]=card;grid.Children.Add(card);
             }
@@ -70,13 +76,21 @@ internal sealed class SettingsWindow : Window
         _sttModel.Text=_draft.SttModel;Row(_apiSpeech,"Model STT API",_sttModel);stt.Children.Add(_apiSpeech);
         _customUrl.Text=_draft.CustomSttBaseUrl;_customKey.Password=_draft.CustomSttApiKey;Row(_customSpeech,"Custom STT URL",_customUrl);Row(_customSpeech,"Custom STT key",_customKey);stt.Children.Add(_customSpeech);
         _prompt.Text=_draft.SttInitialPrompt;_prompt.AcceptsReturn=true;_prompt.MinHeight=65;Row(stt,"Từ vựng chuyên ngành",_prompt);
+        stt.Children.Add(Button("Thêm từ vựng xây dựng",()=>{AddGlossary();return Task.CompletedTask;}));
         _modelPath.Text=_draft.LocalWhisperModelPath;Row(_localSpeech,"Model Whisper đang chọn",_modelPath);
         _modelCatalog.DisplayMemberPath="Name";_modelCatalog.SelectedValuePath="Id";RefreshCatalog();Row(_localSpeech,"Model chính thức",_modelCatalog);
         _localSpeech.Children.Add(Buttons(Button("Tải model",async()=>await Download()),Button("Hủy tải",()=>{_whisper.CancelDownload();return Task.CompletedTask;}),Button("Dùng model đã tải",UseSelectedModel),Button("Chọn file .bin",PickModel)));
         _localSpeech.Children.Add(new TextBlock{Text="Tải model không tự đổi model đang dùng. Chọn model rồi bấm Lưu cài đặt.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,4)});_localSpeech.Children.Add(_download);stt.Children.Add(_localSpeech);tabs.Items.Add(Tab("Lời thoại & Whisper",stt));
         var app=new StackPanel{Margin=new Thickness(13)};
         _template.ItemsSource=SummaryTemplates.All;_template.DisplayMemberPath="Name";_template.SelectedValuePath="Id";_template.SelectedValue=_draft.DefaultTemplateId;
-        Row(app,"Mẫu biên bản",_template);_summaryPrompt.Text=_draft.CustomSummaryPrompt;_summaryPrompt.AcceptsReturn=true;_summaryPrompt.MinHeight=70;Row(app,"Prompt tùy chỉnh",_summaryPrompt);
+        Row(app,"Mẫu biên bản",_template);
+        _summaryLanguage.ItemsSource=new[]{new LanguageChoice("vi","Tiếng Việt"),new LanguageChoice("en","Tiếng Anh (English)"),new LanguageChoice("same","Theo ngôn ngữ gốc")};
+        _summaryLanguage.DisplayMemberPath="Name";_summaryLanguage.SelectedValuePath="Id";_summaryLanguage.SelectedValue=_draft.SummaryLanguage;
+        if(_summaryLanguage.SelectedIndex<0)_summaryLanguage.SelectedValue="vi";
+        Row(app,"Ngôn ngữ bản tóm tắt",_summaryLanguage);
+        _temperature.Value=Math.Clamp(double.IsFinite(_draft.Temperature)?_draft.Temperature:.2,0,1);
+        var temperatureValue=new TextBlock{Text=_temperature.Value.ToString("0.00")};_temperature.ValueChanged+=(_,_)=>temperatureValue.Text=_temperature.Value.ToString("0.00");
+        Row(app,"Độ sáng tạo AI Cloud (Temperature)",_temperature);app.Children.Add(temperatureValue);_summaryPrompt.Text=_draft.CustomSummaryPrompt;_summaryPrompt.AcceptsReturn=true;_summaryPrompt.MinHeight=70;Row(app,"Prompt tùy chỉnh",_summaryPrompt);
         _systemGain.Text=_draft.SystemGain.ToString(System.Globalization.CultureInfo.CurrentCulture);
         _micGain.Text=_draft.MicGain.ToString(System.Globalization.CultureInfo.CurrentCulture);
         Row(app,"Gain loa",_systemGain);Row(app,"Gain micro",_micGain);
@@ -165,6 +179,13 @@ internal sealed class SettingsWindow : Window
         if(picker.ShowDialog(this)==true){_pendingDownloadId=null;_modelPath.Text=picker.FileName;_status.Text="Bấm Lưu cài đặt để dùng model này.";}
         return Task.CompletedTask;
     }
+    void AddGlossary()
+    {
+        const string terms="An Phú, trần chìm, trần nổi, thạch cao, xương chính, xương phụ, ty treo, giàn treo, vách ngăn, nghiệm thu, khối lượng, định mức, vật tư, bản vẽ, cao độ";
+        var existing=_prompt.Text;
+        var add=terms.Split(',').Select(x=>x.Trim()).Where(x=>!existing.Split(',').Any(y=>string.Equals(y.Trim(),x,StringComparison.CurrentCultureIgnoreCase)));
+        var tail=string.Join(", ",add);if(tail.Length>0)_prompt.Text=existing.Trim().Length==0?tail:existing.TrimEnd()+", "+tail;
+    }
     async Task Save()
     {
         StoreProvider();
@@ -179,7 +200,7 @@ internal sealed class SettingsWindow : Window
             s.Providers=_draft.Providers;s.ActiveLlmProvider=_current;s.ActiveSttProvider=_stt.SelectedValue is SttProviderType v?v:SttProviderType.LocalWhisper;
             s.LocalWhisperModelPath=modelPath;
             s.SttLanguage=_language.SelectedValue as string??"auto";s.SttModel=_sttModel.Text.Trim();s.CustomSttBaseUrl=_customUrl.Text.Trim();s.CustomSttApiKey=_customKey.Password;
-            s.SttInitialPrompt=_prompt.Text;s.DefaultTemplateId=_template.SelectedValue as string??"phanvu";s.CustomSummaryPrompt=_summaryPrompt.Text;
+            s.SttInitialPrompt=_prompt.Text;s.SummaryLanguage=_summaryLanguage.SelectedValue as string??"vi";s.Temperature=_temperature.Value;s.DefaultTemplateId=_template.SelectedValue as string??"phanvu";s.CustomSummaryPrompt=_summaryPrompt.Text;
             s.SystemGain=sys;s.MicGain=mic;s.AssistantEnabled=_assistant.IsChecked==true;s.AssistantAlertsEnabled=_alerts.IsChecked==true;
             // Voice is disabled in this first Native TEST; never speak into a recording.
             s.AssistantVoiceEnabled=false;
@@ -196,6 +217,7 @@ internal sealed class SettingsWindow : Window
         _stt.SelectedValue=SttProviderType.LocalWhisper;
         return local&&custom;
     }
+    internal void SmokeSummarySettings(){_summaryLanguage.SelectedValue="en";_temperature.Value=.35;AddGlossary();}
     internal void SmokeSttTab()=>_tabs!.SelectedIndex=1;
     internal void SmokeDraftModel(string path){_pendingDownloadId=null;_modelPath.Text=path;}
     internal string SmokeModelPath=>_modelPath.Text;
