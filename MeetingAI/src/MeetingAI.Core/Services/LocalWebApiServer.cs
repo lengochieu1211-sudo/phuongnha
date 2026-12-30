@@ -1343,6 +1343,7 @@ public sealed class LocalWebApiServer : IDisposable
         _ = Task.Run(async () =>
         {
             bool gateHeld = false;
+            string? directCleanupWarning = null;
             try
             {
                 var ct = jobCts.Token;
@@ -1361,7 +1362,7 @@ public sealed class LocalWebApiServer : IDisposable
                     var templateId = string.IsNullOrWhiteSpace(body.TemplateId) ? settings.DefaultTemplateId : body.TemplateId;
                     RequireJobUpdate(meetingId,m=>{m.Status=MeetingStatus.Summarizing;m.LastError=null;});
                     var summary = await _llm.DirectAudio.SummarizeAsync(snapshot.AudioFilePath ?? "",snapshot.DurationSeconds,
-                        cfg,templateId,settings.CustomSummaryPrompt,settings.SummaryLanguage,msg=>job.Message=msg,ct);
+                        cfg,templateId,settings.CustomSummaryPrompt,settings.SummaryLanguage,msg=>job.Message=msg,ct,warning=>directCleanupWarning=warning);
                     ct.ThrowIfCancellationRequested();
                     RequireJobUpdate(meetingId,m=>{
                         m.SummaryMarkdown="> Nguồn: Gemini Audio trực tiếp — không tạo bản gỡ băng đầy đủ.\n\n"+summary;
@@ -1405,7 +1406,7 @@ public sealed class LocalWebApiServer : IDisposable
                     ct.ThrowIfCancellationRequested();
                     if (string.IsNullOrWhiteSpace(result.FullText))
                     {
-                        if (settings.ActiveSttProvider == SttProviderType.LocalWhisper) _repo.ClearSpeechCheckpoint(meetingId);
+                        _repo.ClearSpeechCheckpoint(meetingId);
                         throw new InvalidOperationException("Không nhận diện được lời nói. Kiểm tra file ghi âm hoặc ngôn ngữ; bản ghi gốc và biên bản cũ vẫn được giữ.");
                     }
                     RequireJobUpdate(meetingId, m =>
@@ -1477,10 +1478,11 @@ public sealed class LocalWebApiServer : IDisposable
             }
             catch (OperationCanceledException) when (jobCts.IsCancellationRequested)
             {
-                job.Message = "Đã hủy tiến trình theo yêu cầu.";
+                job.Message = "Đã hủy tiến trình theo yêu cầu." + (directCleanupWarning == null ? "" : " " + directCleanupWarning);
                 job.State = "cancelled";
                 TryPersistJobState(meetingId, m =>
                 {
+                    if (directCleanupWarning != null) m.LastError = directCleanupWarning;
                     if (m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing)
                     {
                         m.Status = !string.IsNullOrWhiteSpace(m.SummaryMarkdown)
@@ -1493,13 +1495,13 @@ public sealed class LocalWebApiServer : IDisposable
             {
                 AppLogger.Warn("AI job failed: " + action + " (" + ex.GetType().Name + ")");
                 job.State = "failed";
-                job.Error = ex.Message;
-                job.Message = $"Lỗi: {ex.Message}";
+                job.Error = ex.Message + (directCleanupWarning == null ? "" : " " + directCleanupWarning);
+                job.Message = $"Lỗi: {job.Error}";
 
                 TryPersistJobState(meetingId, m =>
                 {
                     m.Status = MeetingStatus.Error;
-                    m.LastError = ex.Message;
+                    m.LastError = job.Error;
                 });
             }
             finally

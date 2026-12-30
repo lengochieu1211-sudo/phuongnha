@@ -1829,6 +1829,69 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.True(File.Exists(wav));
     }
 
+    [Theory]
+    [InlineData(SttProviderType.OpenAIWhisper)]
+    [InlineData(SttProviderType.GeminiAudio)]
+    public async Task CloudSttLongAudio_ResumesWithoutResendingCompletedPartsAndInvalidatesChangedSettings(SttProviderType provider)
+    {
+        var wav=CreateSparseNativeWav("cloud-long.wav",600);
+        var original=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav));
+        var path=Path.Combine(_tempRoot,"cloud-progress.json");
+        var settings=new AppSettings{ActiveSttProvider=provider,SttLanguage="vi",SttModel=provider==SttProviderType.GeminiAudio?"gemini-2.5-flash":"whisper-1"};
+        settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey="fixture-secret";
+        settings.GetProviderConfig(LlmProviderType.Gemini).ApiKey="fixture-secret";
+        int calls=0;bool fail=true;
+        using var http=new HttpClient(new StubHttpHandler(_=>{
+            calls++;
+            if(fail && calls==2)return new HttpResponseMessage(HttpStatusCode.BadRequest){Content=new StringContent("failure")};
+            var response=provider==SttProviderType.GeminiAudio
+                ? """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"[00:00] Nội dung"}]}}]}"""
+                : """{"segments":[{"start":0,"end":1,"text":"Nội dung"}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(response)};
+        }));
+        var stt=new SttService(http);
+        await Assert.ThrowsAsync<HttpRequestException>(()=>stt.TranscribeAsync(wav,settings,checkpointPath:path));
+        var saved=System.Text.Json.JsonSerializer.Deserialize<SpeechCheckpoint>(File.ReadAllText(path))!;
+        Assert.Equal(1,saved.CompletedChunks);Assert.Equal(5,saved.ChunkCount);Assert.Single(saved.Segments);
+        Assert.DoesNotContain("fixture-secret",File.ReadAllText(path));
+        fail=false;
+        var result=await stt.TranscribeAsync(wav,settings,checkpointPath:path);
+        Assert.Equal(6,calls);
+        Assert.Equal(new double[]{0,120,240,360,480},result.Segments.Select(x=>x.StartSeconds).ToArray());
+        var replay=await stt.TranscribeAsync(wav,settings,checkpointPath:path);
+        Assert.Equal(6,calls);Assert.Equal(result.FullText,replay.FullText);
+        settings.SttLanguage="en";
+        await stt.TranscribeAsync(wav,settings,checkpointPath:path);
+        Assert.Equal(11,calls);
+        Assert.Equal(original,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DirectGeminiInterruptedUploadOrFailedDelete_ReportsUnconfirmedCleanup(bool unknownUpload)
+    {
+        var wav=CreateSparseNativeWav("cleanup-warning.wav",400);
+        var cfg=new AppSettings().GetProviderConfig(LlmProviderType.Gemini);cfg.ApiKey="fixture";cfg.SelectedModel="gemini-2.5-flash";
+        using var cancel=new CancellationTokenSource();int deletes=0;string? warning=null;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            var path=req.RequestUri!.AbsolutePath;
+            if(req.Method==HttpMethod.Delete){deletes++;return new HttpResponseMessage(HttpStatusCode.Forbidden);}
+            if(path=="/upload/v1beta/files"&&string.IsNullOrEmpty(req.RequestUri.Query))
+            {
+                var response=new HttpResponseMessage(HttpStatusCode.OK);
+                response.Headers.Add("X-Goog-Upload-URL","https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=fixture");return response;
+            }
+            if(path=="/upload/v1beta/files"&&!unknownUpload)
+                return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"file":{"name":"files/owned-fixture","uri":"https://generativelanguage.googleapis.com/v1beta/files/owned-fixture","state":"ACTIVE"}}""")};
+            cancel.Cancel();throw new OperationCanceledException(cancel.Token);
+        }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>new GeminiDirectAudioService(http).SummarizeAsync(wav,400,cfg,"standard",null,"vi",ct:cancel.Token,cleanupWarning:x=>warning=x));
+        Assert.NotNull(warning);Assert.Contains("Chưa xác nhận xóa file tạm",warning);
+        Assert.Equal(unknownUpload?0:1,deletes);
+        Assert.True(File.Exists(wav));
+    }
+
     [Fact]
     public async Task NativeSummaryReview_UnchangedRequiresExactSnapshotsCannotApproveStaleOrChangedTranscript()
     {

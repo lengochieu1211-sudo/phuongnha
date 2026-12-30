@@ -97,10 +97,10 @@ public sealed class GeminiDirectAudioService
         catch(JsonException) { throw new InvalidOperationException("Gemini trả JSON không hợp lệ. Bản ghi và dữ liệu cũ vẫn được giữ."); }
     }
     public async Task<string> SummarizeAsync(string path,double duration,ProviderConfig config,string? templateId,
-        string? customPrompt,string summaryLanguage,Action<string>? progress=null,CancellationToken ct=default)
+        string? customPrompt,string summaryLanguage,Action<string>? progress=null,CancellationToken ct=default,Action<string>? cleanupWarning=null)
     {
         string model=Validate(config,path,duration), key=config.ApiKey.Trim(), mime=AudioMime(path)!;
-        string? remoteName=null; string? uploadUrl=null; string? finalText=null; bool cleanupFailed=false;
+        string? remoteName=null; string? uploadUrl=null; string? finalText=null; bool cleanupFailed=false; bool uploadAttempted=false;
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(15));
         var token=deadline.Token;
@@ -142,6 +142,7 @@ public sealed class GeminiDirectAudioService
                     upload.Content=new StreamContent(tracked);
                     upload.Content.Headers.ContentLength=length;
                     upload.Content.Headers.ContentType=new MediaTypeHeaderValue(mime);
+                    uploadAttempted=true;
                     using var sent=await SendAsync(upload,"tải âm thanh",token);
                     var json=await ReadJson(sent,token);
                     if(!json.TryGetProperty("file",out var result))throw new InvalidOperationException("Gemini không xác nhận file đã tải.");
@@ -205,6 +206,12 @@ public sealed class GeminiDirectAudioService
                 }
                 catch { cleanupFailed=true; AppLogger.Warn("Gemini Files API cleanup not confirmed; provider retention applies."); }
             }
+            else if (uploadAttempted)
+            {
+                cleanupFailed=true;
+                AppLogger.Warn("Gemini upload result unknown; remote cleanup cannot be confirmed.");
+            }
+            if(cleanupFailed) cleanupWarning?.Invoke("Chưa xác nhận xóa file tạm trên Google; file có thể được giữ theo thời hạn của Files API.");
         }
         return (cleanupFailed ? "> Chưa xác nhận xóa file tạm trên Google; file có thể được giữ theo thời hạn của Files API.\n\n" : "") + finalText!;
     }

@@ -26,6 +26,21 @@ public sealed class SpeechCheckpoint
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)));
     }
 
+    // Cloud progress is tied to the original and actual PCM input and never stores credentials.
+    public static async Task<string> GetCloudFingerprintAsync(string original, string source, string provider,
+        string endpoint, string model, string language, string? prompt, CancellationToken ct)
+    {
+        static async Task<string> Hash(string path, CancellationToken token)
+        {
+            await using var stream = File.OpenRead(path);
+            return Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
+        }
+        var originalHash = await Hash(original, ct);
+        var sourceHash = original == source ? originalHash : await Hash(source, ct);
+        var config = JsonSerializer.Serialize(new[] { "cloud-stt-lazy-120-v1", originalHash, sourceHash, provider, endpoint, model, language, prompt ?? "" });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)));
+    }
+
     // Preserve the original fingerprint for five-minute legacy checkpoints.
     // New shorter partitions get a different key so incompatible boundaries
     // can never be mistaken for completed audio.

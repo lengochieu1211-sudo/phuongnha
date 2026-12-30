@@ -57,7 +57,7 @@ public sealed class SttService
                 providerLabel: "OpenAI Speech-to-Text",
                 audioConverter: audioConverter,
                 onProgress: onProgress,
-                ct: ct),
+                ct: ct, checkpointPath: checkpointPath),
 
             SttProviderType.GroqWhisper => await TranscribeOpenAiCompatibleAsync(
                 audioFilePath,
@@ -69,7 +69,7 @@ public sealed class SttService
                 providerLabel: "Groq Whisper",
                 audioConverter: audioConverter,
                 onProgress: onProgress,
-                ct: ct),
+                ct: ct, checkpointPath: checkpointPath),
 
             SttProviderType.CustomOpenAIWhisper => await TranscribeOpenAiCompatibleAsync(
                 audioFilePath,
@@ -81,14 +81,14 @@ public sealed class SttService
                 providerLabel: "Custom STT API",
                 audioConverter: audioConverter,
                 onProgress: onProgress,
-                ct: ct),
+                ct: ct, checkpointPath: checkpointPath),
 
             SttProviderType.GeminiAudio => await TranscribeWithGeminiAudioAsync(
                 audioFilePath,
                 settings,
                 audioConverter,
                 onProgress,
-                ct),
+                ct, checkpointPath),
 
             SttProviderType.LocalWhisper => await TranscribeWithLocalWhisperAsync(
                 audioFilePath,
@@ -136,7 +136,7 @@ public sealed class SttService
         string providerLabel,
         IAudioRecorder? audioConverter,
         Action<string>? onProgress,
-        CancellationToken ct)
+        CancellationToken ct, string? checkpointPath)
     {
         if (providerLabel != "Custom STT API" && string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException($"Vui lòng nhập API Key cho {providerLabel} trong phần Cài đặt.");
@@ -144,16 +144,19 @@ public sealed class SttService
         var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_stt_" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 18 * 1024 * 1024, audioConverter, onProgress, ct);
-            var allSegments = new List<TranscriptSegment>();
+            var (source, chunks) = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 18 * 1024 * 1024, audioConverter, onProgress, ct);
             var fullParts = new List<string>();
             var endpoint = $"{baseUrl.TrimEnd('/')}/audio/transcriptions";
+            var checkpoint = await LoadCloudCheckpointAsync(checkpointPath,audioFilePath,source,chunks,providerLabel,endpoint,model,language,initialPrompt,ct);
+            var allSegments = checkpoint.Segments;
             bool supportsVerboseJson = model.Contains("whisper", StringComparison.OrdinalIgnoreCase);
 
-            for (int i = 0; i < chunks.Count; i++)
+            for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var chunk = chunks[i];
+                var first = allSegments.Count;
+                WavUtils.MaterializeWhisperChunk(source,chunk,ct);
                 onProgress?.Invoke(chunks.Count > 1
                     ? $"Đang chuyển tiếng sang text phần {i + 1}/{chunks.Count} ({providerLabel} - {model})..."
                     : $"Đang chuyển tiếng sang text bằng {providerLabel} ({model})...");
@@ -216,8 +219,12 @@ public sealed class SttService
                         fullParts.Add(txt);
                     }
                 }
+                else if (!doc.RootElement.TryGetProperty("segments", out var emptySegments) || emptySegments.ValueKind != JsonValueKind.Array)
+                    throw new InvalidOperationException("API nhận diện không trả về lời thoại hợp lệ.");
+                CompleteCloudChunk(checkpoint,checkpointPath,chunk,chunks.Count,first,i);
             }
 
+            ct.ThrowIfCancellationRequested();
             NormalizeSegmentEndTimes(allSegments);
             var formatted = FormatSegmentsToTranscript(allSegments, fullParts);
             return new TranscriptionResult
@@ -239,7 +246,7 @@ public sealed class SttService
         AppSettings settings,
         IAudioRecorder? audioConverter,
         Action<string>? onProgress,
-        CancellationToken ct)
+        CancellationToken ct, string? checkpointPath)
     {
         var geminiCfg = settings.GetProviderConfig(LlmProviderType.Gemini);
         if (string.IsNullOrWhiteSpace(geminiCfg.ApiKey))
@@ -260,8 +267,9 @@ public sealed class SttService
         var tempDir = Path.Combine(Path.GetTempPath(), "MeetingAI_gemini_stt_" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            var chunks = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 11 * 1024 * 1024, audioConverter, onProgress, ct);
-            var allSegments = new List<TranscriptSegment>();
+            var (source, chunks) = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 11 * 1024 * 1024, audioConverter, onProgress, ct);
+            var checkpoint = await LoadCloudCheckpointAsync(checkpointPath,audioFilePath,source,chunks,"Gemini Audio",baseUrl,cleanModel,settings.SttLanguage,settings.SttInitialPrompt,ct);
+            var allSegments = checkpoint.Segments;
             var fallbackParts = new List<string>();
 
             var langHint = settings.SttLanguage switch
@@ -275,10 +283,12 @@ public sealed class SttService
                 _ => $"ngôn ngữ mã {settings.SttLanguage}, giữ nguyên lời nói, không dịch"
             };
 
-            for (int i = 0; i < chunks.Count; i++)
+            for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var chunk = chunks[i];
+                var first = allSegments.Count;
+                WavUtils.MaterializeWhisperChunk(source,chunk,ct);
                 onProgress?.Invoke(chunks.Count > 1
                     ? $"Đang chuyển âm thanh bằng Gemini ({cleanModel}) - phần {i + 1}/{chunks.Count}..."
                     : $"Đang chuyển âm thanh bằng Google Gemini ({cleanModel})...");
@@ -368,7 +378,6 @@ public sealed class SttService
                 }
 
                 var rawText = textOut.ToString().Trim();
-                var first = allSegments.Count;
                 ParseTimestampedLines(rawText, chunk.StartOffsetSeconds, chunk.DurationSeconds, allSegments, fallbackParts);
                 foreach (var segment in allSegments.Skip(first))
                 {
@@ -382,8 +391,10 @@ public sealed class SttService
                     segment.NeedsReview = segment.NeedsReview || Regex.IsMatch(segment.Text, @"\[(nghe không rõ|inaudible|unclear)\]", RegexOptions.IgnoreCase)
                         || chunks.Count > 1 && segment.SpeakerInferred;
                 }
+                CompleteCloudChunk(checkpoint,checkpointPath,chunk,chunks.Count,first,i);
             }
 
+            ct.ThrowIfCancellationRequested();
             NormalizeSegmentEndTimes(allSegments);
             return new TranscriptionResult
             {
@@ -640,62 +651,55 @@ public sealed class SttService
         throw new InvalidOperationException("Whisper Offline yêu cầu WAV PCM hoặc bộ chuyển đổi âm thanh của Windows. Vui lòng chọn file WAV/MP3/M4A hợp lệ.");
     }
 
-    private static List<AudioChunkInfo> PrepareChunksForUpload(
-        string audioFilePath,
-        string tempDir,
-        long maxChunkBytes,
-        IAudioRecorder? audioConverter,
-        Action<string>? onProgress,
-        CancellationToken ct)
+    private static async Task<SpeechCheckpoint> LoadCloudCheckpointAsync(string? path,string original,string source,
+        List<AudioChunkInfo> chunks,string provider,string endpoint,string model,string language,string? prompt,CancellationToken ct)
+    {
+        var fingerprint = string.IsNullOrWhiteSpace(path) ? "" :
+            await SpeechCheckpoint.GetCloudFingerprintAsync(original,source,provider,endpoint,model,language,prompt,ct);
+        return SpeechCheckpoint.Load(path,fingerprint,chunks.Count,chunks.Count>1 ? chunks : null);
+    }
+
+    private static void CompleteCloudChunk(SpeechCheckpoint checkpoint,string? path,AudioChunkInfo chunk,int count,int first,int index)
+    {
+        foreach (var segment in checkpoint.Segments.Skip(first))
+        {
+            if (!double.IsFinite(segment.StartSeconds) || !double.IsFinite(segment.EndSeconds))
+                throw new InvalidDataException("API trả về mốc thời gian không hợp lệ.");
+            if (count>1)
+            {
+                double end = chunk.StartOffsetSeconds + chunk.DurationSeconds;
+                double start = Math.Clamp(segment.StartSeconds,chunk.StartOffsetSeconds,Math.Max(chunk.StartOffsetSeconds,end-0.01));
+                double stop = Math.Clamp(segment.EndSeconds,Math.Min(end,start+0.01),end);
+                if (start != segment.StartSeconds || segment.EndSeconds > end + 5 || segment.EndSeconds < segment.StartSeconds) segment.NeedsReview = true;
+                segment.StartSeconds = start; segment.EndSeconds = stop;
+            }
+            else if (segment.StartSeconds<0 || segment.EndSeconds<segment.StartSeconds)
+                throw new InvalidDataException("API trả về mốc thời gian không hợp lệ.");
+        }
+        checkpoint.CompletedChunks = index+1;
+        checkpoint.Save(path);
+        if (chunk.IsTemporary) File.Delete(chunk.FilePath);
+    }
+
+    private static (string Source,List<AudioChunkInfo> Chunks) PrepareChunksForUpload(
+        string audioFilePath,string tempDir,long maxChunkBytes,IAudioRecorder? audioConverter,
+        Action<string>? onProgress,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var ext = Path.GetExtension(audioFilePath).ToLowerInvariant();
         var fileSize = new FileInfo(audioFilePath).Length;
-
-        if (ext == ".wav")
-        {
-            if (fileSize <= maxChunkBytes)
-            {
-                return new List<AudioChunkInfo>
-                {
-                    new()
-                    {
-                        FilePath = audioFilePath,
-                        StartOffsetSeconds = 0,
-                        DurationSeconds = WavUtils.GetDurationSeconds(audioFilePath),
-                        IsTemporary = false
-                    }
-                };
-            }
-
-            Directory.CreateDirectory(tempDir);
-            onProgress?.Invoke("File ghi âm dài — đang tối ưu 16kHz & tự động chia nhỏ đoạn để gửi AI...");
-            var normalizedWav = Path.Combine(tempDir, "normalized_16k.wav");
-            NormalizeInputWav(audioFilePath, normalizedWav, audioConverter, ct);
-            return WavUtils.SplitWavIntoChunks(normalizedWav, tempDir, maxChunkBytes, ct);
-        }
-
         if (fileSize <= maxChunkBytes)
+            return (audioFilePath,new List<AudioChunkInfo> { new() {
+                FilePath = audioFilePath, StartOffsetSeconds = 0, DurationSeconds = ext == ".wav" ? WavUtils.GetDurationSeconds(audioFilePath) : 0, IsTemporary = false } });
+        Directory.CreateDirectory(tempDir);
+        onProgress?.Invoke("File ghi âm dài — chuẩn bị chia đoạn 2 phút, chỉ tạo từng đoạn khi cần...");
+        var source = audioFilePath;
+        if (!CanUseNativePcmDirectly(audioFilePath))
         {
-            return new List<AudioChunkInfo>
-            {
-                new() { FilePath = audioFilePath, StartOffsetSeconds = 0, DurationSeconds = 0, IsTemporary = false }
-            };
+            source = Path.Combine(tempDir,"normalized_16k.wav");
+            NormalizeInputWav(audioFilePath,source,audioConverter,ct);
         }
-
-        if (audioConverter != null)
-        {
-            Directory.CreateDirectory(tempDir);
-            onProgress?.Invoke("File âm thanh lớn (>18MB) — đang chuyển sang WAV 16kHz và chia nhỏ...");
-            var converted = Path.Combine(tempDir, "converted_16k.wav");
-            if (audioConverter.TryConvertToWhisperWav(audioFilePath, converted, out var err, ct))
-            {
-                return WavUtils.SplitWavIntoChunks(converted, tempDir, maxChunkBytes, ct);
-            }
-            throw new InvalidOperationException($"File âm thanh lớn hơn {maxChunkBytes / (1024 * 1024)}MB và không thể tự động chia nhỏ: {err}");
-        }
-
-        throw new InvalidOperationException($"File '{Path.GetFileName(audioFilePath)}' vượt quá giới hạn dung lượng upload ({maxChunkBytes / (1024 * 1024)}MB). Hãy dùng định dạng WAV để tự động chia đoạn.");
+        return (source,WavUtils.PlanWhisperChunks(source,tempDir,120,ct));
     }
 
     /// <summary>
