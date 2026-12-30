@@ -228,6 +228,116 @@ public sealed class LlmServiceTests
         Assert.Contains(progressMessages, m => m.Contains("tổng hợp"));
     }
 
+    private static HttpResponseMessage OpenAiReply(string text, string reason = "stop") =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(
+                new { choices = new[] { new { message = new { content = text }, finish_reason = reason } } }))
+        };
+
+    [Fact]
+    public async Task Summarize_HierarchicalReduction_EnforcesEachRequestBudget()
+    {
+        int mapCount = 0, reduceCount = 0;
+        MockHttpHandler? handler = null;
+        handler = new MockHttpHandler(_ =>
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(handler!.RequestBodies.Last());
+            var messages = json.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+            int chars = messages.Sum(m => m.GetProperty("content").GetString()!.Length);
+            Assert.True(chars <= 22000, $"Request had {chars} chars");
+            string user = messages.Last().GetProperty("content").GetString()!;
+            if (user.StartsWith("Đây là phần"))
+            {
+                mapCount++;
+                return Task.FromResult(OpenAiReply($"[MAP_{mapCount}] " + new string('m', 14000)));
+            }
+            if (user.StartsWith("Rút gọn"))
+            {
+                reduceCount++;
+                return Task.FromResult(OpenAiReply("Evidence retained " + new string('s', 2000)));
+            }
+            Assert.Contains("Evidence retained", user);
+            return Task.FromResult(OpenAiReply("FINAL_MINUTES"));
+        });
+        using var http = new HttpClient(handler);
+        var svc = new LlmService(http);
+        string transcript = string.Join("\n", Enumerable.Range(0, 900).Select(i => $"[{i:D4}] " + new string('a', 90)));
+        var result = await svc.SummarizeMeetingAsync(new ProviderConfig { Provider = LlmProviderType.Ollama },
+            transcript, "standard", null);
+        Assert.True(mapCount >= 4);
+        Assert.True(reduceCount >= 2);
+        Assert.Equal("FINAL_MINUTES", result);
+    }
+
+    [Fact]
+    public async Task Summarize_ReductionNotShrinking_FailsInsteadOfLooping()
+    {
+        int calls = 0;
+        var handler = new MockHttpHandler(_ =>
+        {
+            calls++;
+            return Task.FromResult(OpenAiReply(new string('x', 22000)));
+        });
+        using var http = new HttpClient(handler);
+        var svc = new LlmService(http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.SummarizeMeetingAsync(
+            new ProviderConfig { Provider = LlmProviderType.Ollama }, new string('a', 44000), "standard", null));
+        Assert.InRange(calls, 4, 20);
+    }
+
+    [Theory]
+    [InlineData(LlmProviderType.OpenAI, "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"partial\"}}]}")]
+    [InlineData(LlmProviderType.Gemini, "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}")]
+    [InlineData(LlmProviderType.Claude, "{\"stop_reason\":\"max_tokens\",\"content\":[{\"type\":\"text\",\"text\":\"partial\"}]}")]
+    [InlineData(LlmProviderType.Groq, "{\"choices\":[{\"finish_reason\":\"content_filter\",\"message\":{\"content\":\"partial\"}}]}")]
+    public async Task Summarize_ExplicitIncompleteReason_RejectsPartialText(LlmProviderType provider, string response)
+    {
+        var handler = new MockHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(response) }));
+        using var http = new HttpClient(handler);
+        var svc = new LlmService(http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.SummarizeMeetingAsync(
+            new ProviderConfig { Provider = provider, ApiKey = "fixture-key" }, "Meeting transcript", "standard", null));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Chat_LongMeeting_SearchesLateRelevantTextAndBoundsTotalContext()
+    {
+        var handler = new MockHttpHandler(_ => Task.FromResult(OpenAiReply("found")));
+        using var http = new HttpClient(handler);
+        var svc = new LlmService(http);
+        string filler = string.Join("\n", Enumerable.Range(0, 800).Select(i => $"[{i:D4}] " + new string('a', 90)));
+        var record = new MeetingRecord
+        {
+            FullTranscript = filler + "\n[55:00] Mã nghiệm thu XZ-742 đã phê duyệt. LATE_MATCH_742\n" + filler,
+            Notes = new string('n', 50000),
+            SummaryMarkdown = new string('s', 50000),
+            ChatHistory = new() { new() { Role = "assistant", Content = new string('h', 50000) } }
+        };
+        var result = await svc.ChatAboutMeetingAsync(new ProviderConfig { Provider = LlmProviderType.Ollama }, record, "ma nghiem thu XZ-742?");
+        Assert.Equal("found", result);
+        using var json = System.Text.Json.JsonDocument.Parse(handler.RequestBodies.Single());
+        var messages = json.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+        Assert.Contains("LATE_MATCH_742", messages[0].GetProperty("content").GetString()!);
+        Assert.True(messages.Sum(m => m.GetProperty("content").GetString()!.Length) <= 22000);
+    }
+
+    [Fact]
+    public void SplitTranscript_PreservesEveryCharacterAndUnicodeBoundary()
+    {
+        const string text = "123456😀\nViệt Nam\n日本語 123456789";
+        var parts = LlmService.SplitTranscriptForMapReduce(text, 7);
+        Assert.Equal(text, string.Concat(parts));
+        Assert.All(parts, part =>
+        {
+            Assert.InRange(part.Length, 1, 7);
+            Assert.False(char.IsHighSurrogate(part[^1]));
+            Assert.False(char.IsLowSurrogate(part[0]));
+        });
+    }
+
     [Fact]
     public async Task SendChat_RetriesTransient429AndSucceeds()
     {

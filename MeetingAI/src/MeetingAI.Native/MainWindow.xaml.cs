@@ -593,7 +593,7 @@ public partial class MainWindow : Window
         if(_selected==null||HasEdits||_command.HasNativeJobs||_recording.IsRecording||string.IsNullOrWhiteSpace(Question.Text))return;
         var p=SummaryProvider.SelectedValue is LlmProviderType s?s:LlmProviderType.OfflineBuiltIn;
         if(p!=LlmProviderType.OfflineBuiltIn&&MessageBox.Show(this,"Gửi nội dung cuộc họp đến AI đã chọn?","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/chat",new{question=Question.Text,provider=p});ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));Question.Clear();
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/chat",new{question=Question.Text,provider=p,model=QuickModel.SelectedItem as string});ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));Question.Clear();
     });
     private async void ClearChat(object sender,RoutedEventArgs e)=>await Run(async()=>{if(_selected!=null&&!HasEdits&&!_command.HasNativeJobs&&MessageBox.Show(this,"Xóa lịch sử hỏi đáp?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes){var r=await Cmd("DELETE",$"/api/meetings/{_selected.Id}/chat");ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));}});
     private void OpenSettings(object sender,RoutedEventArgs e)
