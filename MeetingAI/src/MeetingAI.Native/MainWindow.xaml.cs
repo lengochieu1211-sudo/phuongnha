@@ -204,6 +204,17 @@ public partial class MainWindow : Window
         if(compact==_compactLayout)return;
         _compactLayout=compact;
         ProcessingExpander.IsExpanded=!compact;
+        HistoryColumn.Width=new GridLength(compact?205:240);
+        PlayButton.Content=compact?"▶":"▶ Nghe";
+        PauseAudioButton.Content=compact?"Ⅱ":"Tạm dừng nghe";
+        StopAudioButton.Content=compact?"■":"■ Dừng nghe";
+        ExportFormat.Width=compact?86:120;
+        ExportButton.Content=compact?"Xuất":"Xuất file";
+        PrintButton.Content=compact?"PDF":"In PDF";
+        SaveButton.Content=compact?"Lưu":"Lưu nội dung";
+        CopyButton.Content=compact?"Chép":"Sao chép";
+        RecorderExpander.Header=compact?"Ghi âm · Thiết bị & kiểm tra":"Thiết bị & kiểm tra âm thanh";
+        UpdateControls();
         if(compact&&!_recording.IsRecording&&!_recording.HasPendingSave)RecorderExpander.IsExpanded=false;
     }
     private void UpdateControls()
@@ -220,12 +231,13 @@ public partial class MainWindow : Window
         PipelineButton.IsEnabled=TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
         RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=hasMeeting&&available&&!capture;
-        PlayButton.IsEnabled=hasAudio&&!capture&&available;
+        PlayButton.IsEnabled=PauseAudioButton.IsEnabled=StopAudioButton.IsEnabled=hasAudio&&!capture&&available;
         ExportButton.IsEnabled=PrintButton.IsEnabled=hasMeeting&&available&&!capture;
         RefreshDeviceButton.IsEnabled=!capture&&available;
         EditSummary.IsEnabled=hasMeeting&&available&&!capture;
         StopButton.IsEnabled=capture&&!_busy&&!_closeInProgress;
         CaptureActions.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
+        RecorderHeading.Visibility=(!_compactLayout||capture)?Visibility.Visible:Visibility.Collapsed;
         PauseButton.Visibility=StopButton.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
         PauseButton.IsEnabled=_recording.IsRecording&&!_recording.HasRecordingFault&&!_busy&&!_closeInProgress;
         PauseButton.Content=_recording.IsPaused?"Tiếp tục":"Tạm dừng";

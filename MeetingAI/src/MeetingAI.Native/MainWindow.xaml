@@ -56,10 +56,10 @@
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
     <Button Content="☼ Giao diện" Click="ToggleTheme"/><Button Content="Hướng dẫn" Click="ShowGuide"/><Button Content="⚙ Cài đặt" Click="OpenSettings"/>
    </StackPanel>
-   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.4" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
+   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.5" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
   </DockPanel>
   <Grid Grid.Row="1">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Grid.ColumnDefinitions><ColumnDefinition x:Name="HistoryColumn" Width="240"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Border Background="{DynamicResource Panel}" CornerRadius="9" Padding="13">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
@@ -77,7 +77,7 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Border Background="{DynamicResource Panel}" CornerRadius="9" Padding="11" Margin="0,0,0,9">
      <StackPanel>
-      <DockPanel><TextBlock DockPanel.Dock="Right" x:Name="Elapsed" Text="00:00" FontSize="25" FontWeight="Bold" Foreground="#58ABFF"/><StackPanel><TextBlock Text="Phòng ghi âm" FontSize="19" FontWeight="SemiBold"/><TextBlock x:Name="RecordingState" Text="Sẵn sàng" Foreground="{DynamicResource Muted}"/></StackPanel></DockPanel>
+      <DockPanel x:Name="RecorderHeading"><TextBlock DockPanel.Dock="Right" x:Name="Elapsed" Text="00:00" FontSize="25" FontWeight="Bold" Foreground="#58ABFF"/><StackPanel><TextBlock Text="Phòng ghi âm" FontSize="19" FontWeight="SemiBold"/><TextBlock x:Name="RecordingState" Text="Sẵn sàng" Foreground="{DynamicResource Muted}"/></StackPanel></DockPanel>
       <WrapPanel x:Name="CaptureActions"><Button x:Name="PauseButton" Content="Tạm dừng" Click="PauseResume"/><Button x:Name="StopButton" Content="Dừng &amp; lưu" Background="#8C363A" Foreground="White" Click="StopRecording"/></WrapPanel>
       <Expander x:Name="RecorderExpander" Header="Thiết bị &amp; kiểm tra âm thanh" IsExpanded="True" Foreground="{DynamicResource TextColor}"><StackPanel>
       <WrapPanel><Button x:Name="CheckButton" Content="Kiểm tra âm thanh (20s)" Click="AudioCheck"/><CheckBox x:Name="CaptionToggle" Content="Phụ đề trực tiếp" Checked="CaptionChanged" Unchecked="CaptionChanged"/></WrapPanel>
@@ -100,8 +100,8 @@
     </Border>
     <Border Grid.Row="2" Background="{DynamicResource Panel}" CornerRadius="9" Padding="10">
      <DockPanel>
-      <WrapPanel DockPanel.Dock="Top"><Button x:Name="PlayButton" Content="▶ Nghe" Click="PlayAudio"/><Button Content="Tạm dừng nghe" Click="PauseAudio"/><Button Content="■ Dừng nghe" Click="StopAudio"/>
-       <ComboBox x:Name="ExportFormat" Width="120"/><Button x:Name="ExportButton" Content="Xuất file" Click="ExportMeeting"/><Button x:Name="PrintButton" Content="In PDF" Click="PrintPdf"/><Button x:Name="SaveButton" Content="Lưu nội dung" Click="SaveEdits"/><Button Content="Sao chép" Click="CopyCurrent"/></WrapPanel>
+      <WrapPanel DockPanel.Dock="Top"><Button x:Name="PlayButton" ToolTip="Phát âm thanh" AutomationProperties.Name="Phát âm thanh" Content="▶ Nghe" Click="PlayAudio"/><Button x:Name="PauseAudioButton" Content="Tạm dừng nghe" ToolTip="Tạm dừng phát âm thanh" AutomationProperties.Name="Tạm dừng phát âm thanh" Click="PauseAudio"/><Button x:Name="StopAudioButton" Content="■ Dừng nghe" ToolTip="Dừng phát âm thanh" AutomationProperties.Name="Dừng phát âm thanh" Click="StopAudio"/>
+       <ComboBox x:Name="ExportFormat" Width="120"/><Button x:Name="ExportButton" ToolTip="Xuất file" AutomationProperties.Name="Xuất file" Content="Xuất file" Click="ExportMeeting"/><Button x:Name="PrintButton" ToolTip="In PDF" AutomationProperties.Name="In PDF" Content="In PDF" Click="PrintPdf"/><Button x:Name="SaveButton" ToolTip="Lưu nội dung" AutomationProperties.Name="Lưu nội dung" Content="Lưu nội dung" Click="SaveEdits"/><Button x:Name="CopyButton" Content="Sao chép" ToolTip="Sao chép nội dung đang xem" AutomationProperties.Name="Sao chép nội dung đang xem" Click="CopyCurrent"/></WrapPanel>
       <TabControl x:Name="ContentTabs" Background="{DynamicResource Input}" BorderBrush="{DynamicResource BorderColor}">
        <TabItem Header="Biên bản"><DockPanel><CheckBox x:Name="EditSummary" Content="Chỉnh sửa biên bản" DockPanel.Dock="Top" Margin="8,5" Checked="SummaryModeChanged" Unchecked="SummaryModeChanged"/><Grid><FlowDocumentScrollViewer x:Name="SummaryPreview" VerticalScrollBarVisibility="Auto" IsToolBarVisible="False" Background="{DynamicResource Input}" Foreground="{DynamicResource TextColor}"/><TextBox x:Name="SummaryText" Visibility="Collapsed" TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" BorderThickness="0"/></Grid></DockPanel></TabItem>
        <TabItem Header="Lời thoại"><TextBox x:Name="TranscriptText" TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" BorderThickness="0"/></TabItem>
