@@ -430,10 +430,16 @@ public sealed class SttService
             else
                 NormalizeInputWav(audioFilePath, wav16k, audioConverter, ct);
 
-            const long chunkBytes = 9_600_044; // ~5 minutes at 16 kHz PCM16 mono
-            var chunks = WavUtils.SplitWavIntoChunks(wav16k, tempDir, chunkBytes, ct);
-            var fingerprint = await SpeechCheckpoint.GetFingerprintAsync(audioFilePath, modelPath, settings.SttLanguage, settings.SttInitialPrompt, ct);
-            var checkpoint = SpeechCheckpoint.Load(checkpointPath, fingerprint, chunks.Count, chunks);
+            var legacyFingerprint = await SpeechCheckpoint.GetFingerprintAsync(audioFilePath, modelPath, settings.SttLanguage, settings.SttInitialPrompt, ct);
+            var legacyPlan = WavUtils.PlanWhisperChunks(wav16k,tempDir,300,ct);
+            var legacyCheckpoint = SpeechCheckpoint.Load(checkpointPath,legacyFingerprint,legacyPlan.Count,legacyPlan);
+            // Keep in-flight five-minute checkpoints compatible. New recordings
+            // longer than 15 minutes use two-minute parts for earlier recovery.
+            int chunkSeconds = WavUtils.GetDurationSeconds(wav16k)>900 && legacyCheckpoint.CompletedChunks==0 ? 120 : 300;
+            var chunks = chunkSeconds==300?legacyPlan:WavUtils.PlanWhisperChunks(wav16k,tempDir,chunkSeconds,ct);
+            var fingerprint = SpeechCheckpoint.ForChunkDuration(legacyFingerprint,chunkSeconds);
+            var checkpoint = chunkSeconds==300?legacyCheckpoint:SpeechCheckpoint.Load(checkpointPath,fingerprint,chunks.Count,chunks);
+            if(chunks.Count>1)onProgress?.Invoke($"Whisper Offline: tự chia {chunks.Count} phần, tối đa {chunkSeconds/60} phút/phần. Giữ nguyên bản ghi gốc.");
             var segments = checkpoint.Segments;
             var detectedLanguages = new HashSet<string>(checkpoint.Languages, StringComparer.OrdinalIgnoreCase);
             if (checkpoint.CompletedChunks == chunks.Count)
@@ -450,6 +456,7 @@ public sealed class SttService
                 var chunk = chunks[i];
                 onProgress?.Invoke($"Whisper Offline: bắt đầu phần {i + 1}/{chunks.Count}");
                 ct.ThrowIfCancellationRequested();
+                WavUtils.MaterializeWhisperChunk(wav16k,chunk,ct);
                 var recognitionPath = WavUtils.PrepareQuietSpeechChunk(chunk.FilePath, Path.Combine(tempDir, $"speech_boost_{i:D3}.wav"), out var quality, ct);
                 if (quality.IsQuiet)
                 {
@@ -513,6 +520,7 @@ public sealed class SttService
                 {
                     try { File.Delete(recognitionPath); } catch (IOException) { }
                 }
+                if(chunk.IsTemporary) { try { File.Delete(chunk.FilePath); } catch(IOException) { } }
             }
 
             ct.ThrowIfCancellationRequested();

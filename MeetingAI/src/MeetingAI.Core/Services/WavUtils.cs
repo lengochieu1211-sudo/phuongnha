@@ -22,6 +22,8 @@ public sealed class AudioChunkInfo
     public double StartOffsetSeconds { get; set; }
     public double DurationSeconds { get; set; }
     public bool IsTemporary { get; set; }
+    public long SourceByteOffset { get; set; }
+    public long SourceByteLength { get; set; }
 }
 
 public static class WavUtils
@@ -480,6 +482,67 @@ public static class WavUtils
         if (!(header.AudioFormat == 1 && (header.BitsPerSample is 8 or 16 or 24 or 32) || header.AudioFormat == 3 && header.BitsPerSample == 32)) return false;
         int frameBytes = header.Channels * (header.BitsPerSample / 8);
         return header.DataLength > 0 && header.DataLength % frameBytes == 0;
+    }
+
+    // Whisper-only, plan without writing all chunks to disk. Offsets are
+    // sample-aligned and never modify the recording. Materialize one at a time.
+    public static List<AudioChunkInfo> PlanWhisperChunks(string wavPath, string tempDir, int chunkSeconds, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (chunkSeconds is < 1 or > 300) throw new ArgumentOutOfRangeException(nameof(chunkSeconds));
+        if (!SttService.CanUseNativePcmDirectly(wavPath)) throw new InvalidDataException("Whisper yêu cầu WAV PCM16 16kHz mono.");
+        var header = ReadHeader(wavPath)!;
+        long limit = checked(chunkSeconds * 32000L), size = header.DataLength;
+        var list = new List<AudioChunkInfo>();
+        string token = Guid.NewGuid().ToString("N");
+        for(long offset=0;offset<size;offset+=limit)
+        {
+            ct.ThrowIfCancellationRequested();
+            long length = Math.Min(limit,size-offset);
+            bool temporary = size > limit || new FileInfo(wavPath).Length > limit + 44;
+            list.Add(new AudioChunkInfo {
+                FilePath = temporary ? Path.Combine(tempDir,$"chunk_{token}_{list.Count:D3}.wav") : wavPath,
+                StartOffsetSeconds = offset / 32000.0, DurationSeconds = length / 32000.0,
+                IsTemporary = temporary, SourceByteOffset = offset, SourceByteLength = length
+            });
+        }
+        return list;
+    }
+
+    public static void MaterializeWhisperChunk(string wavPath, AudioChunkInfo chunk, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!chunk.IsTemporary) return;
+        if (Path.GetFullPath(wavPath).Equals(Path.GetFullPath(chunk.FilePath),StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Không ghi đè bản ghi gốc.");
+        var header = ReadHeader(wavPath) ?? throw new InvalidDataException("WAV không hợp lệ.");
+        if (header.AudioFormat!=1||header.Channels!=1||header.SampleRate!=16000||header.BitsPerSample!=16||
+            chunk.SourceByteOffset<0||chunk.SourceByteLength<=0||chunk.SourceByteLength>9600000||
+            chunk.SourceByteOffset%2!=0||chunk.SourceByteLength%2!=0||chunk.SourceByteOffset>header.DataLength-chunk.SourceByteLength)
+            throw new InvalidDataException("Phạm vi chia đoạn không hợp lệ.");
+        Directory.CreateDirectory(Path.GetDirectoryName(chunk.FilePath)!);
+        string stage=chunk.FilePath+".part";
+        try
+        {
+            using (var src=File.OpenRead(wavPath))
+            using (var dst=new FileStream(stage,FileMode.CreateNew,FileAccess.Write))
+            using (var bw=new BinaryWriter(dst,Encoding.ASCII,leaveOpen:true))
+            {
+                WriteWavHeader(bw,16000,1,16,(uint)chunk.SourceByteLength,1);
+                src.Position=header.DataOffset+chunk.SourceByteOffset;
+                long remaining=chunk.SourceByteLength;
+                var buf=new byte[65536];
+                while(remaining>0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int n=(int)Math.Min(remaining,buf.Length);
+                    src.ReadExactly(buf.AsSpan(0,n));dst.Write(buf,0,n);remaining-=n;
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(stage,chunk.FilePath,overwrite:false);
+        }
+        finally { try { File.Delete(stage); } catch(IOException) { } }
     }
 
     public static List<AudioChunkInfo> SplitWavIntoChunks(string wavPath, string tempDir, long maxChunkBytes = 18 * 1024 * 1024, CancellationToken ct = default)

@@ -9,10 +9,12 @@ using MeetingAI.Core.Models;
 using MeetingAI.Core.Services;
 namespace MeetingAI.Native;
 
-internal sealed class SettingsWindow : Window
+internal sealed class SettingsPanel : UserControl
 {
     readonly SettingsStore _store; readonly LocalWhisperManager _whisper; readonly LocalWebApiServer _command;
     readonly AppSettings _draft;
+    readonly Window _owner; readonly Action _saved; readonly Action _close;
+    bool _dirty;
     readonly ComboBox _provider=new(),_stt=new(),_language=new(),_modelCatalog=new(),_loadedModels=new(),_template=new(),_summaryLanguage=new();
     readonly Slider _temperature=new(){Minimum=0,Maximum=1,TickFrequency=.05,IsSnapToTickEnabled=true};
     readonly TextBox _url=new(),_model=new(),_sttModel=new(),_customUrl=new(),_prompt=new(),_modelPath=new(){IsReadOnly=true},_systemGain=new(),_micGain=new(),_summaryPrompt=new();
@@ -33,13 +35,12 @@ internal sealed class SettingsWindow : Window
     private sealed record ProviderChoice(LlmProviderType Id,string Name);
     private sealed record SpeechChoice(SttProviderType Id,string Name);
     private sealed record LanguageChoice(string Id,string Name);
-    public SettingsWindow(SettingsStore store,LocalWhisperManager whisper,LocalWebApiServer command,string root)
+    public SettingsPanel(Window owner,SettingsStore store,LocalWhisperManager whisper,LocalWebApiServer command,string root,Action saved,Action close)
     {
-        _store=store;_whisper=whisper;_command=command;_draft=store.GetSnapshot();
-        Title="Cài đặt · MeetingAI Native"; Width=920; Height=710; MinWidth=620; MinHeight=530; WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        _owner=owner;_saved=saved;_close=close;_store=store;_whisper=whisper;_command=command;_draft=store.GetSnapshot();
         var dock=new DockPanel{Margin=new Thickness(16)};
         var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        footer.Children.Add(Button("Lưu cài đặt",Save));footer.Children.Add(new Button{Content="Đóng",IsCancel=true,Padding=new Thickness(15,7,15,7),Margin=new Thickness(4)});
+        footer.Children.Add(Button("Lưu cài đặt",Save));var closeButton=new Button{Content="Quay lại",Padding=new Thickness(15,7,15,7),Margin=new Thickness(4)};closeButton.Click+=(_,_)=>_close();footer.Children.Add(closeButton);
         DockPanel.SetDock(footer,Dock.Bottom);dock.Children.Add(footer);DockPanel.SetDock(_status,Dock.Bottom);dock.Children.Add(_status);
         var header=new StackPanel{Margin=new Thickness(0,0,0,10)};
         header.Children.Add(new TextBlock{Text="Cài đặt xử lý AI",FontWeight=FontWeights.SemiBold,FontSize=22});
@@ -117,7 +118,14 @@ internal sealed class SettingsWindow : Window
         _provider.SelectionChanged+=(_,_)=>{if(!_ready||_provider.SelectedValue is not LlmProviderType p)return;StoreProvider();_current=p;LoadProvider();};
         _timer.Tick+=(_,_)=>PollDownload();
         _status.Text="Chọn Lưu cài đặt để áp dụng.";
-        Loaded+=(_,_)=>{ApplyTheme();_timer.Start();};Closing+=(_,e)=>{if(_busy)e.Cancel=true;else{_timer.Stop();_keyReveal.Clear();}};
+        ApplyTheme();
+        foreach(var field in new[]{_url,_model,_sttModel,_customUrl,_prompt,_modelPath,_systemGain,_micGain,_summaryPrompt,_keyReveal})
+            field.TextChanged+=(_,_)=>MarkDirty();
+        _key.PasswordChanged+=(_,_)=>MarkDirty();_customKey.PasswordChanged+=(_,_)=>MarkDirty();
+        foreach(var field in new[]{_provider,_stt,_language,_template,_summaryLanguage})field.SelectionChanged+=(_,_)=>MarkDirty();
+        _temperature.ValueChanged+=(_,_)=>MarkDirty();
+        foreach(var field in new[]{_assistant,_alerts,_voice,_tray}){field.Checked+=(_,_)=>MarkDirty();field.Unchecked+=(_,_)=>MarkDirty();}
+        Loaded+=(_,_)=>_timer.Start();Unloaded+=(_,_)=>_timer.Stop();
     }
     static TabItem Tab(string title,StackPanel panel)=>new(){Header=title,Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
     static void Row(StackPanel p,string label,Control input){p.Children.Add(new TextBlock{Text=label,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,4)});input.MinHeight=29;input.Padding=new Thickness(6);p.Children.Add(input);}
@@ -127,15 +135,17 @@ internal sealed class SettingsWindow : Window
     void LoadProvider(){_loadingProvider=true;try{var c=_draft.GetProviderConfig(_current);_url.Text=c.BaseUrl;_key.Password=c.ApiKey;_keyReveal.Clear();_keyReveal.Visibility=Visibility.Collapsed;_key.Visibility=Visibility.Visible;_keyVisible=false;_keyToggle.Content="Hiện";_model.Text=c.SelectedModel;_loadedModels.ItemsSource=c.CachedModels;_loadedModels.SelectedValue=c.SelectedModel;bool offline=_current==LlmProviderType.OfflineBuiltIn;_offlineInfo.Visibility=offline?Visibility.Visible:Visibility.Collapsed;_providerFields.Visibility=offline?Visibility.Collapsed:Visibility.Visible;if(_providerCards.TryGetValue(_current,out var card))card.IsChecked=true;}finally{_loadingProvider=false;}}
     void ToggleKey()
     {
+        var wasDirty=_dirty;bool changed=_keyVisible&&_keyReveal.Text!=_key.Password;_loadingProvider=true;try{
         if(_keyVisible){_key.Password=_keyReveal.Text;_keyReveal.Clear();_keyReveal.Visibility=Visibility.Collapsed;_key.Visibility=Visibility.Visible;_keyToggle.Content="Hiện";_keyVisible=false;}
         else{_keyReveal.Text=_key.Password;_key.Visibility=Visibility.Collapsed;_keyReveal.Visibility=Visibility.Visible;_keyToggle.Content="Ẩn";_keyVisible=true;}
+        }finally{_loadingProvider=false;_dirty=wasDirty||changed;}
     }
     void UpdateSpeechPanel(){var v=_stt.SelectedValue is SttProviderType p?p:SttProviderType.LocalWhisper;_localSpeech.Visibility=v==SttProviderType.LocalWhisper?Visibility.Visible:Visibility.Collapsed;_apiSpeech.Visibility=v==SttProviderType.LocalWhisper?Visibility.Collapsed:Visibility.Visible;_customSpeech.Visibility=v==SttProviderType.CustomOpenAIWhisper?Visibility.Visible:Visibility.Collapsed;}
     void StoreProvider(){var c=_draft.GetProviderConfig(_current);c.BaseUrl=_url.Text.Trim();c.ApiKey=_keyVisible?_keyReveal.Text:_key.Password;c.SelectedModel=_model.Text.Trim();}
     async Task Test(bool load)
     {
         StoreProvider();var c=_draft.GetProviderConfig(_current);var selected=_current;
-        if(MessageBox.Show(this,"Kết nối đến nhà cung cấp đã chọn để "+(load?"tải model":"kiểm tra")+"?","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        if(MessageBox.Show(_owner,"Kết nối đến nhà cung cấp đã chọn để "+(load?"tải model":"kiểm tra")+"?","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         // Test without saving secrets or changing the active provider until explicit Save.
         var cfg=new ProviderConfig{Provider=selected,ApiKey=c.ApiKey,BaseUrl=c.BaseUrl,SelectedModel=c.SelectedModel};
         var llm=new LlmService();
@@ -149,8 +159,7 @@ internal sealed class SettingsWindow : Window
     }
     void ApplyTheme()
     {
-        if(Owner==null)return;
-        Resources.MergedDictionaries.Add(Owner.Resources);
+        Resources.MergedDictionaries.Add(_owner.Resources);
         SetResourceReference(BackgroundProperty,"Surface");SetResourceReference(ForegroundProperty,"TextColor");
         FontFamily=new FontFamily("Segoe UI");FontSize=13;
         _tabs?.SetResourceReference(Control.BackgroundProperty,"Panel");
@@ -192,7 +201,7 @@ internal sealed class SettingsWindow : Window
                 var del=Button("Xóa",async()=>{
                     if(_command.HasNativeJobs||_whisper.GetDownloadProgress().IsDownloading){_status.Text="Dừng xử lý hoặc tải model trước.";return;}
                     if(string.Equals(_store.GetSnapshot().LocalWhisperModelPath,item.LocalPath,StringComparison.OrdinalIgnoreCase)){_status.Text="Chọn model khác và lưu trước khi xóa model đang dùng.";return;}
-                    if(MessageBox.Show(this,$"Xóa file model {item.Name} ({item.SizeLabel}) khỏi ổ cứng?","Xác nhận",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+                    if(MessageBox.Show(_owner,$"Xóa file model {item.Name} ({item.SizeLabel}) khỏi ổ cứng?","Xác nhận",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
                     if(!await Task.Run(()=>_whisper.DeleteModel(item.Id)))throw new InvalidOperationException("Không xóa được model.");
                     if(string.Equals(_modelPath.Text,item.LocalPath,StringComparison.OrdinalIgnoreCase))_modelPath.Clear();
                     RefreshCatalog();_status.Text="Đã xóa model.";
@@ -228,7 +237,7 @@ internal sealed class SettingsWindow : Window
     Task PickModel()
     {
         var picker=new OpenFileDialog{Filter="Whisper model|*.bin"};
-        if(picker.ShowDialog(this)==true){_pendingDownloadId=null;_modelPath.Text=picker.FileName;_status.Text="Bấm Lưu cài đặt để dùng model này.";RefreshCatalog();}
+        if(picker.ShowDialog(_owner)==true){_pendingDownloadId=null;_modelPath.Text=picker.FileName;_status.Text="Bấm Lưu cài đặt để dùng model này.";RefreshCatalog();}
         return Task.CompletedTask;
     }
     void AddGlossary()
@@ -256,8 +265,11 @@ internal sealed class SettingsWindow : Window
             s.SystemGain=sys;s.MicGain=mic;s.AssistantEnabled=_assistant.IsChecked==true;s.AssistantAlertsEnabled=_alerts.IsChecked==true;
             s.AssistantVoiceEnabled=_voice.IsChecked==true;s.MinimizeToTray=_tray.IsChecked==true;
         });
-        _status.Text="Đã lưu cài đặt.";
+        _dirty=false;_status.Text="Đã lưu cài đặt.";_saved();
     }
+    private void MarkDirty(){if(_ready&&!_loadingProvider)_dirty=true;}
+    internal bool CanLeave(){if(_busy){_status.Text="Đang xử lý cài đặt. Chờ hoàn tất.";return false;}return !_dirty||MessageBox.Show(_owner,"Bỏ các thay đổi cài đặt chưa lưu?","Cài đặt",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;}
+    internal void Release(){_timer.Stop();_loadingProvider=true;_keyReveal.Clear();_key.Password="";_customKey.Password="";_loadingProvider=false;}
 #if MEETINGAI_NATIVE_CI
     internal bool SmokeCatalogAndKeyVisibility()
     {

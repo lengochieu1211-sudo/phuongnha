@@ -26,6 +26,12 @@ public sealed class SpeechCheckpoint
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config)));
     }
 
+    // Preserve the original fingerprint for five-minute legacy checkpoints.
+    // New shorter partitions get a different key so incompatible boundaries
+    // can never be mistaken for completed audio.
+    public static string ForChunkDuration(string legacyFingerprint,int seconds)
+        => seconds==300?legacyFingerprint:Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacyFingerprint+"|lazy-pcm-v1|"+seconds.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
     public static SpeechCheckpoint Load(string? path, string fingerprint, int count, IReadOnlyList<AudioChunkInfo>? chunks = null)
     {
         if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))

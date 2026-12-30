@@ -140,9 +140,10 @@ internal static class NativeSmoke
             checks.Add("Non-modal assistant popover");
             Check(window.SmokeDesktopExtras(),"Desktop voice guard/tray restoration failed");
             checks.Add("Voice guard prevents recording/pending/busy speech; tray restore or safe visible fallback");
-            var guide=new NativeGuideWindow(window,root);guide.Show();
-            await Capture(guide,Path.Combine(dir,"09-native-guide.png"));guide.Close();
-            checks.Add("Native guide displays actual prior WPF screenshot");
+            var guide=window.SmokeOpenGuide();
+            Check(window.SmokeAuxVisible(false)&&guide.SectionCount==8,"Original in-page guide sections missing");
+            await Capture(window,Path.Combine(dir,"09-native-guide.png"));window.SmokeDiscardAux();
+            checks.Add("Eight original guide sections in main window, actual WPF screenshots");
             foreach(var fmt in new[]{"docx","xlsx","srt","md"})
             {
                 var output=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{done.Id}/export-save",new{format=fmt}));
@@ -177,20 +178,20 @@ internal static class NativeSmoke
             // Exercise the real settings window, draft/close vs explicit save.
             var manager=new LocalWhisperManager(root);
             var initialPath=settings.GetSnapshot().LocalWhisperModelPath;
-            var settingsDialog=new SettingsWindow(settings,manager,api,root){Owner=window};
-            settingsDialog.Show();
-            await Capture(settingsDialog,Path.Combine(dir,"07-native-ai-settings.png"));
+            var settingsDialog=window.SmokeOpenSettings();
+            Check(window.SmokeAuxVisible(true),"Settings not embedded in main window");
+            await Capture(window,Path.Combine(dir,"07-native-ai-settings.png"));
             settingsDialog.SmokeSttTab();
             Check(settingsDialog.SmokeSpeechVisibility(),"STT field visibility differs from provider");
             Check(settingsDialog.SmokeCatalogAndKeyVisibility(),"Model catalog or API key reveal/hide missing");checks.Add("Model catalog rows and API key reveal/hide are local draft only");
             checks.Add("Provider cards and conditional offline/custom STT fields");
-            await Capture(settingsDialog,Path.Combine(dir,"06-native-settings.png"));
+            await Capture(window,Path.Combine(dir,"06-native-settings.png"));
             settingsDialog.SmokeDraftModel("");
             Check(settings.GetSnapshot().LocalWhisperModelPath==initialPath,"Draft mutated stored model");
-            settingsDialog.Close();
+            window.SmokeDiscardAux();
             Check(settings.GetSnapshot().LocalWhisperModelPath==initialPath,"Close changed model without Save");
-            var settingsDialog2=new SettingsWindow(settings,manager,api,root){Owner=window};
-            settingsDialog2.Show();settingsDialog2.SmokeDesktopSettings();settingsDialog2.SmokeSummarySettings();settingsDialog2.SmokeDraftModel("");
+            var settingsDialog2=window.SmokeOpenSettings();
+            Check(window.SmokeAuxVisible(true),"Settings did not reopen inline");settingsDialog2.SmokeDesktopSettings();settingsDialog2.SmokeSummarySettings();settingsDialog2.SmokeDraftModel("");
             await settingsDialog2.SmokeSave();
             Check(settings.GetSnapshot().SummaryLanguage=="en"&&Math.Abs(settings.GetSnapshot().Temperature-.35)<.001&&settings.GetSnapshot().SttInitialPrompt.Contains("xương phụ"),"Summary settings/glossary lost");
             checks.Add("Language, temperature and glossary save");
@@ -200,8 +201,8 @@ internal static class NativeSmoke
             settingsDialog2.SmokeDraftModel(model);
             await settingsDialog2.SmokeSave();
             Check(settings.GetSnapshot().LocalWhisperModelPath==model,"Saved model mismatch");
-            settingsDialog2.Close();
-            checks.Add("Native Settings theme, draft/close preserves selected model, explicit save persists");
+            window.SmokeDiscardAux();
+            checks.Add("Native inline Settings theme, draft/close preserves selected model, explicit save persists");
             File.WriteAllText(Path.Combine(dir,"native-smoke.json"),JsonSerializer.Serialize(new{status="PASS",checks,source=Program.BuildInfo,elapsedSeconds=timer.Elapsed.TotalSeconds,port=api.Port}));
             Environment.ExitCode=0;
         }

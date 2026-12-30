@@ -32,6 +32,10 @@ public partial class MainWindow : Window
     private bool _updatingModels;
     private readonly DispatcherTimer _playerClock = new() { Interval=TimeSpan.FromMilliseconds(300) };
     private bool _assistantAlerts, _compactLayout;
+    private SettingsPanel? _settingsPanel;
+    private NativeGuidePanel? _guidePanel;
+    private bool _auxReturnStudio;
+    private bool AuxVisible=>_settingsPanel!=null||_guidePanel!=null;
     private bool _assistantEnabled,_voiceEnabled,_trayEnabled,_fullExit,_sessionEnding;
     private readonly DesktopVoice _voice=new();
     private NativeTray? _tray;
@@ -85,7 +89,7 @@ public partial class MainWindow : Window
             UpdateCompactLayout();
             await Run(async () => { await Devices(); await RefreshStatus(); await RefreshHistoryAsync(); });
             if (recovered + jobs > 0) StatusText.Text = $"Đã khôi phục {recovered} bản ghi và {jobs} tác vụ gián đoạn.";
-            if (!_store.GetSnapshot().QuickGuideCompleted && !NativeSmoke.Enabled) ShowGuide(this, new RoutedEventArgs());
+            if (!_store.GetSnapshot().QuickGuideCompleted && !NativeSmoke.Enabled) ShowQuickGuide();
             if (NativeSmoke.Enabled) await NativeSmoke.RunAsync(this, _command, _repo, _store, _root);
         };
         Closing += OnClosing;
@@ -151,12 +155,13 @@ public partial class MainWindow : Window
     private void AutoProcessChanged(object sender,RoutedEventArgs e){if(_ready&&!_loadingSettings)_store.Update(s=>s.AutoSummarizeAfterTranscribe=AutoProcess.IsChecked==true);}
     private void SetStudio(bool studio)
     {
+        if(AuxVisible)return;
         StudioView.Visibility=studio?Visibility.Visible:Visibility.Collapsed;
         MeetingView.Visibility=studio?Visibility.Collapsed:Visibility.Visible;
         ReturnMeetingButton.Visibility=studio&&_selected!=null?Visibility.Visible:Visibility.Collapsed;
     }
-    private void OpenStudio(object sender,RoutedEventArgs e){if(!_ready||_busy||_command.HasNativeJobs||_recording.IsRecording||_recording.HasPendingSave)return;if(_playing!=null)_player.Pause();SetStudio(true);UpdateControls();}
-    private void ReturnMeeting(object sender,RoutedEventArgs e){if(_selected!=null&&!_recording.IsRecording&&!_recording.HasPendingSave){SetStudio(false);UpdateControls();}}
+    private void OpenStudio(object sender,RoutedEventArgs e){if(!_ready||_busy||_command.HasNativeJobs||!TryLeaveAux())return;if(_playing!=null)_player.Pause();SetStudio(true);UpdateControls();}
+    private void ReturnMeeting(object sender,RoutedEventArgs e){if(_selected!=null&&!_recording.IsRecording&&!_recording.HasPendingSave&&TryLeaveAux()){SetStudio(false);UpdateControls();}}
     private void ToggleTheme(object sender,RoutedEventArgs e)
     {
         var s = _store.Update(x => x.Theme = x.Theme == "light" ? "dark" : "light");
@@ -223,7 +228,7 @@ public partial class MainWindow : Window
     private async void SelectMeeting(object sender,SelectionChangedEventArgs e)
     {
         if (!_ready || _loadingHistory || _busy || _historyPending || _command.HasNativeJobs || History.SelectedItem is not MeetingHistoryEntry entry) return;
-        if (!DiscardEdits()) { _loadingHistory=true; History.SelectedItem=History.Items.Cast<MeetingHistoryEntry>().FirstOrDefault(x=>x.Id==_selected?.Id); _loadingHistory=false; return; }
+        if (!TryLeaveAux()||!DiscardEdits()) { _loadingHistory=true; History.SelectedItem=History.Items.Cast<MeetingHistoryEntry>().FirstOrDefault(x=>x.Id==_selected?.Id); _loadingHistory=false; return; }
         _searchDelay.Stop();
         await Run(async () => {
             var meeting=await Task.Run(()=>_repo.GetById(entry.Id));
@@ -330,8 +335,9 @@ public partial class MainWindow : Window
         bool hasMeeting=_selected!=null;
         bool hasAudio=_selected?.AudioFilePath is string path && File.Exists(path);
         StartButton.IsEnabled=CheckButton.IsEnabled=!capture&&available;
-        NavStudioButton.IsEnabled=!processing&&!_busy&&!_closeInProgress&&!capture;ReturnMeetingButton.IsEnabled=available&&!capture;
-        ReturnMeetingButton.Visibility=StudioView.Visibility==Visibility.Visible&&hasMeeting?Visibility.Visible:Visibility.Collapsed;
+        NavStudioButton.IsEnabled=!processing&&!_busy&&!_closeInProgress&&(!capture||AuxVisible);ReturnMeetingButton.IsEnabled=available&&!capture;
+        ReturnRecordingButton.Visibility=capture&&AuxVisible?Visibility.Visible:Visibility.Collapsed;ReturnRecordingButton.Content="Quay lại phòng ghi âm · "+Elapsed.Text;
+        ReturnMeetingButton.Visibility=(StudioView.Visibility==Visibility.Visible||AuxVisible)&&hasMeeting?Visibility.Visible:Visibility.Collapsed;
         StartButton.Visibility=CheckButton.Visibility=capture?Visibility.Collapsed:Visibility.Visible;
         RecordTitle.IsEnabled=SystemGain.IsEnabled=MicGain.IsEnabled=!capture&&!_busy;
         CaptionToggle.IsEnabled=!_busy&&!_closeInProgress;
@@ -404,7 +410,7 @@ public partial class MainWindow : Window
     }
     private async void ImportAudio(object sender,RoutedEventArgs e)
     {
-        if(!DiscardEdits())return;
+        if(!TryLeaveAux()||!DiscardEdits())return;
         await Run(async()=>{var r=await Cmd("POST","/api/dialogs/pick-audio");if(r.TryGetProperty("meeting",out var m))await RefreshHistoryAsync(Read<MeetingRecord>(m).Id);});
     }
     private void AudioDragOver(object sender,DragEventArgs e){e.Effects=Dropzone.IsEnabled&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;}
@@ -416,7 +422,7 @@ public partial class MainWindow : Window
     }
     private async void CreateText(object sender,RoutedEventArgs e)
     {
-        if(!DiscardEdits())return;
+        if(!TryLeaveAux()||!DiscardEdits())return;
         var d=new PasteMeetingWindow(this);
         if(d.ShowDialog()!=true)return;
         await Run(()=>CreateTextCore(d.MeetingName,d.Transcript,d.UseOffline));
@@ -566,12 +572,37 @@ public partial class MainWindow : Window
     private void OpenSettings(object sender,RoutedEventArgs e)
     {
         if(_busy||_historyPending||_command.HasNativeJobs||_recording.IsRecording||_recording.HasPendingSave){StatusText.Text="Dừng và lưu trước khi đổi cài đặt.";return;}
-        var d=new SettingsWindow(_store,_whisper,_command,_root){Owner=this}; d.ShowDialog();LoadSettings();
+        if(_settingsPanel!=null)return;
+        if(!TryLeaveAux())return;
+        _auxReturnStudio=StudioView.Visibility==Visibility.Visible||_selected==null;
+        _settingsPanel=new SettingsPanel(this,_store,_whisper,_command,_root,()=>LoadSettings(),()=>CloseAux());
+        SettingsHost.Content=_settingsPanel;SettingsHost.Visibility=Visibility.Visible;
+        StudioView.Visibility=MeetingView.Visibility=Visibility.Collapsed;UpdateControls();
     }
     private void ShowGuide(object sender,RoutedEventArgs e)
     {
-        if(_recording.IsRecording||_recording.HasPendingSave){StatusText.Text="Dừng và lưu bản ghi trước khi mở hướng dẫn.";return;}
+        if(_guidePanel!=null)return;
+        if(_busy||!TryLeaveAux())return;
+        _auxReturnStudio=StudioView.Visibility==Visibility.Visible||_selected==null;
+        _guidePanel=new NativeGuidePanel(this,_root,ShowQuickGuide,()=>OpenStudio(this,new RoutedEventArgs()));
+        GuideHost.Content=_guidePanel;GuideHost.Visibility=Visibility.Visible;
+        StudioView.Visibility=MeetingView.Visibility=Visibility.Collapsed;UpdateControls();
+    }
+    private void ShowQuickGuide()
+    {
         var guide=new NativeGuideWindow(this,_root);guide.ShowDialog();_store.Update(x=>x.QuickGuideCompleted=true);
+    }
+    private bool TryLeaveAux()
+    {
+        if(!AuxVisible)return true;
+        if(_settingsPanel!=null&&!_settingsPanel.CanLeave())return false;
+        RemoveAux();SetStudio(_auxReturnStudio||_selected==null);UpdateControls();return true;
+    }
+    private void CloseAux()=>TryLeaveAux();
+    private void RemoveAux()
+    {
+        _settingsPanel?.Release();_settingsPanel=null;_guidePanel=null;
+        SettingsHost.Content=GuideHost.Content=null;SettingsHost.Visibility=GuideHost.Visibility=Visibility.Collapsed;
     }
     private string? AssistantContextNotice()
     {
@@ -617,7 +648,7 @@ public partial class MainWindow : Window
             if(_tray?.TryHide(_recording.IsRecording)==true)return;
         }
         if(_busy||_polling||_closeInProgress){StatusText.Text="Đang xử lý, thử đóng lại sau.";return;}
-        if(!DiscardEdits())return;
+        if(!TryLeaveAux()||!DiscardEdits())return;
         if(_command.HasNativeJobs&&MessageBox.Show(this,"Dừng tác vụ AI và giữ tiến độ đã lưu?","Thoát",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         _closeInProgress=true;_voice.Dispose();_timer.Stop();_playerClock.Stop();_searchDelay.Stop();++_historyRevision;_historyScan?.Cancel();
         try
@@ -668,6 +699,18 @@ public partial class MainWindow : Window
     {
         await Run(()=>CreateTextCore(title,transcript,offline));return _job;
     }
+    internal SettingsPanel SmokeOpenSettings()
+    {
+        OpenSettings(this,new RoutedEventArgs());
+        return _settingsPanel??throw new InvalidOperationException("Settings host did not open");
+    }
+    internal NativeGuidePanel SmokeOpenGuide()
+    {
+        ShowGuide(this,new RoutedEventArgs());
+        return _guidePanel??throw new InvalidOperationException("Guide host did not open");
+    }
+    internal bool SmokeAuxVisible(bool settings)=>settings?SettingsHost.IsVisible&&!StudioView.IsVisible&&!MeetingView.IsVisible:GuideHost.IsVisible&&!StudioView.IsVisible&&!MeetingView.IsVisible;
+    internal void SmokeDiscardAux(){RemoveAux();SetStudio(_auxReturnStudio||_selected==null);UpdateControls();}
     internal bool SmokeBuildLabel=>VersionLabel.Text=="v"+Program.BuildInfo.Split('·')[0].Trim()+" · Native";
     internal async Task<bool> SmokeAwaitAnalysisIdle()
     {

@@ -630,6 +630,64 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(dataSize + 44L, new FileInfo(wav).Length);
     }
 
+    private string CreateSparseNativeWav(string name,int seconds)
+    {
+        var wav=Path.Combine(_tempRoot,name);
+        WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
+        int bytes=checked(seconds*32000);
+        using(var fs=new FileStream(wav,FileMode.Open,FileAccess.ReadWrite))
+        using(var bw=new BinaryWriter(fs))
+        {
+            fs.SetLength(44L+bytes);fs.Position=4;bw.Write((uint)(36+bytes));fs.Position=40;bw.Write((uint)bytes);
+            fs.Position=44L+120*32000L;bw.Write((short)12345);
+        }
+        return wav;
+    }
+
+    [Fact]
+    public void LongWhisperPlan_MaterializesOnlySelectedChunk_ExactBoundaryAndSourceHash()
+    {
+        var wav=CreateSparseNativeWav("37m21.wav",2241);
+        var original=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav));
+        var dir=Path.Combine(_tempRoot,"lazy");
+        var chunks=WavUtils.PlanWhisperChunks(wav,dir,120);
+        Assert.Equal(19,chunks.Count);Assert.Equal(2241,chunks.Sum(x=>x.DurationSeconds),3);
+        Assert.False(Directory.Exists(dir));
+        for(int i=0;i<chunks.Count;i++)Assert.Equal(i*120,chunks[i].StartOffsetSeconds,3);
+        WavUtils.MaterializeWhisperChunk(wav,chunks[1]);
+        Assert.Single(Directory.GetFiles(dir));Assert.True(SttService.CanUseNativePcmDirectly(chunks[1].FilePath));
+        using(var stream=File.OpenRead(chunks[1].FilePath)){var h=WavUtils.ReadHeader(stream)!;stream.Position=h.DataOffset;using var read=new BinaryReader(stream);Assert.Equal((short)12345,read.ReadInt16());}
+        File.Delete(chunks[1].FilePath);
+        WavUtils.MaterializeWhisperChunk(wav,chunks[^1]);Assert.Equal(81,WavUtils.GetDurationSeconds(chunks[^1].FilePath),3);
+        using var cts=new CancellationTokenSource();cts.Cancel();
+        Assert.Throws<OperationCanceledException>(()=>WavUtils.MaterializeWhisperChunk(wav,chunks[0],cts.Token));
+        Assert.False(File.Exists(chunks[0].FilePath));
+        Assert.Equal(original,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
+    }
+
+    [Fact]
+    public async Task LongWhisperAutoSplit_ResumesTwoMinuteCheckpointAndLegacyFiveMinuteCheckpoint()
+    {
+        var wav=CreateSparseNativeWav("16m1.wav",961);
+        var model=Path.Combine(_tempRoot,"synthetic.bin");File.WriteAllBytes(model,new byte[]{1,2,3});
+        var settings=new AppSettings{ActiveSttProvider=SttProviderType.LocalWhisper,LocalWhisperModelPath=model,SttLanguage="en"};
+        var baseKey=await SpeechCheckpoint.GetFingerprintAsync(wav,model,"en",settings.SttInitialPrompt,CancellationToken.None);
+        var key=SpeechCheckpoint.ForChunkDuration(baseKey,120);Assert.NotEqual(baseKey,key);
+        var path=Path.Combine(_tempRoot,"progress.json");
+        var first=new ScriptedWhisperRunner{FailOn=2};
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>new SttService(localRunner:first).TranscribeAsync(wav,settings,checkpointPath:path));
+        Assert.Equal(1,SpeechCheckpoint.Load(path,key,9).CompletedChunks);
+        var retry=new ScriptedWhisperRunner();
+        var result=await new SttService(localRunner:retry).TranscribeAsync(wav,settings,checkpointPath:path);
+        Assert.Equal(8,retry.Calls);Assert.Equal(9,result.Segments.Count);Assert.Contains(result.Segments,x=>x.StartSeconds==120);
+        Assert.Equal(9,SpeechCheckpoint.Load(path,key,9).CompletedChunks);
+        new SpeechCheckpoint{Fingerprint=baseKey,ChunkCount=4,CompletedChunks=1,Segments=new(){new TranscriptSegment{StartSeconds=0,EndSeconds=0.5,Text="Legacy progress"}}}.Save(path);
+        var legacy=new ScriptedWhisperRunner();
+        var legacyResult=await new SttService(localRunner:legacy).TranscribeAsync(wav,settings,checkpointPath:path);
+        Assert.Equal(3,legacy.Calls);Assert.Contains(legacyResult.Segments,x=>x.Text=="Legacy progress");Assert.Contains(legacyResult.Segments,x=>x.StartSeconds==300);
+        Assert.Equal(4,SpeechCheckpoint.Load(path,baseKey,4).CompletedChunks);
+    }
+
     [Fact]
     public void WavUtils_CancelledPreprocessingPreservesExistingOutputAndRejectsUnsupportedAudio()
     {
