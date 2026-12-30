@@ -56,7 +56,7 @@
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
     <Button Content="☼ Giao diện" Click="ToggleTheme"/><Button Content="Hướng dẫn" Click="ShowGuide"/><Button Content="⚙ Cài đặt" Click="OpenSettings"/>
    </StackPanel>
-   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.3" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
+   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.4" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
   </DockPanel>
   <Grid Grid.Row="1">
    <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -78,8 +78,9 @@
     <Border Background="{DynamicResource Panel}" CornerRadius="9" Padding="11" Margin="0,0,0,9">
      <StackPanel>
       <DockPanel><TextBlock DockPanel.Dock="Right" x:Name="Elapsed" Text="00:00" FontSize="25" FontWeight="Bold" Foreground="#58ABFF"/><StackPanel><TextBlock Text="Phòng ghi âm" FontSize="19" FontWeight="SemiBold"/><TextBlock x:Name="RecordingState" Text="Sẵn sàng" Foreground="{DynamicResource Muted}"/></StackPanel></DockPanel>
-      <WrapPanel><Button x:Name="CheckButton" Content="Kiểm tra âm thanh (20s)" Click="AudioCheck"/><Button x:Name="PauseButton" Content="Tạm dừng" Click="PauseResume"/><Button x:Name="StopButton" Content="Dừng &amp; lưu" Background="#8C363A" Foreground="White" Click="StopRecording"/><CheckBox x:Name="CaptionToggle" Content="Phụ đề trực tiếp" Checked="CaptionChanged" Unchecked="CaptionChanged"/></WrapPanel>
+      <WrapPanel x:Name="CaptureActions"><Button x:Name="PauseButton" Content="Tạm dừng" Click="PauseResume"/><Button x:Name="StopButton" Content="Dừng &amp; lưu" Background="#8C363A" Foreground="White" Click="StopRecording"/></WrapPanel>
       <Expander x:Name="RecorderExpander" Header="Thiết bị &amp; kiểm tra âm thanh" IsExpanded="True" Foreground="{DynamicResource TextColor}"><StackPanel>
+      <WrapPanel><Button x:Name="CheckButton" Content="Kiểm tra âm thanh (20s)" Click="AudioCheck"/><CheckBox x:Name="CaptionToggle" Content="Phụ đề trực tiếp" Checked="CaptionChanged" Unchecked="CaptionChanged"/></WrapPanel>
       <WrapPanel Margin="0,4,0,2"><ComboBox Width="150" x:Name="Mode"/><ComboBox Width="205" x:Name="OutputDevice" DisplayMemberPath="Name" SelectedValuePath="Id"/><ComboBox Width="205" x:Name="InputDevice" DisplayMemberPath="Name" SelectedValuePath="Id"/><Button x:Name="RefreshDeviceButton" Content="Làm mới" Click="RefreshDevices"/></WrapPanel>
 
       <Grid Margin="0,2,0,2"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -92,9 +93,9 @@
      <StackPanel>
       <TextBlock x:Name="MeetingTitle" Text="Chọn hoặc tạo cuộc họp" FontSize="18" FontWeight="SemiBold"/>
       <TextBlock x:Name="MeetingMeta" Foreground="{DynamicResource Muted}" Margin="0,2,0,4"/>
-      <WrapPanel><ComboBox x:Name="SpeechProvider" Width="145"/><ComboBox x:Name="LanguagePicker" Width="122"/><ComboBox x:Name="SummaryProvider" Width="150"/><ComboBox x:Name="TemplatePicker" Width="185"/></WrapPanel>
+      <Expander x:Name="ProcessingExpander" Header="Thiết lập STT · AI · mẫu biên bản" IsExpanded="True" Foreground="{DynamicResource TextColor}" Margin="0,2,0,4"><WrapPanel Margin="0,3,0,0"><ComboBox x:Name="SpeechProvider" Width="145"/><ComboBox x:Name="LanguagePicker" Width="122"/><ComboBox x:Name="SummaryProvider" Width="150"/><ComboBox x:Name="TemplatePicker" Width="185"/></WrapPanel></Expander>
       <WrapPanel><Button x:Name="PipelineButton" Content="Xử lý &amp; tóm tắt" Background="#2477C9" Foreground="White" Click="Pipeline"/><Button x:Name="TranscribeButton" Content="Chuyển lời thoại" Click="Transcribe"/><Button x:Name="SummarizeButton" Content="Tóm tắt" Click="Summarize"/><Button Content="Dừng xử lý" Click="CancelJob" x:Name="CancelButton"/><Button x:Name="RenameButton" Content="Đổi tên" Click="RenameMeeting"/><Button x:Name="DeleteButton" Content="Xóa" Click="DeleteMeeting"/></WrapPanel>
-      <TextBlock x:Name="JobState" Foreground="{DynamicResource Muted}"/>
+      <TextBlock x:Name="JobState" Foreground="{DynamicResource Muted}" MaxHeight="38"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
      </StackPanel>
     </Border>
     <Border Grid.Row="2" Background="{DynamicResource Panel}" CornerRadius="9" Padding="10">
@@ -112,6 +113,6 @@
     </Border>
    </Grid>
   </Grid>
-  <DockPanel Grid.Row="2" Margin="0,10,0,0"><Button DockPanel.Dock="Right" Content="●" ToolTip="Trợ lý MeetingAI" x:Name="AssistantButton" Click="ShowAssistant" Padding="8,2" MinHeight="26"/><TextBlock x:Name="StatusText" Text="Sẵn sàng" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/></DockPanel>
+  <DockPanel Grid.Row="2" Margin="0,10,0,0"><Button DockPanel.Dock="Right" Content="●" ToolTip="Trợ lý MeetingAI" x:Name="AssistantButton" Click="ShowAssistant" Padding="8,2" MinHeight="26"/><TextBlock x:Name="StatusText" Text="Sẵn sàng" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding RelativeSource={RelativeSource Self},Path=Text}"/></DockPanel>
  </Grid>
 </Window>

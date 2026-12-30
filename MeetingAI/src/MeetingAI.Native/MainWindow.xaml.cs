@@ -24,7 +24,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly MediaPlayer _player = new();
     private string? _playing;
-    private bool _assistantAlerts;
+    private bool _assistantAlerts, _compactLayout;
     private bool _ready, _busy, _polling, _loadingHistory, _closingApproved, _closeInProgress;
     private MeetingRecord? _selected;
     private JobStatus? _job;
@@ -52,9 +52,11 @@ public partial class MainWindow : Window
         RefreshHistory();
         UpdateControls();
         _timer.Tick += Poll;
+        SizeChanged += (_,_)=>UpdateCompactLayout();
         Loaded += async (_, _) =>
         {
             _timer.Start();
+            UpdateCompactLayout();
             await Run(async () => { await Devices(); await RefreshStatus(); });
             if (recovered + jobs > 0) StatusText.Text = $"Đã khôi phục {recovered} bản ghi và {jobs} tác vụ gián đoạn.";
             if (!_store.GetSnapshot().QuickGuideCompleted && !NativeSmoke.Enabled) ShowGuide(this, new RoutedEventArgs());
@@ -195,6 +197,15 @@ public partial class MainWindow : Window
         catch(Exception ex){AppLogger.Error("Native status poll",ex);StatusText.Text=ex.Message;}
         finally{_polling=false;}
     }
+    private void UpdateCompactLayout()
+    {
+        if(!_ready)return;
+        bool compact=ActualWidth<960 || ActualHeight<660;
+        if(compact==_compactLayout)return;
+        _compactLayout=compact;
+        ProcessingExpander.IsExpanded=!compact;
+        if(compact&&!_recording.IsRecording&&!_recording.HasPendingSave)RecorderExpander.IsExpanded=false;
+    }
     private void UpdateControls()
     {
         if(!_ready)return;
@@ -214,6 +225,7 @@ public partial class MainWindow : Window
         RefreshDeviceButton.IsEnabled=!capture&&available;
         EditSummary.IsEnabled=hasMeeting&&available&&!capture;
         StopButton.IsEnabled=capture&&!_busy&&!_closeInProgress;
+        CaptureActions.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
         PauseButton.Visibility=StopButton.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
         PauseButton.IsEnabled=_recording.IsRecording&&!_recording.HasRecordingFault&&!_busy&&!_closeInProgress;
         PauseButton.Content=_recording.IsPaused?"Tiếp tục":"Tạm dừng";
