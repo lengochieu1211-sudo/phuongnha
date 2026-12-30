@@ -33,6 +33,8 @@ internal static class NativeSmoke
         {
             Check(api.Port==0,"Native allocated a TCP port");checks.Add("No TCP port; in-process commands");
             await Capture(window,Path.Combine(dir,"01-native-home.png"));
+            Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Old-style studio must be default, ready; no auto-record");
+            checks.Add("Separate recording room, explicit Record; no auto-record");
             var input=Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
             var model=Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
             Check(File.Exists(input)&&File.Exists(model),"Synthetic fixture missing");
@@ -42,7 +44,13 @@ internal static class NativeSmoke
             var meeting=MainWindow.Read<MeetingRecord>(r.GetProperty("meeting"));
             Check(meeting.AudioFilePath!=input&&File.Exists(meeting.AudioFilePath),"Native import failed");checks.Add("Native audio import; owned copy");
             await window.SmokeRefresh(meeting.Id);
+            Check(window.SmokeMeetingVisible,"Import should open meeting detail");
+            window.SmokeOpenStudio();
             await Capture(window,Path.Combine(dir,"02-native-recording.png"));
+            Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Studio navigation lost recorder readiness");
+            window.SmokeReturnMeeting();
+            Check(window.SmokeMeetingVisible,"Return to selected meeting failed");
+            checks.Add("Studio / selected meeting navigation preserves imported record");
             var jobResponse=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{meeting.Id}/pipeline",new{provider="OfflineBuiltIn",sttProvider="LocalWhisper",sttLanguage="en",templateId="phanvu"}));
             var job=MainWindow.Read<JobStatus>(jobResponse.GetProperty("job"));
             var same=await Task.Run(()=>api.InvokeNativeAsync("GET",$"/api/meetings/{meeting.Id}/active-job"));
@@ -114,3 +122,4 @@ internal static class NativeSmoke
     internal static Task RunAsync(MainWindow w,LocalWebApiServer a,MeetingRepository r,SettingsStore s,string root)=>Task.CompletedTask;
 #endif
 }
+
