@@ -47,11 +47,29 @@ internal static class NativeSmoke
             settings.Update(s=>{s.LocalWhisperModelPath=model;s.SttLanguage="en";s.ActiveLlmProvider=LlmProviderType.OfflineBuiltIn;});
             var progressSamples=new List<WhisperWorkerProgress>();
             var progressRunner=new WhisperProcessRunner(Environment.ProcessPath!);
-            await progressRunner.RunAsync(new WhisperChunkRequest(model,input,"en",null,2),CancellationToken.None,p=>progressSamples.Add(p));
-            Check(progressSamples.Count>0&&progressSamples.Any(x=>x.Percent.HasValue),"No real native worker progress callback reached host");
+            // Worker contract requires PCM16 16k mono. Windows SpeechSynthesizer
+            // emits a different WAV format; exercise production normalization
+            // before repeating the synthetic PCM into a multi-window fixture.
+            var normalized=Path.Combine(root,"ci-progress-normalized.wav");
+            var longer=Path.Combine(root,"ci-progress-longer.wav");
+            try
+            {
+                WavUtils.ConvertWavTo16kMono(input,normalized);
+                var header=WavUtils.ReadHeader(normalized)??throw new InvalidDataException("Normalized CI input invalid");
+                byte[] pcm=new byte[checked((int)header.DataLength)];
+                using(var source=File.OpenRead(normalized)){source.Position=header.DataOffset;source.ReadExactly(pcm);}
+                int samples=pcm.Length/2;var repeated=new float[checked(samples*12)];
+                for(int i=0;i<repeated.Length;i++)repeated[i]=System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan((i%samples)*2,2))/32768f;
+                WavUtils.Write16kMonoPcmWav(longer,repeated);
+                Check(SttService.CanUseNativePcmDirectly(longer)&&WavUtils.GetDurationSeconds(longer)>40,"Progress test fixture not native PCM or too short");
+                await progressRunner.RunAsync(new WhisperChunkRequest(model,longer,"en",null,2),CancellationToken.None,p=>progressSamples.Add(p));
+            }
+            finally {File.Delete(normalized);File.Delete(longer);}
+            Check(progressSamples.Count>1&&progressSamples.Any(x=>x.Percent.HasValue),"No real native worker progress callback reached host");
             var percentages=progressSamples.Where(x=>x.Percent.HasValue).Select(x=>x.Percent!.Value).ToArray();
             Check(percentages.All(p=>p is >=0 and <=100)&&percentages.SequenceEqual(percentages.OrderBy(p=>p)),"Invalid or regressing worker progress");
-            checks.Add("Real isolated worker progress callback and elapsed time reach host");
+            Check(percentages.Any(p=>p>0&&p<100),"No intermediate progress delivered for multi-window recognition");
+            checks.Add("Real isolated worker intermediate progress callback and elapsed time reach host");
             Check(window.SmokeResolvedNotice(),"Stale assistant notice after model selected");
             checks.Add("Assistant clears stale missing-model notice on resolution");
             var dropped=await api.ImportNativeAudioAsync(input);
