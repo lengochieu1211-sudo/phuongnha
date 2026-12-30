@@ -6,6 +6,9 @@ namespace MeetingAI.Core.Services;
 
 public sealed record MeetingHistoryEntry(string Id,string Title,DateTimeOffset CreatedAt,MeetingStatus Status,bool SummaryNeedsReview)
 {
+    public string DetectedApp { get; init; } = "";
+    public double DurationSeconds { get; init; }
+    public string DurationLabel => TimeSpan.FromSeconds(Math.Max(0, DurationSeconds)).ToString(@"hh\:mm\:ss");
     public string StatusLabel => Status switch
     {
         MeetingStatus.Recorded => "Đã ghi âm",
@@ -171,7 +174,7 @@ public sealed class MeetingRepository
                 &&!rec.SummaryMarkdown.Contains(q,StringComparison.OrdinalIgnoreCase)
                 &&!rec.Notes.Contains(q,StringComparison.OrdinalIgnoreCase)
                 &&!rec.DetectedApp.Contains(q,StringComparison.OrdinalIgnoreCase)) continue;
-            list.Add(new(rec.Id,rec.Title,rec.CreatedAt,rec.Status,rec.SummaryNeedsReview));
+            list.Add(new(rec.Id,rec.Title,rec.CreatedAt,rec.Status,rec.SummaryNeedsReview){DetectedApp=rec.DetectedApp,DurationSeconds=double.IsFinite(rec.DurationSeconds)?rec.DurationSeconds:0});
         }
         ct.ThrowIfCancellationRequested();
         return list.OrderByDescending(x=>x.CreatedAt).ToArray();

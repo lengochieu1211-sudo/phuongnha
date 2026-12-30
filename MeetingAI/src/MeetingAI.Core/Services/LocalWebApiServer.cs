@@ -1188,6 +1188,13 @@ public sealed class LocalWebApiServer : IDisposable
         }
     }
 
+    public Task<MeetingRecord> ImportNativeAudioAsync(string sourcePath)
+    {
+        if (!_inProcessOnly) throw new InvalidOperationException("Native import is disabled for HTTP host.");
+        if (_recorder.IsRecording || HasNativeJobs) throw new InvalidOperationException("Dừng ghi âm hoặc xử lý trước khi nhập file.");
+        return ImportAudioFileToMeetingAsync(sourcePath, _cts.Token);
+    }
+
     private async Task<MeetingRecord> ImportAudioFileToMeetingAsync(string sourcePath, CancellationToken ct)
     {
         var ext = Path.GetExtension(sourcePath);

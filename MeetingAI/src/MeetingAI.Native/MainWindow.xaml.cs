@@ -24,6 +24,13 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly MediaPlayer _player = new();
     private string? _playing;
+    private TimeSpan? _pendingSeek;
+    private bool _playerOpened,_updatingSeek;
+    private readonly Queue<LevelBar> _levels = new();
+    private sealed record LevelBar(double System,double Mic);
+    private bool _loadingSettings;
+    private bool _updatingModels;
+    private readonly DispatcherTimer _playerClock = new() { Interval=TimeSpan.FromMilliseconds(300) };
     private bool _assistantAlerts, _compactLayout;
     private readonly DispatcherTimer _searchDelay = new() { Interval=TimeSpan.FromMilliseconds(300) };
     private CancellationTokenSource? _historyScan;
@@ -50,8 +57,13 @@ public partial class MainWindow : Window
         ExportFormat.ItemsSource = new[] { "docx","xlsx","md","txt","srt","html","doc" }; ExportFormat.SelectedIndex = 0;
         SpeechProvider.SelectedIndex = 0;
         RatePicker.ItemsSource=new[]{1.0,1.25,1.5,2.0};RatePicker.SelectedIndex=0;
-        SpeechProvider.SelectionChanged+=(_,_)=>UpdateProviderBadges();SummaryProvider.SelectionChanged+=(_,_)=>UpdateProviderBadges();
+        SpeechProvider.SelectionChanged+=(_,_)=>UpdateProviderBadges();SummaryProvider.SelectionChanged+=(_,_)=>{RefreshQuickModels();UpdateProviderBadges();};
+        for(int i=0;i<48;i++)_levels.Enqueue(new LevelBar(2,2));
+        LevelsHistory.ItemsSource=_levels.ToArray();
         LoadSettings();
+        _player.MediaOpened+=(_,_)=>{_playerOpened=true;if(_pendingSeek is TimeSpan seek){_player.Position=seek;_pendingSeek=null;}UpdatePlayback();};
+        _player.MediaEnded+=(_,_)=>{_player.Stop();UpdatePlayback();};
+        _playerClock.Tick+=(_,_)=>UpdatePlayback();_playerClock.Start();
         _player.MediaFailed += (_, e) => StatusText.Text = "Không phát được âm thanh: " + e.ErrorException.Message;
         _ready = true;UpdateProviderBadges();
         TranscriptText.TextChanged += (_,_)=>UpdateControls();
@@ -84,7 +96,7 @@ public partial class MainWindow : Window
     private void LoadSettings()
     {
         var s = _store.GetSnapshot();
-        Mode.SelectedValue = s.RecordingMode;SystemGain.Value=s.SystemGain;MicGain.Value=s.MicGain;
+        _loadingSettings=true;Mode.SelectedValue = s.RecordingMode;ModeBoth.IsChecked=s.RecordingMode==RecordingMode.Both;ModeSystem.IsChecked=s.RecordingMode==RecordingMode.SystemOnly;ModeMic.IsChecked=s.RecordingMode==RecordingMode.MicOnly;AutoProcess.IsChecked=s.AutoSummarizeAfterTranscribe;SystemGain.Value=s.SystemGain;MicGain.Value=s.MicGain;
         SpeechProvider.SelectedValue=s.ActiveSttProvider;
         if(SpeechProvider.SelectedIndex<0)SpeechProvider.SelectedIndex=0;
         LanguagePicker.SelectedValue = s.SttLanguage;
@@ -94,11 +106,11 @@ public partial class MainWindow : Window
         if (TemplatePicker.SelectedIndex < 0) TemplatePicker.SelectedIndex = 0;
         _assistantAlerts=s.AssistantAlertsEnabled;
         AssistantButton.Visibility = s.AssistantEnabled ? Visibility.Visible : Visibility.Collapsed;
-        ApplyTheme(s.Theme == "light");UpdateProviderBadges();
+        ApplyTheme(s.Theme == "light");_loadingSettings=false;RefreshQuickModels();UpdateProviderBadges();
     }
     private void ApplyTheme(bool light)
     {
-        foreach (var p in new Dictionary<string,string> { ["Sidebar"]=light?"#FFFFFF":"#0F1624",["Surface"]=light?"#F1F5F9":"#090D16",["Panel"]=light?"#FFFFFF":"#131C2E",["Input"]=light?"#F8FAFC":"#0B111E",["TextColor"]=light?"#0F172A":"#F1F5F9",["Muted"]=light?"#64748B":"#94A3B8",["BorderColor"]=light?"#CBD5E1":"#303B4B" }) Resources[p.Key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Value));
+        foreach (var p in new Dictionary<string,string> { ["Sidebar"]=light?"#FFFFFF":"#0F1624",["Surface"]=light?"#F1F5F9":"#090D16",["Panel"]=light?"#FFFFFF":"#131C2E",["Input"]=light?"#F8FAFC":"#0B111E",["TextColor"]=light?"#0F172A":"#F1F5F9",["Muted"]=light?"#64748B":"#94A3B8",["BorderColor"]=light?"#E2E8F0":"#293344",["GreenSoft"]=light?"#E6F7F0":"#11352F",["Green"]=light?"#047857":"#10B981",["AccentSoft"]=light?"#E5EFFF":"#203C61",["Blue"]=light?"#2563EB":"#3B82F6" }) Resources[p.Key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Value));
         RenderSummary();
     }
     private void UpdateProviderBadges()
@@ -107,10 +119,23 @@ public partial class MainWindow : Window
         var p=SummaryProvider.SelectedValue is LlmProviderType llm?llm:LlmProviderType.OfflineBuiltIn;
         var name=ProviderConfig.GetDisplayName(p);
         var stt=SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Name:"Tự động";
+        var chosen=SpeechProvider.SelectedItem is Choice<SttProviderType?> explicitStt?explicitStt.Id:null;
+        var route=chosen??LocalWebApiServer.ResolveSpeechProvider(p,_store.GetSnapshot().ActiveSttProvider);
+        ProcessingPlan.Text=$"{route} → {name} · {(route==SttProviderType.LocalWhisper?"Âm thanh giữ trên máy":"Âm thanh gửi đến STT đã chọn")} · {(p==LlmProviderType.OfflineBuiltIn?"Text giữ trên máy":"Text gửi đến AI đã chọn")}";
+        ProcessingPlan.Foreground=(Brush)Resources[route==SttProviderType.LocalWhisper&&p==LlmProviderType.OfflineBuiltIn?"Muted":"TextColor"];
         SttBadge.Text=stt.StartsWith("STT:")?stt:"STT: "+stt;
         AiBadge.Text="AI: "+name;AiBadge.ToolTip=AiBadge.Text;
         SettingsProviderBadge.Text=name;SettingsProviderBadge.ToolTip=name;
     }
+    private void RefreshQuickModels()
+    {
+        if(_updatingModels||SummaryProvider.SelectedValue is not LlmProviderType p)return;
+        _updatingModels=true;
+        try{var cfg=_store.GetSnapshot().GetProviderConfig(p);QuickModel.ItemsSource=new[]{cfg.SelectedModel}.Concat(cfg.CachedModels.Select(m=>m.Id)).Where(m=>!string.IsNullOrWhiteSpace(m)).Distinct().ToArray();QuickModel.SelectedIndex=0;QuickModel.IsEnabled=p!=LlmProviderType.OfflineBuiltIn;}
+        finally{_updatingModels=false;}
+    }
+    private void ModeChanged(object sender,RoutedEventArgs e){if(sender is RadioButton b&&Enum.TryParse<RecordingMode>(b.Tag as string,out var mode)&&Mode!=null)Mode.SelectedValue=mode;}
+    private void AutoProcessChanged(object sender,RoutedEventArgs e){if(_ready&&!_loadingSettings)_store.Update(s=>s.AutoSummarizeAfterTranscribe=AutoProcess.IsChecked==true);}
     private void SetStudio(bool studio)
     {
         StudioView.Visibility=studio?Visibility.Visible:Visibility.Collapsed;
@@ -194,9 +219,13 @@ public partial class MainWindow : Window
     }
     private void ShowMeeting(MeetingRecord m)
     {
-        if (_selected?.Id != m.Id) { _player.Close(); _playing=null; _job=null; }
+        if (_selected?.Id != m.Id) { _player.Close(); _playing=null;_playerOpened=false;_pendingSeek=null; _job=null; }
         _selected=m;
         MeetingTitle.Text=m.Title;
+        StepAudio.Foreground=(Brush)Resources["Green"];StepTranscript.Foreground=(Brush)Resources[string.IsNullOrWhiteSpace(m.FullTranscript)?"Muted":"Green"];StepSummary.Foreground=(Brush)Resources[string.IsNullOrWhiteSpace(m.SummaryMarkdown)||m.SummaryNeedsReview?"Muted":"Green"];
+        SummarySource.Text=string.IsNullOrWhiteSpace(m.SummaryMarkdown)?"":m.SummaryNeedsReview?"Biên bản cần cập nhật":$"Tạo bởi {m.SummaryProviderUsed} · {m.SummaryModelUsed}";
+        SummarySource.MaxWidth=220;SummarySource.ToolTip=SummarySource.Text;
+        TotalTime.Text=TimeSpan.FromSeconds(Math.Max(0,m.DurationSeconds)).ToString(@"hh\:mm\:ss");
         MeetingMeta.Text=$"{m.CreatedAt:dd/MM/yyyy HH:mm} · {m.DetectedApp} · {TimeSpan.FromSeconds(m.DurationSeconds):hh\\:mm\\:ss} · {m.SttEngineUsed ?? m.Status.ToString()}";
         TranscriptText.Text=m.FullTranscript; SummaryText.Text=m.SummaryMarkdown; NotesText.Text=m.Notes;
         EditSummary.IsChecked=false; RenderSummary();
@@ -220,6 +249,8 @@ public partial class MainWindow : Window
         Elapsed.Text=TimeSpan.FromSeconds(_recording.ElapsedSeconds).ToString("hh\\:mm\\:ss");
         RecordingState.Text=_recording.HasPendingSave?"Chưa lưu · bấm Dừng & lưu":_recording.HasRecordingFault?"Lỗi ghi âm · thử lưu":_recording.IsPaused?"Đã tạm dừng":_recording.IsRecording?"Đang ghi âm":"Sẵn sàng";
         SpeakerLevel.Value=Math.Clamp(_recording.SystemLevel,0,1);MicLevel.Value=Math.Clamp(_recording.MicLevel,0,1);
+        if(_recording.IsRecording){_levels.Dequeue();_levels.Enqueue(new LevelBar(2+26*SpeakerLevel.Value,2+26*MicLevel.Value));LevelsHistory.ItemsSource=_levels.ToArray();}
+        else if(_levels.Any(x=>x.System>2||x.Mic>2)){_levels.Clear();for(int i=0;i<48;i++)_levels.Enqueue(new LevelBar(2,2));LevelsHistory.ItemsSource=_levels.ToArray();}
         CaptionText.Text=_recording.WarningMessage??(_recording.LiveCaption==null?"":(_recording.LiveCaption.Text+" "+_recording.LiveCaption.Message).Trim());
         if (_assistantAlerts && !string.IsNullOrWhiteSpace(_recording.WarningMessage)) StatusText.Text=_recording.WarningMessage;
         UpdateControls();
@@ -257,13 +288,13 @@ public partial class MainWindow : Window
         _compactLayout=compact;
         if(compact)ProcessingExpander.IsExpanded=false;
         HistoryColumn.Width=new GridLength(compact?218:268);
-        StageColumn.Width=new GridLength(compact?1:3,GridUnitType.Star);GapColumn.Width=new GridLength(compact?0:12);SourceColumn.Width=compact?new GridLength(0):new GridLength(2,GridUnitType.Star);
-        Grid.SetColumn(SourceCard,compact?0:2);Grid.SetRow(SourceCard,compact?1:0);SourceCard.Margin=compact?new Thickness(0,12,0,0):new Thickness(0);
+        StageColumn.Width=new GridLength(compact?1:1.1,GridUnitType.Star);GapColumn.Width=new GridLength(compact?0:12);SourceColumn.Width=compact?new GridLength(0):new GridLength(1,GridUnitType.Star);
+        Grid.SetColumn(SourceCard,compact?0:2);Grid.SetRow(SourceCard,compact?1:0);SourceCard.Margin=compact?new Thickness(0,12,0,0):new Thickness(0);Grid.SetColumn(Dropzone,compact?0:2);Grid.SetRow(Dropzone,compact?2:1);
         PlayButton.Content=compact?"▶":"▶ Nghe";
         PauseAudioButton.Content=compact?"Ⅱ":"Tạm dừng nghe";
         StopAudioButton.Content=compact?"■":"■ Dừng nghe";
         ExportFormat.Width=compact?86:120;
-        ExportButton.Content=compact?"Xuất":"Xuất file";
+        ExportButton.Content=compact?"Xuất ▾":"Xuất biên bản ▾";
         PrintButton.Content=compact?"PDF":"In PDF";
         SaveButton.Content=compact?"Lưu":"Lưu nội dung";
         CopyButton.Content=compact?"Chép":"Sao chép";
@@ -285,7 +316,7 @@ public partial class MainWindow : Window
         CaptionToggle.IsEnabled=!_busy&&!_closeInProgress;
         AudioBar.Visibility=hasAudio?Visibility.Visible:Visibility.Collapsed;
         OfflineButton.IsEnabled=hasMeeting&&!capture&&available&&(hasAudio||!string.IsNullOrWhiteSpace(TranscriptText.Text));
-        ImportButton.IsEnabled=PasteButton.IsEnabled=!capture&&available;
+        ImportButton.IsEnabled=PasteButton.IsEnabled=Dropzone.IsEnabled=!capture&&available;AutoProcess.IsEnabled=!capture&&available;
         Search.IsEnabled=!_busy&&!_closeInProgress&&!processing&&!capture;History.IsEnabled=available&&!capture;
         PipelineButton.IsEnabled=TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
@@ -299,8 +330,8 @@ public partial class MainWindow : Window
         PauseButton.Visibility=StopButton.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
         PauseButton.IsEnabled=_recording.IsRecording&&!_recording.HasRecordingFault&&!_busy&&!_closeInProgress;
         PauseButton.Content=_recording.IsPaused?"Tiếp tục":"Tạm dừng";
-        Mode.IsEnabled=OutputDevice.IsEnabled=InputDevice.IsEnabled=!capture&&!_busy;
-        CancelButton.IsEnabled=_job?.State=="running"&&!_busy;
+        Mode.IsEnabled=ModeChoices.IsEnabled=OutputDevice.IsEnabled=InputDevice.IsEnabled=!capture&&!_busy;
+        CancelButton.IsEnabled=_job?.State=="running"&&!_busy;CancelButton.Visibility=_job?.State=="running"?Visibility.Visible:Visibility.Collapsed;
         TranscriptText.IsReadOnly=SummaryText.IsReadOnly=NotesText.IsReadOnly=!available||capture;
     }
     private async Task StartCore(bool check)
@@ -321,7 +352,20 @@ public partial class MainWindow : Window
         try
         {
             var r=await Cmd("POST","/api/recorder/stop");
-            if(r.TryGetProperty("meeting",out var m)&&m.ValueKind==JsonValueKind.Object){var saved=Read<MeetingRecord>(m);RecordTitle.Clear();await RefreshStatus();if(!HasEdits)await RefreshHistoryAsync(saved.Id);else StatusText.Text="Đã lưu bản ghi mới; lưu nội dung đang sửa trước khi mở.";}
+            if(r.TryGetProperty("meeting",out var m)&&m.ValueKind==JsonValueKind.Object)
+            {
+                var saved=Read<MeetingRecord>(m);
+                if(!saved.IsAudioCheck){RecordTitle.Clear();CaptionToggle.IsChecked=false;}
+                await RefreshStatus();
+                if(!HasEdits)
+                {
+                    await RefreshHistoryAsync(saved.Id);
+                    bool silent=r.TryGetProperty("silentWarning",out var sw)&&sw.ValueKind==JsonValueKind.String;
+                    if(!saved.IsAudioCheck&&!silent&&AutoProcess.IsChecked==true&&_selected?.Id==saved.Id)
+                        await StartJob("pipeline");
+                }
+                else StatusText.Text="Đã lưu bản ghi mới; lưu nội dung đang sửa trước khi mở.";
+            }
             foreach(var key in new[]{"silentWarning","qualityWarning"})if(r.TryGetProperty(key,out var warning)&&warning.ValueKind==JsonValueKind.String)StatusText.Text=warning.GetString();
         }
         finally{await RefreshStatus();}
@@ -336,6 +380,13 @@ public partial class MainWindow : Window
     {
         if(!DiscardEdits())return;
         await Run(async()=>{var r=await Cmd("POST","/api/dialogs/pick-audio");if(r.TryGetProperty("meeting",out var m))await RefreshHistoryAsync(Read<MeetingRecord>(m).Id);});
+    }
+    private void AudioDragOver(object sender,DragEventArgs e){e.Effects=Dropzone.IsEnabled&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;}
+    private async void AudioDrop(object sender,DragEventArgs e)
+    {
+        e.Handled=true;
+        if(!Dropzone.IsEnabled||e.Data.GetData(DataFormats.FileDrop) is not string[] files||files.Length!=1||!DiscardEdits())return;
+        await Run(async()=>{var meeting=await Task.Run(()=>_command.ImportNativeAudioAsync(files[0]));await RefreshHistoryAsync(meeting.Id);});
     }
     private async void CreateText(object sender,RoutedEventArgs e)
     {
@@ -360,7 +411,7 @@ public partial class MainWindow : Window
         var s=_store.GetSnapshot();
         if(willTranscribe&&actual==SttProviderType.LocalWhisper&&!string.IsNullOrWhiteSpace(s.LocalWhisperModelPath)&&!File.Exists(s.LocalWhisperModelPath))
         {StatusText.Text="Không tìm thấy model Whisper đã chọn. Chọn lại trong Cài đặt.";return;}
-        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=s.GetProviderConfig(provider).SelectedModel,sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel),sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;UpdateControls();
     }
     private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));
@@ -388,6 +439,16 @@ public partial class MainWindow : Window
         if(_selected==null||MessageBox.Show(this,$"Xóa bản ghi, lời thoại và biên bản của '{_selected.Title}'? Không thể hoàn tác.","Xóa cuộc họp",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         await Run(async()=>{_player.Close();_playing=null;await Cmd("DELETE",$"/api/meetings/{_selected.Id}");ClearMeeting();await RefreshHistoryAsync();});
     }
+    private void OpenExportMenu(object sender,RoutedEventArgs e)
+    {
+        var menu=new ContextMenu{PlacementTarget=ExportButton,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+        menu.SetResourceReference(Control.BackgroundProperty,"Panel");menu.SetResourceReference(Control.ForegroundProperty,"TextColor");
+        foreach(var item in new[]{("Microsoft Word (.docx)","docx"),("PDF · In / lưu PDF","pdf"),("Danh sách công việc (.xlsx)","xlsx"),("Word cũ (.doc)","doc"),("Markdown (.md)","md"),("Trang Web (.html)","html"),("Văn bản (.txt)","txt"),("Phụ đề (.srt)","srt"),("Sao chép biên bản","copy")})
+        {
+            var entry=new MenuItem{Header=item.Item1};entry.Click+=(_,_)=>{if(item.Item2=="pdf")PrintPdf(this,new RoutedEventArgs());else if(item.Item2=="copy"){if(!string.IsNullOrWhiteSpace(SummaryText.Text))Clipboard.SetText(SummaryText.Text);}else{ExportFormat.SelectedItem=item.Item2;ExportMeeting(this,new RoutedEventArgs());}};menu.Items.Add(entry);
+        }
+        menu.IsOpen=true;
+    }
     private async void ExportMeeting(object sender,RoutedEventArgs e)=>await Run(async()=>
     {
         if(_selected==null||HasEdits){StatusText.Text="Chọn cuộc họp và lưu chỉnh sửa trước khi xuất.";return;}
@@ -413,13 +474,24 @@ public partial class MainWindow : Window
     {
         if(_recording.IsRecording){StatusText.Text="Dừng ghi âm trước khi nghe.";return;}
         if(_selected?.AudioFilePath is not string path||!File.Exists(path)){StatusText.Text="Không có file âm thanh.";return;}
-        if(_playing!=path){_player.Open(new Uri(path));_playing=path;}
+        if(_playing!=path){_playerOpened=false;_pendingSeek=null;_player.Open(new Uri(path));_playing=path;}
         _player.Play();
     }
     private void PlaybackRateChanged(object sender,SelectionChangedEventArgs e){if(RatePicker?.SelectedItem is double rate)_player.SpeedRatio=rate;}
     private void PauseAudio(object sender,RoutedEventArgs e)=>_player.Pause();
     private void StopAudio(object sender,RoutedEventArgs e)=>_player.Stop();
-    private void PlaySegment(object sender,RoutedEventArgs e){if(Segments.SelectedItem is SegmentEntry seg){PlayAudio(sender,e);if(!_recording.IsRecording&&_playing!=null&&_playing==_selected?.AudioFilePath)_player.Position=TimeSpan.FromSeconds(seg.Segment.StartSeconds);}}
+    private void PlaySegment(object sender,RoutedEventArgs e){if(Segments.SelectedItem is SegmentEntry seg){PlayAudio(sender,e);if(!_recording.IsRecording&&_playing!=null&&_playing==_selected?.AudioFilePath){var seek=TimeSpan.FromSeconds(seg.Segment.StartSeconds);if(_playerOpened)_player.Position=seek;else _pendingSeek=seek;}}}
+    private void UpdatePlayback()
+    {
+        if(!_ready||_playing==null||!_playerOpened||Seek.IsMouseCaptureWithin)return;
+        _updatingSeek=true;try{Seek.Maximum=_player.NaturalDuration.HasTimeSpan?Math.Max(1,_player.NaturalDuration.TimeSpan.TotalSeconds):Math.Max(1,_selected?.DurationSeconds??1);Seek.Value=Math.Clamp(_player.Position.TotalSeconds,0,Seek.Maximum);PlayTime.Text=_player.Position.ToString(@"hh\:mm\:ss");}finally{_updatingSeek=false;}
+    }
+    private void SeekChanged(object sender,RoutedPropertyChangedEventArgs<double> e){if(_ready&&!_updatingSeek&&_playing!=null&&_playerOpened)_player.Position=TimeSpan.FromSeconds(e.NewValue);}
+    private void CopyForChatGpt(object sender,RoutedEventArgs e){if(string.IsNullOrWhiteSpace(TranscriptText.Text))return;Clipboard.SetText("Hãy lập biên bản họp dựa hoàn toàn vào lời thoại. Gồm nội dung, quyết định, đầu việc / người phụ trách / thời hạn / mốc thời gian, rủi ro. Không bịa tên, số liệu hay quyết định; đánh dấu cần xác minh.\n\n--- LỜI THOẠI GỐC ---\n"+TranscriptText.Text);StatusText.Text="Đã sao chép. Chỉ chia sẻ nội dung khi được phép.";}
+    private void FindTranscript(object sender,TextChangedEventArgs e){if(_ready)SelectTranscriptMatch(0);}
+    private void NextTranscriptMatch(object sender,RoutedEventArgs e)=>SelectTranscriptMatch(TranscriptText.SelectionStart+TranscriptText.SelectionLength);
+    private void SelectTranscriptMatch(int start){var q=TranscriptSearch.Text;if(string.IsNullOrWhiteSpace(q))return;var text=TranscriptText.Text;int index=text.IndexOf(q,Math.Min(start,text.Length),StringComparison.CurrentCultureIgnoreCase);if(index<0&&start>0)index=text.IndexOf(q,StringComparison.CurrentCultureIgnoreCase);if(index>=0){TranscriptText.Select(index,q.Length);TranscriptText.ScrollToLine(TranscriptText.GetLineIndexFromCharacterIndex(index));}else StatusText.Text="Không tìm thấy từ khóa.";}
+    private void FillQuestion(object sender,RoutedEventArgs e){if(sender is Button b&&b.Tag is string q){Question.Text=q;Question.Focus();}}
     private async void ReviewSegment(object sender,RoutedEventArgs e)
     {
         if(_selected==null||Segments.SelectedItem is not SegmentEntry seg||HasEdits||_command.HasNativeJobs)return;
@@ -458,7 +530,7 @@ public partial class MainWindow : Window
         if(_busy||_polling||_closeInProgress){StatusText.Text="Đang xử lý, thử đóng lại sau.";return;}
         if(!DiscardEdits())return;
         if(_command.HasNativeJobs&&MessageBox.Show(this,"Dừng tác vụ AI và giữ tiến độ đã lưu?","Thoát",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        _closeInProgress=true;_timer.Stop();_searchDelay.Stop();++_historyRevision;_historyScan?.Cancel();
+        _closeInProgress=true;_timer.Stop();_playerClock.Stop();_searchDelay.Stop();++_historyRevision;_historyScan?.Cancel();
         try
         {
             UpdateControls();
@@ -487,13 +559,20 @@ public partial class MainWindow : Window
     internal double SmokePreviewHeight => SummaryPreview.ActualHeight;
     internal bool SmokeStudioVisible=>StudioView.IsVisible&&!MeetingView.IsVisible;
     internal bool SmokeMeetingVisible=>MeetingView.IsVisible&&!StudioView.IsVisible;
+    internal bool SmokeRestoredRecordingControls()
+    {
+        bool initial=AutoProcess.IsChecked==true;
+        AutoProcess.IsChecked=!initial;bool saved=_store.GetSnapshot().AutoSummarizeAfterTranscribe==!initial;AutoProcess.IsChecked=initial;
+        ModeSystem.IsChecked=true;bool system=Mode.SelectedValue is RecordingMode m&&m==RecordingMode.SystemOnly;ModeBoth.IsChecked=true;
+        return saved&&system&&Mode.SelectedValue is RecordingMode finalMode&&finalMode==RecordingMode.Both&&Dropzone.IsVisible&&LevelsHistory.Items.Count==48;
+    }
     internal bool SmokeRecordIdle=>StartButton.IsEnabled&&StartButton.IsVisible&&!_recording.IsRecording;
     internal void SmokeOpenStudio()=>OpenStudio(this,new RoutedEventArgs());
     internal void SmokeReturnMeeting()=>ReturnMeeting(this,new RoutedEventArgs());
     internal void SmokeSetEdit(bool value) => EditSummary.IsChecked=value;
     internal bool SmokeEditVisible => SummaryText.Visibility==Visibility.Visible;
     internal string SmokeSummary => SummaryText.Text;
-    internal void SmokeFinish(){_timer.Stop();_player.Close();_closingApproved=true;Close();}
+    internal void SmokeFinish(){_timer.Stop();_playerClock.Stop();_player.Close();_closingApproved=true;Close();}
 #endif
 }
 
