@@ -1683,7 +1683,7 @@ public sealed class WavSttAndServerTests : IDisposable
     {
         var store=new SettingsStore(_tempRoot,true);var repo=new MeetingRepository(_tempRoot,true);
         store.Update(s=>{s.ActiveSttProvider=SttProviderType.LocalWhisper;s.GetProviderConfig(LlmProviderType.Gemini).ApiKey="gemini-fixture";});
-        var wav=Path.Combine(_tempRoot,"direct.wav");WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
+        var wav=repo.CreateRecordingFilePath("direct");WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
         var record=repo.Save(new MeetingRecord{AudioFilePath=wav,DurationSeconds=1,FullTranscript="Original transcript",SummaryMarkdown="Old minutes",SttEngineUsed="Whisper fixture"});
         var checkpoint=repo.GetSpeechCheckpointPath(record.Id);File.WriteAllText(checkpoint,"original checkpoint");
         int calls=0;bool failure=false;
