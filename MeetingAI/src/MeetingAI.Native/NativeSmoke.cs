@@ -92,6 +92,8 @@ internal static class NativeSmoke
             checks.Add("Inline title saved without rewriting transcript");
             Check(window.SmokeAssistant(),"Assistant popover did not open and close");
             checks.Add("Non-modal assistant popover");
+            Check(window.SmokeDesktopExtras(),"Desktop voice guard/tray restoration failed");
+            checks.Add("Voice guard prevents recording/pending/busy speech; tray restore or safe visible fallback");
             var guide=new NativeGuideWindow(window,root);guide.Show();
             await Capture(guide,Path.Combine(dir,"09-native-guide.png"));guide.Close();
             checks.Add("Native guide displays actual prior WPF screenshot");
@@ -124,10 +126,12 @@ internal static class NativeSmoke
             settingsDialog.Close();
             Check(settings.GetSnapshot().LocalWhisperModelPath==initialPath,"Close changed model without Save");
             var settingsDialog2=new SettingsWindow(settings,manager,api,root){Owner=window};
-            settingsDialog2.Show();settingsDialog2.SmokeSummarySettings();settingsDialog2.SmokeDraftModel("");
+            settingsDialog2.Show();settingsDialog2.SmokeDesktopSettings();settingsDialog2.SmokeSummarySettings();settingsDialog2.SmokeDraftModel("");
             await settingsDialog2.SmokeSave();
             Check(settings.GetSnapshot().SummaryLanguage=="en"&&Math.Abs(settings.GetSnapshot().Temperature-.35)<.001&&settings.GetSnapshot().SttInitialPrompt.Contains("xương phụ"),"Summary settings/glossary lost");
             checks.Add("Language, temperature and glossary save");
+            Check(!settings.GetSnapshot().AssistantVoiceEnabled&&!settings.GetSnapshot().MinimizeToTray,"Desktop preferences failed");
+            checks.Add("Voice and tray settings persist explicitly");
             Check(string.IsNullOrEmpty(settings.GetSnapshot().LocalWhisperModelPath),"Explicit clearing model did not save");
             settingsDialog2.SmokeDraftModel(model);
             await settingsDialog2.SmokeSave();

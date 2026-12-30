@@ -17,7 +17,7 @@ internal sealed class SettingsWindow : Window
     readonly Slider _temperature=new(){Minimum=0,Maximum=1,TickFrequency=.05,IsSnapToTickEnabled=true};
     readonly TextBox _url=new(),_model=new(),_sttModel=new(),_customUrl=new(),_prompt=new(),_modelPath=new(){IsReadOnly=true},_systemGain=new(),_micGain=new(),_summaryPrompt=new();
     readonly PasswordBox _key=new(),_customKey=new();
-    readonly CheckBox _assistant=new(){Content="Hiện trợ lý"},_alerts=new(){Content="Cảnh báo tự động"};
+    readonly CheckBox _assistant=new(){Content="Hiện trợ lý"},_alerts=new(){Content="Cảnh báo tự động"},_voice=new(){Content="Đọc cảnh báo bằng giọng Việt offline (không đọc khi ghi âm)"},_tray=new(){Content="Thu nhỏ xuống khay hệ thống khi đóng cửa sổ"};
     readonly TextBlock _status=new(){TextWrapping=TextWrapping.Wrap},_download=new(){TextWrapping=TextWrapping.Wrap};
     readonly DispatcherTimer _timer=new(){Interval=TimeSpan.FromSeconds(1)};
     LlmProviderType _current; bool _ready,_busy;
@@ -95,6 +95,9 @@ internal sealed class SettingsWindow : Window
         _micGain.Text=_draft.MicGain.ToString(System.Globalization.CultureInfo.CurrentCulture);
         Row(app,"Gain loa",_systemGain);Row(app,"Gain micro",_micGain);
         _assistant.IsChecked=_draft.AssistantEnabled;_alerts.IsChecked=_draft.AssistantAlertsEnabled;app.Children.Add(_assistant);app.Children.Add(_alerts);
+        _voice.IsChecked=_draft.AssistantVoiceEnabled;_tray.IsChecked=_draft.MinimizeToTray;
+        app.Children.Add(_voice);app.Children.Add(_tray);
+        app.Children.Add(new TextBlock{Text="Nếu Windows chưa có giọng Việt cục bộ, trợ lý chỉ hiện chữ. Thoát hoàn toàn từ menu biểu tượng khay.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)});
         app.Children.Add(new TextBlock{Text="Dữ liệu Native TEST riêng, không sửa bản WebView. Khóa API được mã hóa cho tài khoản Windows hiện tại.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,5)});
         app.Children.Add(new TextBlock{Text=root,TextWrapping=TextWrapping.Wrap});app.Children.Add(Buttons(Button("Mở thư mục ghi âm",async()=>{await Cmd("POST","/api/dialogs/open-recordings");}),Button("Mở nhật ký",async()=>{await Cmd("POST","/api/dialogs/open-logs");})));
         app.Children.Add(new TextBlock{Text=Program.BuildInfo,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,0)});
@@ -202,8 +205,7 @@ internal sealed class SettingsWindow : Window
             s.SttLanguage=_language.SelectedValue as string??"auto";s.SttModel=_sttModel.Text.Trim();s.CustomSttBaseUrl=_customUrl.Text.Trim();s.CustomSttApiKey=_customKey.Password;
             s.SttInitialPrompt=_prompt.Text;s.SummaryLanguage=_summaryLanguage.SelectedValue as string??"vi";s.Temperature=_temperature.Value;s.DefaultTemplateId=_template.SelectedValue as string??"phanvu";s.CustomSummaryPrompt=_summaryPrompt.Text;
             s.SystemGain=sys;s.MicGain=mic;s.AssistantEnabled=_assistant.IsChecked==true;s.AssistantAlertsEnabled=_alerts.IsChecked==true;
-            // Voice is disabled in this first Native TEST; never speak into a recording.
-            s.AssistantVoiceEnabled=false;
+            s.AssistantVoiceEnabled=_voice.IsChecked==true;s.MinimizeToTray=_tray.IsChecked==true;
         });
         _status.Text="Đã lưu cài đặt.";
     }
@@ -217,6 +219,7 @@ internal sealed class SettingsWindow : Window
         _stt.SelectedValue=SttProviderType.LocalWhisper;
         return local&&custom;
     }
+    internal void SmokeDesktopSettings(){_voice.IsChecked=false;_tray.IsChecked=false;}
     internal void SmokeSummarySettings(){_summaryLanguage.SelectedValue="en";_temperature.Value=.35;AddGlossary();}
     internal void SmokeSttTab()=>_tabs!.SelectedIndex=1;
     internal void SmokeDraftModel(string path){_pendingDownloadId=null;_modelPath.Text=path;}
