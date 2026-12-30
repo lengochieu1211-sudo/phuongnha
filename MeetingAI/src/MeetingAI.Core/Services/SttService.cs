@@ -479,7 +479,14 @@ public sealed class SttService
                 if (_localRunner != null)
                 {
                     onProgress?.Invoke($"Whisper Offline: xử lý phần {i + 1}/{chunks.Count} trong tiến trình độc lập...");
-                    var result = await _localRunner.RunAsync(new(modelPath, recognitionPath, settings.SttLanguage, settings.SttInitialPrompt, threads), ct);
+                    var request = new WhisperChunkRequest(modelPath, recognitionPath, settings.SttLanguage, settings.SttInitialPrompt, threads);
+                    var result = _localRunner is WhisperProcessRunner processRunner
+                        ? await processRunner.RunAsync(request, ct, progress =>
+                        {
+                            var status = progress.Percent is int percent ? $"{percent}%" : "đang nạp model / chờ tiến độ";
+                            onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {status} · {progress.Elapsed:hh\\:mm\\:ss}");
+                        })
+                        : await _localRunner.RunAsync(request, ct);
                     foreach (var seg in result) AddSegment(seg);
                 }
                 else
@@ -501,6 +508,7 @@ public sealed class SttService
                 checkpoint.CompletedChunks = i + 1;
                 checkpoint.Languages = detectedLanguages.ToList();
                 checkpoint.Save(checkpointPath);
+                onProgress?.Invoke($"Whisper Offline: đã lưu phần {i + 1}/{chunks.Count}.");
                 if (recognitionPath != chunk.FilePath)
                 {
                     try { File.Delete(recognitionPath); } catch (IOException) { }

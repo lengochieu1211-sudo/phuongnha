@@ -6,6 +6,7 @@ namespace MeetingAI.Core.Services;
 
 public sealed record WhisperChunkRequest(string ModelPath, string AudioPath, string Language, string? Prompt, int Threads, bool LiveCaption = false);
 public sealed record WhisperChunkSegment(double Start, double End, string Text, string Language, bool NeedsReview = false);
+public sealed record WhisperWorkerProgress(int? Percent, TimeSpan Elapsed);
 public interface IWhisperChunkRunner
 {
     Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct);
@@ -29,7 +30,9 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
     }
     public sealed record WorkerEnvelope(WhisperChunkRequest Request, int ParentPid, long ParentStartTicks);
 
-    public async Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
+    public Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct) => RunAsync(request, ct, null);
+
+    public async Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct, Action<WhisperWorkerProgress>? onProgress)
     {
         await _workerGate.WaitAsync(ct);
         try
@@ -43,12 +46,12 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
                 DeleteWorkerDirectory(_unconfirmedDir);
                 _unconfirmedDir = null;
             }
-            return await RunCoreAsync(request, ct);
+            return await RunCoreAsync(request, ct, onProgress);
         }
         finally { _workerGate.Release(); }
     }
 
-    private async Task<List<WhisperChunkSegment>> RunCoreAsync(WhisperChunkRequest request, CancellationToken ct)
+    private async Task<List<WhisperChunkSegment>> RunCoreAsync(WhisperChunkRequest request, CancellationToken ct, Action<WhisperWorkerProgress>? onProgress)
     {
         ct.ThrowIfCancellationRequested();
         string dir = Path.Combine(Path.GetTempPath(), "MeetingAI_worker_" + Guid.NewGuid().ToString("N"));
@@ -67,7 +70,41 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
             // A hung child is not a successful recognition. Keep short
             // caption waits bounded and allow slow CPUs ample time per 5 min chunk.
             var deadline = _testDeadline ?? (request.LiveCaption ? TimeSpan.FromSeconds(90) : TimeSpan.FromMinutes(45));
-            try { await worker.WaitForExitAsync(ct).WaitAsync(deadline, ct); }
+            var elapsed = Stopwatch.StartNew();
+            string progressFile = Path.Combine(dir, "progress.txt");
+            int? percent = null;
+            void ReportProgress()
+            {
+                // Only actual native callback percentages; elapsed time is not
+                // converted into artificial recognition progress.
+                try
+                {
+                    if (File.Exists(progressFile) && new FileInfo(progressFile).Length <= 16 &&
+                        int.TryParse(File.ReadAllText(progressFile), out var reported) && reported is >= 0 and <= 100)
+                        percent = Math.Max(percent ?? 0, reported);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                onProgress?.Invoke(new(percent, elapsed.Elapsed));
+            }
+            try
+            {
+                var exited = worker.WaitForExitAsync(ct);
+                if (onProgress == null) await exited.WaitAsync(deadline, ct);
+                else
+                {
+                    while (!exited.IsCompleted)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var remaining = deadline - elapsed.Elapsed;
+                        if (remaining <= TimeSpan.Zero) throw new TimeoutException();
+                        ReportProgress();
+                        await Task.WhenAny(exited, Task.Delay(remaining < TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(1), ct));
+                    }
+                    await exited;
+                    ReportProgress();
+                }
+            }
             catch (TimeoutException)
             {
                 AppLogger.Warn("Whisper worker exceeded processing deadline.");
@@ -171,7 +208,26 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
                 }
                 else
                 {
-                    var builder = factory.CreateBuilder().WithThreads(Math.Clamp(req.Threads, 1, 8)).WithProbabilities();
+                    int lastProgress = -1;
+                    var progressClock = Stopwatch.StartNew();
+                    string progressFile = Path.Combine(dir, "progress.txt");
+                    var builder = factory.CreateBuilder().WithThreads(Math.Clamp(req.Threads, 1, 8)).WithProbabilities()
+                        .WithProgressHandler(value =>
+                        {
+                            if (value < 0 || value > 100 || value <= lastProgress ||
+                                (lastProgress >= 0 && value < 100 && progressClock.ElapsedMilliseconds < 750)) return;
+                            // Atomic, tiny, numeric-only status. Never store speech
+                            // text, paths, API keys or a simulated percentage here.
+                            try
+                            {
+                                File.WriteAllText(progressFile + ".part", value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                                File.Move(progressFile + ".part", progressFile, overwrite: true);
+                                lastProgress = value;
+                                progressClock.Restart();
+                            }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        });
                     if (!string.IsNullOrWhiteSpace(req.Language) && !req.Language.Equals("auto", StringComparison.OrdinalIgnoreCase))
                         builder.WithLanguage(req.Language.Trim());
                     else builder.WithLanguageDetection();

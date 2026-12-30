@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
     <AssemblyName>MeetingAI.Native</AssemblyName>
     <RootNamespace>MeetingAI.Native</RootNamespace>
-    <Version>2.0.0-test.13</Version>
+    <Version>2.0.0-test.14</Version>
     <Product>MeetingAI Native Portable TEST</Product>
     <ApplicationIcon>../MeetingAI.App/Assets/app.ico</ApplicationIcon>
     <StartupObject>MeetingAI.Native.Program</StartupObject>

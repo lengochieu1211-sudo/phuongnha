@@ -44,6 +44,13 @@ internal static class NativeSmoke
             Check(File.Exists(input)&&File.Exists(model),"Synthetic fixture missing");
             string original=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input)));
             settings.Update(s=>{s.LocalWhisperModelPath=model;s.SttLanguage="en";s.ActiveLlmProvider=LlmProviderType.OfflineBuiltIn;});
+            var progressSamples=new List<WhisperWorkerProgress>();
+            var progressRunner=new WhisperProcessRunner(Environment.ProcessPath!);
+            await progressRunner.RunAsync(new WhisperChunkRequest(model,input,"en",null,2),CancellationToken.None,p=>progressSamples.Add(p));
+            Check(progressSamples.Count>0&&progressSamples.Any(x=>x.Percent.HasValue),"No real native worker progress callback reached host");
+            var percentages=progressSamples.Where(x=>x.Percent.HasValue).Select(x=>x.Percent!.Value).ToArray();
+            Check(percentages.All(p=>p is >=0 and <=100)&&percentages.SequenceEqual(percentages.OrderBy(p=>p)),"Invalid or regressing worker progress");
+            checks.Add("Real isolated worker progress callback and elapsed time reach host");
             Check(window.SmokeResolvedNotice(),"Stale assistant notice after model selected");
             checks.Add("Assistant clears stale missing-model notice on resolution");
             var dropped=await api.ImportNativeAudioAsync(input);
