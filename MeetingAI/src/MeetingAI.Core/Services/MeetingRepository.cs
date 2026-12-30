@@ -4,6 +4,19 @@ using MeetingAI.Core.Models;
 
 namespace MeetingAI.Core.Services;
 
+public sealed record MeetingHistoryEntry(string Id,string Title,DateTimeOffset CreatedAt,MeetingStatus Status,bool SummaryNeedsReview)
+{
+    public string StatusLabel => Status switch
+    {
+        MeetingStatus.Recorded => "Đã ghi âm",
+        MeetingStatus.Transcribing => "Đang nhận diện",
+        MeetingStatus.Transcribed => "Đã có lời thoại",
+        MeetingStatus.Summarizing => "Đang tóm tắt",
+        MeetingStatus.Completed => SummaryNeedsReview ? "Cần kiểm tra" : "Đã tóm tắt",
+        _ => "Cần kiểm tra"
+    };
+}
+
 public sealed class MeetingRepository
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -110,7 +123,7 @@ public sealed class MeetingRepository
         int count = 0;
         lock (_lock)
         {
-            foreach (var meeting in ListAll().Where(m => m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing))
+            foreach (var meeting in ListHistory().Where(m => m.Status is MeetingStatus.Transcribing or MeetingStatus.Summarizing))
             {
                 if (Update(meeting.Id, m =>
                 {
@@ -133,6 +146,35 @@ public sealed class MeetingRepository
             fs.Flush(flushToDisk: true);
         }
         File.Move(temp, path, overwrite: true);
+    }
+
+    // Native history holds only metadata; parse one file at a time, never retain every
+    // transcript and segment list in memory. Search behavior stays identical to ListAll.
+    public IReadOnlyList<MeetingHistoryEntry> ListHistory(string? searchQuery = null, CancellationToken ct = default)
+    {
+        var list=new List<MeetingHistoryEntry>();
+        string[] files;
+        lock(_lock) files=Directory.GetFiles(_meetingsDir,"*.json");
+        string q=searchQuery?.Trim()??"";
+        foreach(var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            MeetingRecord? rec;
+            try
+            {
+                lock(_lock) rec=DeserializeRecord(File.ReadAllText(file,Encoding.UTF8));
+            }
+            catch { continue; }
+            if(rec==null)continue;
+            if(q.Length!=0&&!rec.Title.Contains(q,StringComparison.OrdinalIgnoreCase)
+                &&!rec.FullTranscript.Contains(q,StringComparison.OrdinalIgnoreCase)
+                &&!rec.SummaryMarkdown.Contains(q,StringComparison.OrdinalIgnoreCase)
+                &&!rec.Notes.Contains(q,StringComparison.OrdinalIgnoreCase)
+                &&!rec.DetectedApp.Contains(q,StringComparison.OrdinalIgnoreCase)) continue;
+            list.Add(new(rec.Id,rec.Title,rec.CreatedAt,rec.Status,rec.SummaryNeedsReview));
+        }
+        ct.ThrowIfCancellationRequested();
+        return list.OrderByDescending(x=>x.CreatedAt).ToArray();
     }
 
     public IReadOnlyList<MeetingRecord> ListAll(string? searchQuery = null)

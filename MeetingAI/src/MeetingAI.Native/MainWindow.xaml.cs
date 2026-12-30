@@ -25,6 +25,10 @@ public partial class MainWindow : Window
     private readonly MediaPlayer _player = new();
     private string? _playing;
     private bool _assistantAlerts, _compactLayout;
+    private readonly DispatcherTimer _searchDelay = new() { Interval=TimeSpan.FromMilliseconds(300) };
+    private CancellationTokenSource? _historyScan;
+    private int _historyRevision;
+    private bool _historyPending;
     private bool _ready, _busy, _polling, _loadingHistory, _closingApproved, _closeInProgress;
     private MeetingRecord? _selected;
     private JobStatus? _job;
@@ -49,7 +53,7 @@ public partial class MainWindow : Window
         _player.MediaFailed += (_, e) => StatusText.Text = "Không phát được âm thanh: " + e.ErrorException.Message;
         _ready = true;
         TranscriptText.TextChanged += (_,_)=>UpdateControls();
-        RefreshHistory();
+        _searchDelay.Tick += async (_,_)=>{_searchDelay.Stop();if(!_busy&&!HasEdits&&!_command.HasNativeJobs) await RefreshHistoryAsync();};
         UpdateControls();
         _timer.Tick += Poll;
         SizeChanged += (_,_)=>UpdateCompactLayout();
@@ -57,7 +61,7 @@ public partial class MainWindow : Window
         {
             _timer.Start();
             UpdateCompactLayout();
-            await Run(async () => { await Devices(); await RefreshStatus(); });
+            await Run(async () => { await Devices(); await RefreshStatus(); await RefreshHistoryAsync(); });
             if (recovered + jobs > 0) StatusText.Text = $"Đã khôi phục {recovered} bản ghi và {jobs} tác vụ gián đoạn.";
             if (!_store.GetSnapshot().QuickGuideCompleted && !NativeSmoke.Enabled) ShowGuide(this, new RoutedEventArgs());
             if (NativeSmoke.Enabled) await NativeSmoke.RunAsync(this, _command, _repo, _store, _root);
@@ -79,6 +83,8 @@ public partial class MainWindow : Window
     {
         var s = _store.GetSnapshot();
         Mode.SelectedValue = s.RecordingMode;
+        SpeechProvider.SelectedValue=s.ActiveSttProvider;
+        if(SpeechProvider.SelectedIndex<0)SpeechProvider.SelectedIndex=0;
         LanguagePicker.SelectedValue = s.SttLanguage;
         if (LanguagePicker.SelectedIndex < 0) LanguagePicker.SelectedIndex = 0;
         SummaryProvider.SelectedValue = s.ActiveLlmProvider;
@@ -111,33 +117,60 @@ public partial class MainWindow : Window
         if (InputDevice.SelectedIndex < 0) InputDevice.SelectedIndex=0;
     }
     private async void RefreshDevices(object sender,RoutedEventArgs e) => await Run(Devices);
-    private void RefreshHistory(string? select = null)
+    private async Task RefreshHistoryAsync(string? select = null)
     {
-        _loadingHistory=true;
+        _searchDelay.Stop();
+        var id=select??_selected?.Id;
+        // A newly saved/imported record must be reachable even if an old filter excludes it.
+        if(select!=null&&!string.IsNullOrWhiteSpace(Search.Text)) {
+            _loadingHistory=true; Search.Text=""; _loadingHistory=false;
+        }
+        var revision=++_historyRevision;
+        _historyScan?.Cancel();
+        using var cts=new CancellationTokenSource();
+        _historyScan=cts;_historyPending=true;UpdateControls();
+        var query=Search.Text;
         try
         {
-            var id = select ?? _selected?.Id;
-            var records = _repo.ListAll(Search.Text);
-            History.ItemsSource=records;
-            History.SelectedItem=records.FirstOrDefault(x=>x.Id==id);
+            var records=await Task.Run(()=>_repo.ListHistory(query,cts.Token),cts.Token);
+            if(revision!=_historyRevision||_closeInProgress||cts.IsCancellationRequested||select==null&&HasEdits)return;
+            var entry=records.FirstOrDefault(x=>x.Id==id);
+            MeetingRecord? full=null;
+            if(entry!=null&&(_selected?.Id!=entry.Id||select!=null))
+                full=await Task.Run(()=>_repo.GetById(entry.Id),cts.Token);
+            if(revision!=_historyRevision||cts.IsCancellationRequested||_closeInProgress||select==null&&HasEdits)return;
+            _loadingHistory=true;
+            try { History.ItemsSource=records;History.SelectedItem=entry; }
+            finally { _loadingHistory=false; }
+            if(full!=null)ShowMeeting(full);
+            else if(entry==null&&_selected!=null)ClearMeeting();
         }
-        finally { _loadingHistory=false; }
-        if (History.SelectedItem is MeetingRecord m && (_selected?.Id != m.Id || select != null)) ShowMeeting(m);
-        else if (History.SelectedItem == null && _selected != null) ClearMeeting();
+        catch(OperationCanceledException) when(cts.IsCancellationRequested){}
+        catch(Exception ex){AppLogger.Error("Native history scan",ex);StatusText.Text="Không đọc được lịch sử cuộc họp: "+ex.Message;}
+        finally
+        {
+            if(ReferenceEquals(_historyScan,cts)){_historyScan=null;_historyPending=false;UpdateControls();}
+        }
     }
     private bool HasEdits => _selected != null && (TranscriptText.Text != _selected.FullTranscript || SummaryText.Text != _selected.SummaryMarkdown || NotesText.Text != _selected.Notes);
     private bool DiscardEdits() => !HasEdits || MessageBox.Show(this,"Bỏ các chỉnh sửa chưa lưu?","MeetingAI",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     private void SearchChanged(object sender,TextChangedEventArgs e)
     {
-        if (!_ready || HasEdits || _command.HasNativeJobs) return;
-        RefreshHistory();
+        if(!_ready||_loadingHistory||_busy||_command.HasNativeJobs)return;
+        if(HasEdits){StatusText.Text="Lưu nội dung trước khi tìm cuộc họp khác.";return;}
+        ++_historyRevision;_historyScan?.Cancel();
+        _searchDelay.Stop();_searchDelay.Start();
     }
     private async void SelectMeeting(object sender,SelectionChangedEventArgs e)
     {
-        if (!_ready || _loadingHistory || _busy || _command.HasNativeJobs || History.SelectedItem is not MeetingRecord m) return;
-        if (!DiscardEdits()) { _loadingHistory=true; History.SelectedItem=History.Items.Cast<MeetingRecord>().FirstOrDefault(x=>x.Id==_selected?.Id); _loadingHistory=false; return; }
-        ShowMeeting(m);
-        await Run(async () => await AttachJob());
+        if (!_ready || _loadingHistory || _busy || _historyPending || _command.HasNativeJobs || History.SelectedItem is not MeetingHistoryEntry entry) return;
+        if (!DiscardEdits()) { _loadingHistory=true; History.SelectedItem=History.Items.Cast<MeetingHistoryEntry>().FirstOrDefault(x=>x.Id==_selected?.Id); _loadingHistory=false; return; }
+        _searchDelay.Stop();
+        await Run(async () => {
+            var meeting=await Task.Run(()=>_repo.GetById(entry.Id));
+            if(meeting==null){StatusText.Text="Không đọc được cuộc họp đã chọn.";await RefreshHistoryAsync();return;}
+            ShowMeeting(meeting);await AttachJob();
+        });
     }
     private void ShowMeeting(MeetingRecord m)
     {
@@ -173,7 +206,7 @@ public partial class MainWindow : Window
     }
     private async void Poll(object? sender,EventArgs e)
     {
-        if(_busy||_polling||_closeInProgress)return;
+        if(_busy||_polling||_closeInProgress||_historyPending)return;
         _polling=true;
         try
         {
@@ -188,8 +221,7 @@ public partial class MainWindow : Window
                 _job=j; JobState.Text=j.Message+(string.IsNullOrWhiteSpace(j.Error)?"":" · "+j.Error);
                 if(j.State!="running" && !HasEdits)
                 {
-                    var m=_repo.GetById(id);if(m!=null)ShowMeeting(m);
-                    RefreshHistory(); StatusText.Text=j.State=="completed"?"Đã xử lý xong":j.Error??j.Message;
+                    await RefreshHistoryAsync(id); StatusText.Text=j.State=="completed"?"Đã xử lý xong":j.Error??j.Message;
                 }
                 UpdateControls();
             }
@@ -222,12 +254,12 @@ public partial class MainWindow : Window
         if(!_ready)return;
         bool capture=_recording.IsRecording||_recording.HasPendingSave||_recording.HasRecordingFault;
         bool processing=_command.HasNativeJobs || _job?.State=="running";
-        bool available=!_busy&&!_closeInProgress&&!processing;
+        bool available=!_busy&&!_closeInProgress&&!processing&&!_historyPending;
         bool hasMeeting=_selected!=null;
         bool hasAudio=_selected?.AudioFilePath is string path && File.Exists(path);
         StartButton.IsEnabled=CheckButton.IsEnabled=!capture&&available;
         ImportButton.IsEnabled=PasteButton.IsEnabled=!capture&&available;
-        Search.IsEnabled=History.IsEnabled=available&&!capture;
+        Search.IsEnabled=!_busy&&!_closeInProgress&&!processing&&!capture;History.IsEnabled=available&&!capture;
         PipelineButton.IsEnabled=TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
         RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=hasMeeting&&available&&!capture;
@@ -263,7 +295,7 @@ public partial class MainWindow : Window
         try
         {
             var r=await Cmd("POST","/api/recorder/stop");
-            if(r.TryGetProperty("meeting",out var m)&&m.ValueKind==JsonValueKind.Object){var saved=Read<MeetingRecord>(m);if(!HasEdits)RefreshHistory(saved.Id);else StatusText.Text="Đã lưu bản ghi mới; lưu nội dung đang sửa trước khi mở.";}
+            if(r.TryGetProperty("meeting",out var m)&&m.ValueKind==JsonValueKind.Object){var saved=Read<MeetingRecord>(m);if(!HasEdits)await RefreshHistoryAsync(saved.Id);else StatusText.Text="Đã lưu bản ghi mới; lưu nội dung đang sửa trước khi mở.";}
             foreach(var key in new[]{"silentWarning","qualityWarning"})if(r.TryGetProperty(key,out var warning)&&warning.ValueKind==JsonValueKind.String)StatusText.Text=warning.GetString();
         }
         finally{await RefreshStatus();}
@@ -277,14 +309,14 @@ public partial class MainWindow : Window
     private async void ImportAudio(object sender,RoutedEventArgs e)
     {
         if(!DiscardEdits())return;
-        await Run(async()=>{var r=await Cmd("POST","/api/dialogs/pick-audio");if(r.TryGetProperty("meeting",out var m))RefreshHistory(Read<MeetingRecord>(m).Id);});
+        await Run(async()=>{var r=await Cmd("POST","/api/dialogs/pick-audio");if(r.TryGetProperty("meeting",out var m))await RefreshHistoryAsync(Read<MeetingRecord>(m).Id);});
     }
     private async void CreateText(object sender,RoutedEventArgs e)
     {
         if(!DiscardEdits())return;
         var d=new TextPrompt("Dán văn bản cuộc họp","Nội dung", "",true){Owner=this};
         if(d.ShowDialog()!=true)return;
-        await Run(async()=>{var r=await Cmd("POST","/api/meetings/create-text",new{transcript=d.Value});RefreshHistory(Read<MeetingRecord>(r.GetProperty("meeting")).Id);ContentTabs.SelectedIndex=1;});
+        await Run(async()=>{var r=await Cmd("POST","/api/meetings/create-text",new{transcript=d.Value});await RefreshHistoryAsync(Read<MeetingRecord>(r.GetProperty("meeting")).Id);ContentTabs.SelectedIndex=1;});
     }
     private async Task StartJob(string action)
     {
@@ -300,6 +332,8 @@ public partial class MainWindow : Window
         bool sendsText=action!="transcribe"&&provider!=LlmProviderType.OfflineBuiltIn;
         if((sendsAudio||sendsText)&&MessageBox.Show(this,$"Sử dụng nhà cung cấp đã chọn ({(sendsAudio?"âm thanh ":"")}{(sendsText?"văn bản":"")}). Tiếp tục?","Xác nhận xử lý",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         var s=_store.GetSnapshot();
+        if(willTranscribe&&actual==SttProviderType.LocalWhisper&&!string.IsNullOrWhiteSpace(s.LocalWhisperModelPath)&&!File.Exists(s.LocalWhisperModelPath))
+        {StatusText.Text="Không tìm thấy model Whisper đã chọn. Chọn lại trong Cài đặt.";return;}
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=s.GetProviderConfig(provider).SelectedModel,sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;UpdateControls();
     }
@@ -314,18 +348,18 @@ public partial class MainWindow : Window
         var summaryChanged=SummaryText.Text!=old.SummaryMarkdown;
         bool confirm=summaryChanged&&MessageBox.Show(this,"Đã kiểm tra và xác nhận bản tóm tắt mới?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes;
         var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new {fullTranscript=TranscriptText.Text==old.FullTranscript?null:TranscriptText.Text,summaryMarkdown=summaryChanged?SummaryText.Text:null,notes=NotesText.Text,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=confirm});
-        ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));StatusText.Text="Đã lưu.";
+        ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));await RefreshHistoryAsync(old.Id);StatusText.Text="Đã lưu.";
     });
     private async void RenameMeeting(object sender,RoutedEventArgs e)
     {
         if(_selected==null||!DiscardEdits())return;
         var d=new TextPrompt("Đổi tên","Tên cuộc họp",_selected.Title){Owner=this};if(d.ShowDialog()!=true)return;
-        await Run(async()=>{var r=await Cmd("PUT",$"/api/meetings/{_selected.Id}",new{title=d.Value});RefreshHistory(Read<MeetingRecord>(r.GetProperty("meeting")).Id);});
+        await Run(async()=>{var r=await Cmd("PUT",$"/api/meetings/{_selected.Id}",new{title=d.Value});await RefreshHistoryAsync(Read<MeetingRecord>(r.GetProperty("meeting")).Id);});
     }
     private async void DeleteMeeting(object sender,RoutedEventArgs e)
     {
         if(_selected==null||MessageBox.Show(this,$"Xóa bản ghi, lời thoại và biên bản của '{_selected.Title}'? Không thể hoàn tác.","Xóa cuộc họp",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-        await Run(async()=>{_player.Close();_playing=null;await Cmd("DELETE",$"/api/meetings/{_selected.Id}");ClearMeeting();RefreshHistory();});
+        await Run(async()=>{_player.Close();_playing=null;await Cmd("DELETE",$"/api/meetings/{_selected.Id}");ClearMeeting();await RefreshHistoryAsync();});
     }
     private async void ExportMeeting(object sender,RoutedEventArgs e)=>await Run(async()=>
     {
@@ -376,7 +410,7 @@ public partial class MainWindow : Window
     private async void ClearChat(object sender,RoutedEventArgs e)=>await Run(async()=>{if(_selected!=null&&!HasEdits&&!_command.HasNativeJobs&&MessageBox.Show(this,"Xóa lịch sử hỏi đáp?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes){var r=await Cmd("DELETE",$"/api/meetings/{_selected.Id}/chat");ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));}});
     private void OpenSettings(object sender,RoutedEventArgs e)
     {
-        if(_busy||_command.HasNativeJobs||_recording.IsRecording||_recording.HasPendingSave){StatusText.Text="Dừng và lưu trước khi đổi cài đặt.";return;}
+        if(_busy||_historyPending||_command.HasNativeJobs||_recording.IsRecording||_recording.HasPendingSave){StatusText.Text="Dừng và lưu trước khi đổi cài đặt.";return;}
         var d=new SettingsWindow(_store,_whisper,_command,_root){Owner=this}; d.ShowDialog();LoadSettings();
     }
     private void ShowGuide(object sender,RoutedEventArgs e)
@@ -396,7 +430,7 @@ public partial class MainWindow : Window
         if(_busy||_polling||_closeInProgress){StatusText.Text="Đang xử lý, thử đóng lại sau.";return;}
         if(!DiscardEdits())return;
         if(_command.HasNativeJobs&&MessageBox.Show(this,"Dừng tác vụ AI và giữ tiến độ đã lưu?","Thoát",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        _closeInProgress=true;_timer.Stop();
+        _closeInProgress=true;_timer.Stop();_searchDelay.Stop();++_historyRevision;_historyScan?.Cancel();
         try
         {
             UpdateControls();
@@ -420,7 +454,7 @@ public partial class MainWindow : Window
         if(SummaryPreview==null||SummaryText==null)return;
         SummaryPreview.Document=MinutesDocument.Build(SummaryText.Text, (Brush)Resources["TextColor"]);
     }
-    internal void SmokeRefresh(string id)=>RefreshHistory(id);
+    internal Task SmokeRefresh(string id)=>RefreshHistoryAsync(id);
 #if MEETINGAI_NATIVE_CI
     internal double SmokePreviewHeight => SummaryPreview.ActualHeight;
     internal void SmokeSetEdit(bool value) => EditSummary.IsChecked=value;

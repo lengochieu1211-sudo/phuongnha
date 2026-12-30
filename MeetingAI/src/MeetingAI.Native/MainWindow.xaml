@@ -56,7 +56,7 @@
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
     <Button Content="☼ Giao diện" Click="ToggleTheme"/><Button Content="Hướng dẫn" Click="ShowGuide"/><Button Content="⚙ Cài đặt" Click="OpenSettings"/>
    </StackPanel>
-   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.5" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
+   <StackPanel Orientation="Horizontal"><Image Width="44" Height="44" Source="/MeetingAI.Native;component/Assets/logo.png" Margin="0,0,12,0"/><StackPanel><TextBlock Text="MeetingAI" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="NATIVE PORTABLE · TEST 2.0.0.6" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></StackPanel>
   </DockPanel>
   <Grid Grid.Row="1">
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="HistoryColumn" Width="240"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -68,8 +68,8 @@
       <TextBlock Text="LỊCH SỬ CUỘC HỌP" FontWeight="SemiBold" Margin="0,17,0,8"/>
       <TextBox x:Name="Search" ToolTip="Tìm nội dung cuộc họp" TextChanged="SearchChanged" Margin="0,0,0,8"/>
      </StackPanel>
-     <ListBox x:Name="History" SelectionChanged="SelectMeeting">
-      <ListBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding CreatedAt, StringFormat=dd/MM/yyyy HH:mm}" Foreground="{DynamicResource Muted}" FontSize="11"/><TextBlock Text="{Binding Status}" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
+     <ListBox x:Name="History" SelectionChanged="SelectMeeting" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True">
+      <ListBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding CreatedAt, StringFormat=dd/MM/yyyy HH:mm}" Foreground="{DynamicResource Muted}" FontSize="11"/><TextBlock Text="{Binding StatusLabel}" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
      </ListBox>
     </DockPanel>
    </Border>

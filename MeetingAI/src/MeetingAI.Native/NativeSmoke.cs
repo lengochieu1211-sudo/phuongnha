@@ -16,7 +16,7 @@ internal static class NativeSmoke
     internal static string? EvidenceDirectory => Environment.GetEnvironmentVariable("MEETINGAI_NATIVE_CAPTURE_DIR");
     internal static bool Enabled => !string.IsNullOrWhiteSpace(EvidenceDirectory);
     private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
-    private static async Task Capture(MainWindow window,string path)
+    private static async Task Capture(Window window,string path)
     {
         await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
         window.UpdateLayout();
@@ -41,7 +41,7 @@ internal static class NativeSmoke
             var r=await Task.Run(()=>api.InvokeNativeAsync("POST","/api/dialogs/pick-audio"));
             var meeting=MainWindow.Read<MeetingRecord>(r.GetProperty("meeting"));
             Check(meeting.AudioFilePath!=input&&File.Exists(meeting.AudioFilePath),"Native import failed");checks.Add("Native audio import; owned copy");
-            window.SmokeRefresh(meeting.Id);
+            await window.SmokeRefresh(meeting.Id);
             await Capture(window,Path.Combine(dir,"02-native-recording.png"));
             var jobResponse=await Task.Run(()=>api.InvokeNativeAsync("POST",$"/api/meetings/{meeting.Id}/pipeline",new{provider="OfflineBuiltIn",sttProvider="LocalWhisper",sttLanguage="en",templateId="phanvu"}));
             var job=MainWindow.Read<JobStatus>(jobResponse.GetProperty("job"));
@@ -59,7 +59,7 @@ internal static class NativeSmoke
             Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input))),"Source modified");
             Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(done.AudioFilePath!))),"Owned audio modified");
             checks.Add("Isolated real Whisper worker + offline summary; source SHA unchanged");
-            window.SmokeRefresh(done.Id);
+            await window.SmokeRefresh(done.Id);
             await Capture(window,Path.Combine(dir,"03-native-summary.png"));
             Check(window.SmokePreviewHeight>=120,"Summary reading area is too small: "+window.SmokePreviewHeight);
             window.SmokeSetEdit(true);
@@ -82,8 +82,27 @@ internal static class NativeSmoke
             var tm=MainWindow.Read<MeetingRecord>(text.GetProperty("meeting"));
             await api.InvokeNativeAsync("PUT",$"/api/meetings/{tm.Id}",new{notes="Kiểm tra bản nháp",expectedFullTranscript=tm.FullTranscript});
             Check(repo.GetById(tm.Id)?.Notes=="Kiểm tra bản nháp","Native text edit failed");checks.Add("Paste transcript and persist notes");
-            window.SmokeRefresh(tm.Id);
+            await window.SmokeRefresh(tm.Id);
             await Capture(window,Path.Combine(dir,"04-native-text.png"));
+            // Exercise the real settings window, draft/close vs explicit save.
+            var manager=new LocalWhisperManager(root);
+            var initialPath=settings.GetSnapshot().LocalWhisperModelPath;
+            var settingsDialog=new SettingsWindow(settings,manager,api,root){Owner=window};
+            settingsDialog.Show();settingsDialog.SmokeSttTab();
+            await Capture(settingsDialog,Path.Combine(dir,"06-native-settings.png"));
+            settingsDialog.SmokeDraftModel("");
+            Check(settings.GetSnapshot().LocalWhisperModelPath==initialPath,"Draft mutated stored model");
+            settingsDialog.Close();
+            Check(settings.GetSnapshot().LocalWhisperModelPath==initialPath,"Close changed model without Save");
+            var settingsDialog2=new SettingsWindow(settings,manager,api,root){Owner=window};
+            settingsDialog2.Show();settingsDialog2.SmokeDraftModel("");
+            await settingsDialog2.SmokeSave();
+            Check(string.IsNullOrEmpty(settings.GetSnapshot().LocalWhisperModelPath),"Explicit clearing model did not save");
+            settingsDialog2.SmokeDraftModel(model);
+            await settingsDialog2.SmokeSave();
+            Check(settings.GetSnapshot().LocalWhisperModelPath==model,"Saved model mismatch");
+            settingsDialog2.Close();
+            checks.Add("Native Settings theme, draft/close preserves selected model, explicit save persists");
             File.WriteAllText(Path.Combine(dir,"native-smoke.json"),JsonSerializer.Serialize(new{status="PASS",checks,source=Program.BuildInfo,elapsedSeconds=timer.Elapsed.TotalSeconds,port=api.Port}));
             Environment.ExitCode=0;
         }

@@ -251,6 +251,23 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void NativeHistoryProjectionMatchesSearchAndOrderWithoutRetainingTranscript()
+    {
+        var repo=new MeetingRepository(_tempRoot,true);
+        var now=DateTimeOffset.Now;
+        var a=repo.Save(new MeetingRecord{Title="Họp A",FullTranscript=new string('x',80000)+" thiết bị",CreatedAt=now.AddMinutes(-2),Status=MeetingStatus.Transcribed});
+        var b=repo.Save(new MeetingRecord{Title="Họp B",SummaryMarkdown="thiết bị",CreatedAt=now.AddMinutes(-1),Status=MeetingStatus.Completed,SummaryNeedsReview=true});
+        var c=repo.Save(new MeetingRecord{Title="Khác",Notes="ghi chú",CreatedAt=now,Status=MeetingStatus.Recorded});
+        Assert.Equal(new[]{c.Id,b.Id,a.Id},repo.ListHistory().Select(x=>x.Id));
+        Assert.Equal(repo.ListAll("THIẾT BỊ").Select(x=>x.Id),repo.ListHistory("THIẾT BỊ").Select(x=>x.Id));
+        Assert.Equal("Cần kiểm tra",repo.ListHistory().Single(x=>x.Id==b.Id).StatusLabel);
+        Assert.Null(typeof(MeetingHistoryEntry).GetProperty("FullTranscript"));
+        Assert.Equal(a.FullTranscript,repo.GetById(a.Id)!.FullTranscript);
+        using var ct=new CancellationTokenSource();ct.Cancel();
+        Assert.Throws<OperationCanceledException>(()=>repo.ListHistory(null,ct.Token));
+    }
+
+    [Fact]
     public void PortableProfile_RelocatesOwnedRecordingsAndLocalModel()
     {
         var old=Path.Combine(_tempRoot,"before");var next=Path.Combine(_tempRoot,"after");
