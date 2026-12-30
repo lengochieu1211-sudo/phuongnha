@@ -1755,7 +1755,10 @@ public sealed class WavSttAndServerTests : IDisposable
             Assert.Contains("fileData",payload);Assert.DoesNotContain("inlineData",payload);
             return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"37m minutes"}]}}]}""")};
         }));
-        Assert.Equal("37m minutes",await new GeminiDirectAudioService(http).SummarizeAsync(wav,2241,cfg,"standard",null,"vi"));
+        var progress=new List<string>();
+        Assert.Equal("37m minutes",await new GeminiDirectAudioService(http).SummarizeAsync(wav,2241,cfg,"standard",null,"vi",progress.Add));
+        Assert.Contains(progress,x=>x.Contains("0%")&&x.Contains("đọc cho HTTP"));
+        Assert.Contains(progress,x=>x.Contains("100%")&&x.Contains("đọc cho HTTP"));
         Assert.Equal(new[]{"start","upload","generate","delete"},calls.ToArray());
         Assert.Equal(before,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
     }
@@ -1774,6 +1777,75 @@ public sealed class WavSttAndServerTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(()=>svc.SummarizeAsync(wav,400,cfg,"standard",null,"vi"));Assert.Equal(0,calls);
         cfg.BaseUrl=ProviderConfig.GetDefaultBaseUrl(LlmProviderType.Gemini);
         await Assert.ThrowsAsync<InvalidOperationException>(()=>svc.SummarizeAsync(wav,400,cfg,"standard",null,"vi"));Assert.Equal(1,calls);
+    }
+
+    [Fact]
+    public async Task DirectGeminiMalformedOversizedQuota_NoAutomaticRetryOrSecretEcho()
+    {
+        var wav=Path.Combine(_tempRoot,"short-direct.wav");WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
+        var cfg=new AppSettings().GetProviderConfig(LlmProviderType.Gemini);cfg.ApiKey="fixture-secret";cfg.SelectedModel="gemini-2.5-flash";
+        int calls=0,caseNo=0;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            calls++;
+            return caseNo switch
+            {
+                0=>new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("not json fixture-secret")},
+                1=>new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(new byte[8*1024*1024+1])},
+                _=>new HttpResponseMessage(HttpStatusCode.TooManyRequests){Content=new StringContent("fixture-secret")}
+            };
+        }));
+        var svc=new GeminiDirectAudioService(http);
+        foreach(var (i,expected) in new[]{(0,"JSON không hợp lệ"),(1,"8 MiB"),(2,"HTTP 429")})
+        {
+            caseNo=i;
+            var ex=await Assert.ThrowsAsync<InvalidOperationException>(()=>svc.SummarizeAsync(wav,1,cfg,"standard",null,"vi"));
+            Assert.Contains(expected,ex.Message);Assert.DoesNotContain("fixture-secret",ex.Message);
+            Assert.Equal(i+1,calls);
+        }
+    }
+
+    [Fact]
+    public async Task DirectGeminiCancelAfterUpload_DeletesOnlyOwnedRemoteUsingIndependentToken()
+    {
+        var wav=CreateSparseNativeWav("cancel-direct.wav",400);
+        var cfg=new AppSettings().GetProviderConfig(LlmProviderType.Gemini);cfg.ApiKey="fixture";cfg.SelectedModel="gemini-2.5-flash";
+        using var cancel=new CancellationTokenSource();var calls=new List<string>();
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            var path=req.RequestUri!.AbsolutePath;
+            if(req.Method==HttpMethod.Delete){calls.Add("delete");Assert.Equal("/v1beta/files/owned-fixture",path);return new HttpResponseMessage(HttpStatusCode.OK);}
+            if(path=="/upload/v1beta/files"&&string.IsNullOrEmpty(req.RequestUri.Query))
+            {
+                calls.Add("start");var response=new HttpResponseMessage(HttpStatusCode.OK);
+                response.Headers.Add("X-Goog-Upload-URL","https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=fixture");return response;
+            }
+            if(path=="/upload/v1beta/files")
+            {
+                calls.Add("upload");return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"file":{"name":"files/owned-fixture","uri":"https://generativelanguage.googleapis.com/v1beta/files/owned-fixture","state":"ACTIVE"}}""")};
+            }
+            calls.Add("generate");cancel.Cancel();throw new OperationCanceledException(cancel.Token);
+        }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>new GeminiDirectAudioService(http).SummarizeAsync(wav,400,cfg,"standard",null,"vi",ct:cancel.Token));
+        Assert.Equal(new[]{"start","upload","generate","delete"},calls.ToArray());
+        Assert.True(File.Exists(wav));
+    }
+
+    [Fact]
+    public async Task NativeSummaryReview_UnchangedRequiresExactSnapshotsCannotApproveStaleOrChangedTranscript()
+    {
+        var store=new SettingsStore(_tempRoot,true);var repo=new MeetingRepository(_tempRoot,true);using var recorder=new DummyRecorder();
+        var m=repo.Save(new MeetingRecord{FullTranscript="Transcript",SummaryMarkdown="Draft from audio",SummaryNeedsReview=true,SummaryProviderUsed="Google Gemini Audio trực tiếp"});
+        using var native=new LocalWebApiServer(store,repo,recorder,new LlmService(),new SttService(),new LocalWhisperManager(_tempRoot),_=>null,inProcessOnly:true);
+        var path=$"/api/meetings/{m.Id}";
+        await native.InvokeNativeAsync("PUT",path,new{summaryMarkdown=m.SummaryMarkdown,confirmSummaryReview=true});
+        Assert.True(repo.GetById(m.Id)!.SummaryNeedsReview);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>native.InvokeNativeAsync("PUT",path,new{summaryMarkdown=m.SummaryMarkdown,expectedSummaryMarkdown="old draft",expectedFullTranscript=m.FullTranscript,confirmSummaryReview=true}));
+        await native.InvokeNativeAsync("PUT",path,new{fullTranscript="Changed",summaryMarkdown=m.SummaryMarkdown,expectedSummaryMarkdown=m.SummaryMarkdown,expectedFullTranscript=m.FullTranscript,confirmSummaryReview=true});
+        Assert.True(repo.GetById(m.Id)!.SummaryNeedsReview);
+        await native.InvokeNativeAsync("PUT",path,new{summaryMarkdown=m.SummaryMarkdown,expectedSummaryMarkdown=m.SummaryMarkdown,expectedFullTranscript="Changed",confirmSummaryReview=true});
+        Assert.False(repo.GetById(m.Id)!.SummaryNeedsReview);
+        Assert.Equal(m.SummaryMarkdown,repo.GetById(m.Id)!.SummaryMarkdown);
+        await native.InvokeNativeAsync("PUT",path,new{summaryMarkdown="Unreviewed edit",expectedSummaryMarkdown=m.SummaryMarkdown,expectedFullTranscript="Changed",confirmSummaryReview=false});
+        Assert.True(repo.GetById(m.Id)!.SummaryNeedsReview);
     }
 
     [Fact]

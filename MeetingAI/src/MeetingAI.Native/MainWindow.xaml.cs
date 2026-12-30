@@ -252,7 +252,7 @@ public partial class MainWindow : Window
         if(!_recording.IsRecording) SetStudio(false);
         ChatText.Text=string.Join("\n\n",m.ChatHistory.Select(x=>$"{(x.Role=="user"?"Bạn":"MeetingAI")}: {x.Content}"));
         EditTranscript.IsChecked=false;TranscriptModeChanged(EditTranscript,new RoutedEventArgs());RefreshSegments();
-        JobState.Text=m.SummaryNeedsReview?"⚠ Biên bản cần kiểm tra lại.":m.LastError??"";
+        JobState.Text=string.Join(" · ",new[]{m.LastError,m.SummaryNeedsReview?"⚠ Biên bản cần kiểm tra lại.":null}.Where(x=>!string.IsNullOrWhiteSpace(x)));
         UpdateControls();
     }
     private void ClearMeeting(){_selected=null;_player.Close();_playing=null;_job=null;MeetingTitle.Text="Chọn hoặc tạo cuộc họp";MeetingMeta.Text=TranscriptText.Text=SummaryText.Text=NotesText.Text=ChatText.Text=JobState.Text="";Segments.ItemsSource=null;RenderSummary();SetStudio(true);UpdateControls();}
@@ -290,7 +290,8 @@ public partial class MainWindow : Window
                 var id=_selected.Id; var j=_command.GetNativeJobStatus(_job.JobId);
                 if(j==null){_job=null;UpdateControls();return;}
                 if (_selected?.Id!=id) return;
-                _job=j; JobState.Text=j.Message+(string.IsNullOrWhiteSpace(j.Error)?"":" · "+j.Error);
+                _job=j; JobState.Text=j.Message;
+                if(j.State=="running")StatusText.Text=$"Đã chờ {TimeSpan.FromSeconds(Math.Max(0,(DateTimeOffset.UtcNow-j.StartedAtUtc).TotalSeconds)):hh\\:mm\\:ss} · {j.Message}";
                 if(j.State!="running" && !HasEdits)
                 {
                     await RefreshHistoryAsync(id); StatusText.Text=j.State=="completed"?"Đã xử lý xong":j.Error??j.Message;
@@ -356,6 +357,8 @@ public partial class MainWindow : Window
         ExportButton.IsEnabled=PrintButton.IsEnabled=hasMeeting&&available&&!capture;
         RefreshDeviceButton.IsEnabled=!capture&&available;
         EditSummary.IsEnabled=hasMeeting&&available&&!capture;
+        ConfirmSummaryButton.Visibility=_selected?.SummaryNeedsReview==true&&!string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?Visibility.Visible:Visibility.Collapsed;
+        ConfirmSummaryButton.IsEnabled=hasMeeting&&available&&!capture;
         StopButton.IsEnabled=capture&&!_busy&&!_closeInProgress;
         CaptureActions.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
         PauseButton.Visibility=StopButton.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
@@ -494,6 +497,15 @@ public partial class MainWindow : Window
         bool confirm=summaryChanged&&MessageBox.Show(this,"Đã kiểm tra và xác nhận bản tóm tắt mới?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes;
         var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new {title=MeetingTitle.Text.Trim()==old.Title?null:MeetingTitle.Text.Trim(),fullTranscript=SameText(TranscriptText.Text,old.FullTranscript)?null:TranscriptText.Text,summaryMarkdown=summaryChanged?SummaryText.Text:null,notes=NotesText.Text,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=confirm});
         ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));await RefreshHistoryAsync(old.Id);StatusText.Text="Đã lưu.";
+    });
+    private async void ConfirmSummary(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        if(_selected==null||!_selected.SummaryNeedsReview||string.IsNullOrWhiteSpace(_selected.SummaryMarkdown))return;
+        if(HasEdits){ProcessingBlocked("Lưu các chỉnh sửa trước khi xác nhận biên bản.");return;}
+        if(MessageBox.Show(this,"Anh/chị đã nghe đối chiếu các nội dung, thời hạn và người phụ trách trong biên bản? Xác nhận chỉ cho biên bản này, không tự xác minh lời thoại.","Xác nhận biên bản",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        var old=_selected;
+        var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new{summaryMarkdown=old.SummaryMarkdown,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=true});
+        ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));await RefreshHistoryAsync(old.Id);StatusText.Text="Đã xác nhận biên bản.";
     });
     private async void RenameMeeting(object sender,RoutedEventArgs e)
     {
@@ -713,6 +725,7 @@ public partial class MainWindow : Window
         while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
         return !_busy&&!_command.HasNativeJobs&&JobState.Text.Contains("Chưa có API Key Gemini");
     }
+    internal bool SmokeReviewAndErrorVisible() => ConfirmSummaryButton.IsVisible&&ConfirmSummaryButton.IsEnabled&&JobState.Text.Contains("CI lỗi Gemini")&&JobState.Text.Contains("cần kiểm tra");
     internal string SmokeAnalysisMessage=>JobState.Text;
     internal bool SmokePlaybackRate()
     {

@@ -14,6 +14,7 @@ public sealed class GeminiDirectAudioService
     // Conservative inline budget incl. base64 and prompt. Larger files use streamed Files API.
     private const long InlineLimit = 11 * 1024 * 1024;
     private const long MaxBytes = 2_000_000_000;
+    private const int MaxResponseBytes = 8 * 1024 * 1024;
     private static readonly HttpClient DefaultClient = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromMinutes(15) };
     private readonly HttpClient _http;
@@ -71,12 +72,29 @@ public sealed class GeminiDirectAudioService
         return response;
     }
     private static string GetString(JsonElement x,string property) =>
-        x.TryGetProperty(property,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
+        x.ValueKind==JsonValueKind.Object&&x.TryGetProperty(property,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
     private static async Task<JsonElement> ReadJson(HttpResponseMessage response,CancellationToken ct)
     {
+        if(response.Content.Headers.ContentLength is > MaxResponseBytes)
+            throw new InvalidOperationException("Gemini trả dữ liệu vượt giới hạn an toàn 8 MiB.");
         await using var stream=await response.Content.ReadAsStreamAsync(ct);
-        using var doc=await JsonDocument.ParseAsync(stream,cancellationToken:ct);
-        return doc.RootElement.Clone();
+        using var buffer=new MemoryStream();
+        var block=new byte[64*1024];
+        while(true)
+        {
+            int n=await stream.ReadAsync(block.AsMemory(),ct);
+            if(n==0)break;
+            if(buffer.Length+n>MaxResponseBytes)throw new InvalidOperationException("Gemini trả dữ liệu vượt giới hạn an toàn 8 MiB.");
+            buffer.Write(block,0,n);
+        }
+        try
+        {
+            using var doc=JsonDocument.Parse(buffer.ToArray());
+            if(doc.RootElement.ValueKind!=JsonValueKind.Object)
+                throw new InvalidOperationException("Gemini trả dữ liệu không đúng cấu trúc.");
+            return doc.RootElement.Clone();
+        }
+        catch(JsonException) { throw new InvalidOperationException("Gemini trả JSON không hợp lệ. Bản ghi và dữ liệu cũ vẫn được giữ."); }
     }
     public async Task<string> SummarizeAsync(string path,double duration,ProviderConfig config,string? templateId,
         string? customPrompt,string summaryLanguage,Action<string>? progress=null,CancellationToken ct=default)
@@ -89,20 +107,24 @@ public sealed class GeminiDirectAudioService
         try
         {
             token.ThrowIfCancellationRequested();
-            var file=new FileInfo(path);
+            await using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,81920,true);
+            long length=input.Length;
+            if(length is <= 0 or > MaxBytes)throw new InvalidOperationException("File ghi âm đã thay đổi hoặc vượt giới hạn dung lượng.");
             object media;
-            if(file.Length<=InlineLimit)
+            if(length<=InlineLimit)
             {
                 progress?.Invoke("Gemini nhanh: đang chuẩn bị âm thanh...");
-                media=new {inlineData=new{mimeType=mime,data=Convert.ToBase64String(await File.ReadAllBytesAsync(path,token))}};
+                var bytes=new byte[(int)length];
+                await input.ReadExactlyAsync(bytes,token);
+                media=new {inlineData=new{mimeType=mime,data=Convert.ToBase64String(bytes)}};
             }
             else
             {
-                progress?.Invoke($"Gemini nhanh: đang gửi file {file.Length/1024d/1024d:F1} MB qua Files API...");
+                progress?.Invoke($"Gemini nhanh: đang gửi file {length/1024d/1024d:F1} MB qua Files API...");
                 using var start=Authorized(HttpMethod.Post,Origin+"/upload/v1beta/files",key);
                 start.Headers.TryAddWithoutValidation("X-Goog-Upload-Protocol","resumable");
                 start.Headers.TryAddWithoutValidation("X-Goog-Upload-Command","start");
-                start.Headers.TryAddWithoutValidation("X-Goog-Upload-Header-Content-Length",file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                start.Headers.TryAddWithoutValidation("X-Goog-Upload-Header-Content-Length",length.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 start.Headers.TryAddWithoutValidation("X-Goog-Upload-Header-Content-Type",mime);
                 start.Content=new StringContent("""{"file":{"display_name":"MeetingAI audio"}}""",Encoding.UTF8,"application/json");
                 using(var ready=await SendAsync(start,"khởi tạo tải lên",token))
@@ -112,13 +134,13 @@ public sealed class GeminiDirectAudioService
                         throw new InvalidOperationException("Gemini không trả về địa chỉ tải lên an toàn.");
                     uploadUrl=u.AbsoluteUri;
                 }
-                await using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,81920,true))
                 {
+                    using var tracked = new UploadReadStream(input, length, progress);
                     using var upload=new HttpRequestMessage(HttpMethod.Post,uploadUrl);
                     upload.Headers.TryAddWithoutValidation("X-Goog-Upload-Offset","0");
                     upload.Headers.TryAddWithoutValidation("X-Goog-Upload-Command","upload, finalize");
-                    upload.Content=new StreamContent(input);
-                    upload.Content.Headers.ContentLength=input.Length;
+                    upload.Content=new StreamContent(tracked);
+                    upload.Content.Headers.ContentLength=length;
                     upload.Content.Headers.ContentType=new MediaTypeHeaderValue(mime);
                     using var sent=await SendAsync(upload,"tải âm thanh",token);
                     var json=await ReadJson(sent,token);
@@ -158,9 +180,9 @@ public sealed class GeminiDirectAudioService
             var candidate=candidates[0];
             if(GetString(candidate,"finishReason")!="STOP")
                 throw new InvalidOperationException("Gemini chưa hoàn tất kết quả. Không lưu biên bản thiếu.");
-            if(!candidate.TryGetProperty("content",out var content)||!content.TryGetProperty("parts",out var parts)||parts.ValueKind!=JsonValueKind.Array)
+            if(!candidate.TryGetProperty("content",out var content)||content.ValueKind!=JsonValueKind.Object||!content.TryGetProperty("parts",out var parts)||parts.ValueKind!=JsonValueKind.Array)
                 throw new InvalidOperationException("Gemini không trả nội dung biên bản.");
-            var text=string.Concat(parts.EnumerateArray().Where(x=>!x.TryGetProperty("thought",out var thought)||thought.ValueKind!=JsonValueKind.True).Select(x=>GetString(x,"text"))).Trim();
+            var text=string.Concat(parts.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.Object&&(!x.TryGetProperty("thought",out var thought)||thought.ValueKind!=JsonValueKind.True)).Select(x=>GetString(x,"text"))).Trim();
             if(string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("Gemini trả biên bản rỗng.");
             token.ThrowIfCancellationRequested();
             finalText=text;
@@ -181,9 +203,43 @@ public sealed class GeminiDirectAudioService
                     if(!deleted.IsSuccessStatusCode && deleted.StatusCode!=HttpStatusCode.NotFound)
                         { cleanupFailed=true; AppLogger.Warn("Gemini Files API cleanup not confirmed; provider retention applies."); }
                 }
-                catch { { cleanupFailed=true; AppLogger.Warn("Gemini Files API cleanup not confirmed; provider retention applies."); } }
+                catch { cleanupFailed=true; AppLogger.Warn("Gemini Files API cleanup not confirmed; provider retention applies."); }
             }
         }
         return (cleanupFailed ? "> Chưa xác nhận xóa file tạm trên Google; file có thể được giữ theo thời hạn của Files API.\n\n" : "") + finalText!;
     }
+
+    private sealed class UploadReadStream : Stream
+    {
+        private readonly Stream _input;
+        private readonly long _length;
+        private readonly Action<string>? _progress;
+        private long _last=-1;
+        public UploadReadStream(Stream input,long length,Action<string>? progress)
+        { _input=input;_length=length;_progress=progress;Report(); }
+        private void Report()
+        {
+            var bytes=Math.Clamp(_input.Position,0,_length);
+            long percent=bytes*100/_length;
+            if(percent==_last)return;
+            _last=percent;
+            _progress?.Invoke($"Gemini nhanh: đang tải âm thanh {percent}% ({bytes/1048576d:F1}/{_length/1048576d:F1} MB đọc cho HTTP)...");
+        }
+        public override bool CanRead=>true;
+        public override bool CanSeek=>_input.CanSeek;
+        public override bool CanWrite=>false;
+        public override long Length=>_length;
+        public override long Position{get=>_input.Position;set=>_input.Position=value;}
+        public override int Read(byte[] buffer,int offset,int count){var n=_input.Read(buffer,offset,count);Report();return n;}
+        public override int Read(Span<byte> buffer){var n=_input.Read(buffer);Report();return n;}
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken ct=default)
+        {var n=await _input.ReadAsync(buffer,ct);Report();return n;}
+        public override async Task<int> ReadAsync(byte[] buffer,int offset,int count,CancellationToken ct)
+        {var n=await _input.ReadAsync(buffer.AsMemory(offset,count),ct);Report();return n;}
+        public override long Seek(long offset,SeekOrigin origin)=>_input.Seek(offset,origin);
+        public override void Flush() { }
+        public override void SetLength(long value)=>throw new NotSupportedException();
+        public override void Write(byte[] buffer,int offset,int count)=>throw new NotSupportedException();
+    }
+
 }

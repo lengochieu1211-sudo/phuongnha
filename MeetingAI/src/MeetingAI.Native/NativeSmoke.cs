@@ -130,6 +130,13 @@ internal static class NativeSmoke
             await Capture(window,Path.Combine(dir,"05-native-compact.png"));
             Check(window.SmokePreviewHeight>=65,"Compact summary reading area unavailable: "+window.SmokePreviewHeight);
             checks.Add("Native preview/edit preserves Markdown; 850 × 600 layout");
+            repo.Update(done.Id,m=>{m.SummaryNeedsReview=true;m.LastError="CI lỗi Gemini";});
+            await window.SmokeRefresh(done.Id);
+            Check(window.SmokeReviewAndErrorVisible(),"Draft review button or persisted API error hidden");
+            await Capture(window,Path.Combine(dir,"10-native-review.png"));
+            checks.Add("Compact draft review button and persisted API error visible together");
+            repo.Update(done.Id,m=>{m.SummaryNeedsReview=false;m.LastError=null;});
+            await window.SmokeRefresh(done.Id);
             window.Width=1220;window.Height=780;
             Check(window.SmokeTranscriptTimeline(),"Timeline or editable transcript mode missing");
             await Capture(window,Path.Combine(dir,"08-native-transcript.png"));

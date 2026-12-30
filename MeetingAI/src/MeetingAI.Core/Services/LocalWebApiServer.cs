@@ -15,6 +15,7 @@ public sealed class JobStatus
     public string JobId { get; set; } = string.Empty;
     public string MeetingId { get; set; } = string.Empty;
     public string Type { get; set; } = string.Empty; // transcribe | summarize | pipeline
+    public DateTimeOffset StartedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public string State { get; set; } = "running"; // running | completed | failed | cancelled
     public string Message { get; set; } = string.Empty;
     public string? Error { get; set; }
@@ -869,7 +870,7 @@ public sealed class LocalWebApiServer : IDisposable
                         bool stale = false;
                         lock (_jobStartLock)
                         {
-                            busy = (update?.FullTranscript != null || update?.SummaryMarkdown != null) && _activeJobByMeeting.ContainsKey(meetingId);
+                            busy = (update?.FullTranscript != null || update?.SummaryMarkdown != null || update?.ConfirmSummaryReview == true) && _activeJobByMeeting.ContainsKey(meetingId);
                             if (!busy)
                             {
                                 try
@@ -880,20 +881,27 @@ public sealed class LocalWebApiServer : IDisposable
                                         if ((update.ExpectedFullTranscript != null && existing.FullTranscript != update.ExpectedFullTranscript) ||
                                             (update.ExpectedSummaryMarkdown != null && existing.SummaryMarkdown != update.ExpectedSummaryMarkdown))
                                             throw new StaleMeetingEditException();
+                                        bool transcriptChanged=update.FullTranscript != null && existing.FullTranscript != update.FullTranscript;
+                                        bool summaryChanged=update.SummaryMarkdown != null && existing.SummaryMarkdown != update.SummaryMarkdown;
+                                        // A review includes both expected snapshots, including an unchanged draft.
+                                        // Changing just the transcript cannot clear the old summary's review marker.
+                                        bool canConfirm=update.ConfirmSummaryReview && update.ExpectedFullTranscript != null &&
+                                            update.ExpectedSummaryMarkdown != null && update.SummaryMarkdown != null &&
+                                            !string.IsNullOrWhiteSpace(update.SummaryMarkdown) && (!transcriptChanged || summaryChanged);
                                         if (update.Title != null) existing.Title = update.Title;
-                                        if (update.FullTranscript != null && existing.FullTranscript != update.FullTranscript)
+                                        if (transcriptChanged)
                                         {
                                             if (existing.FullTranscript != update.FullTranscript && !string.IsNullOrWhiteSpace(existing.SummaryMarkdown))
                                                 existing.SummaryNeedsReview = true;
-                                            existing.FullTranscript = update.FullTranscript;
+                                            existing.FullTranscript = update.FullTranscript!;
                                             existing.Segments = SttService.ParseEditedTranscriptToSegments(update.FullTranscript, existing.DurationSeconds);
                                         }
-                                        if (update.SummaryMarkdown != null && existing.SummaryMarkdown != update.SummaryMarkdown)
+                                        if (summaryChanged)
                                         {
-                                            existing.SummaryMarkdown = update.SummaryMarkdown;
-                                            // A changed draft stays marked stale until the user expressly confirms review.
-                                            if (update.ConfirmSummaryReview) existing.SummaryNeedsReview = false;
+                                            existing.SummaryMarkdown = update.SummaryMarkdown!;
+                                            existing.SummaryNeedsReview = !string.IsNullOrWhiteSpace(existing.SummaryMarkdown) && !canConfirm;
                                         }
+                                        if(canConfirm) existing.SummaryNeedsReview=false;
                                         if (update.Notes != null) existing.Notes = update.Notes;
                                     });
                                 }
@@ -1356,7 +1364,7 @@ public sealed class LocalWebApiServer : IDisposable
                         cfg,templateId,settings.CustomSummaryPrompt,settings.SummaryLanguage,msg=>job.Message=msg,ct);
                     ct.ThrowIfCancellationRequested();
                     RequireJobUpdate(meetingId,m=>{
-                        m.SummaryMarkdown="> Dự thảo Gemini Audio trực tiếp — không tạo bản gỡ băng đầy đủ; nghe lại trước khi xác nhận.\n\n"+summary;
+                        m.SummaryMarkdown="> Nguồn: Gemini Audio trực tiếp — không tạo bản gỡ băng đầy đủ.\n\n"+summary;
                         m.SummaryNeedsReview=true;
                         m.SummaryTemplateId=templateId;
                         m.SummaryProviderUsed="Google Gemini Audio trực tiếp";
@@ -1520,7 +1528,7 @@ public sealed class LocalWebApiServer : IDisposable
         if (!_jobs.TryGetValue(jobId, out var j)) return null;
         var state = _activeJobByMeeting.ContainsKey(j.MeetingId) ? "running" : j.State;
         return new JobStatus { JobId=j.JobId, MeetingId=j.MeetingId, Type=j.Type,
-            State=state, Message=j.Message, Error=j.Error };
+            State=state, Message=j.Message, Error=j.Error, StartedAtUtc=j.StartedAtUtc };
     }
 
     public bool HasNativeJobs
