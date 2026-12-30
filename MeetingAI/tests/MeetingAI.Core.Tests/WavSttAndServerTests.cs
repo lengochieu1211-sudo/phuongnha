@@ -1679,6 +1679,104 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task DirectGeminiNative_ExplicitConsentOneAudioCallPreservesTranscriptAndCheckpoint()
+    {
+        var store=new SettingsStore(_tempRoot,true);var repo=new MeetingRepository(_tempRoot,true);
+        store.Update(s=>{s.ActiveSttProvider=SttProviderType.LocalWhisper;s.GetProviderConfig(LlmProviderType.Gemini).ApiKey="gemini-fixture";});
+        var wav=Path.Combine(_tempRoot,"direct.wav");WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
+        var record=repo.Save(new MeetingRecord{AudioFilePath=wav,DurationSeconds=1,FullTranscript="Original transcript",SummaryMarkdown="Old minutes",SttEngineUsed="Whisper fixture"});
+        var checkpoint=repo.GetSpeechCheckpointPath(record.Id);File.WriteAllText(checkpoint,"original checkpoint");
+        int calls=0;bool failure=false;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            calls++;Assert.Equal("generativelanguage.googleapis.com",req.RequestUri!.Host);
+            Assert.Equal("gemini-fixture",req.Headers.GetValues("x-goog-api-key").Single());
+            Assert.Contains(":generateContent",req.RequestUri.AbsolutePath);
+            var payload=req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            Assert.Contains("inlineData",payload);Assert.DoesNotContain("Original transcript",payload);
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(failure?
+                """{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"partial result"}]}}]}""":
+                """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"hidden"},{"text":"Direct meeting minutes"}]}}]}""")};
+        }));
+        using var recorder=new DummyRecorder();
+        using var native=new LocalWebApiServer(store,repo,recorder,new LlmService(http),new SttService(http),new LocalWhisperManager(_tempRoot),_=>null,inProcessOnly:true);
+        var path=$"/api/meetings/{record.Id}/gemini-direct";
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>native.InvokeNativeAsync("POST",path,new{provider="Gemini",model="gemini-2.5-flash"}));
+        Assert.Equal(0,calls);
+        async Task<JobStatus> Run()
+        {
+            var result=await native.InvokeNativeAsync("POST",path,new{provider="Gemini",model="gemini-2.5-flash",audioConsent=true});
+            var id=result.GetProperty("job").GetProperty("jobId").GetString()!;
+            for(int i=0;i<200;i++)
+            {
+                var job=native.GetNativeJobStatus(id)!;if(job.State!="running")return job;
+                await Task.Delay(25);
+            }
+            throw new TimeoutException();
+        }
+        var done=await Run();Assert.Equal("completed",done.State);Assert.Equal(1,calls);
+        var updated=repo.GetById(record.Id)!;
+        Assert.Equal("Original transcript",updated.FullTranscript);Assert.Equal("Whisper fixture",updated.SttEngineUsed);
+        Assert.Equal("original checkpoint",File.ReadAllText(checkpoint));Assert.True(updated.SummaryNeedsReview);
+        Assert.Contains("Direct meeting minutes",updated.SummaryMarkdown);Assert.DoesNotContain("hidden",updated.SummaryMarkdown);
+        Assert.Equal("Google Gemini Audio trực tiếp",updated.SummaryProviderUsed);
+        failure=true;var bad=await Run();Assert.Equal("failed",bad.State);Assert.Equal(2,calls);
+        Assert.Equal(updated.SummaryMarkdown,repo.GetById(record.Id)!.SummaryMarkdown);
+        Assert.Equal("Original transcript",repo.GetById(record.Id)!.FullTranscript);
+    }
+
+    [Fact]
+    public async Task DirectGeminiLarge_StreamsOriginal37Minutes_FileUriOneGenerationAndCleanup()
+    {
+        var wav=CreateSparseNativeWav("direct37m21.wav",2241);
+        var before=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav));
+        var cfg=new AppSettings().GetProviderConfig(LlmProviderType.Gemini);cfg.ApiKey="fixture";
+        cfg.SelectedModel="gemini-2.5-flash";
+        var calls=new List<string>();
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            Assert.Equal("generativelanguage.googleapis.com",req.RequestUri!.Host);var path=req.RequestUri.AbsolutePath;
+            if(path=="/upload/v1beta/files"&&string.IsNullOrEmpty(req.RequestUri.Query))
+            {
+                calls.Add("start");Assert.Equal("fixture",req.Headers.GetValues("x-goog-api-key").Single());
+                Assert.Equal(new FileInfo(wav).Length.ToString(),req.Headers.GetValues("X-Goog-Upload-Header-Content-Length").Single());
+                var r=new HttpResponseMessage(HttpStatusCode.OK);r.Headers.Add("X-Goog-Upload-URL","https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=fixture");return r;
+            }
+            if(path=="/upload/v1beta/files" || req.RequestUri.Query.Contains("upload_id"))
+            {
+                calls.Add("upload");Assert.False(req.Headers.Contains("x-goog-api-key"));
+                Assert.IsType<StreamContent>(req.Content);using var stream=req.Content!.ReadAsStreamAsync().GetAwaiter().GetResult();
+                Assert.Equal(before,System.Security.Cryptography.SHA256.HashData(stream));
+                return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"file":{"name":"files/fixture","uri":"https://generativelanguage.googleapis.com/v1beta/files/fixture","state":"ACTIVE"}}""")};
+            }
+            if(req.Method==HttpMethod.Delete)
+            {
+                calls.Add("delete");Assert.Equal("/v1beta/files/fixture",path);return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+            calls.Add("generate");var payload=req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            Assert.Contains("fileData",payload);Assert.DoesNotContain("inlineData",payload);
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"37m minutes"}]}}]}""")};
+        }));
+        Assert.Equal("37m minutes",await new GeminiDirectAudioService(http).SummarizeAsync(wav,2241,cfg,"standard",null,"vi"));
+        Assert.Equal(new[]{"start","upload","generate","delete"},calls.ToArray());
+        Assert.Equal(before,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
+    }
+
+    [Fact]
+    public async Task DirectGeminiRejectsNonGoogleUploadAndCustomBaseWithoutSendingAudio()
+    {
+        var wav=CreateSparseNativeWav("unsafeupload.wav",400);var cfg=new AppSettings().GetProviderConfig(LlmProviderType.Gemini);cfg.ApiKey="fixture";cfg.SelectedModel="gemini-2.5-flash";
+        int calls=0;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            calls++;var response=new HttpResponseMessage(HttpStatusCode.OK);
+            response.Headers.Add("X-Goog-Upload-URL","https://example.invalid/upload/v1beta/files");return response;
+        }));
+        var svc=new GeminiDirectAudioService(http);
+        cfg.BaseUrl="https://example.invalid/v1beta";
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>svc.SummarizeAsync(wav,400,cfg,"standard",null,"vi"));Assert.Equal(0,calls);
+        cfg.BaseUrl=ProviderConfig.GetDefaultBaseUrl(LlmProviderType.Gemini);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>svc.SummarizeAsync(wav,400,cfg,"standard",null,"vi"));Assert.Equal(1,calls);
+    }
+
+    [Fact]
     public async Task Round7_GeminiPipelineUsesOnlyGeminiDespiteOldOpenAiSetting()
     {
         Assert.Equal(SttProviderType.LocalWhisper, LocalWebApiServer.ResolveSpeechProvider(LlmProviderType.OfflineBuiltIn, SttProviderType.OpenAIWhisper));

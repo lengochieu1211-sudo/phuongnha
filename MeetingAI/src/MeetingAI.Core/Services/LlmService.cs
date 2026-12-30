@@ -10,10 +10,12 @@ namespace MeetingAI.Core.Services;
 public sealed class LlmService
 {
     private readonly HttpClient _http;
+    public GeminiDirectAudioService DirectAudio { get; }
 
     public LlmService(HttpClient? httpClient = null)
     {
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        DirectAudio = new GeminiDirectAudioService(httpClient);
     }
 
     public async Task<List<ModelInfo>> LoadModelsAsync(ProviderConfig config, CancellationToken ct = default)

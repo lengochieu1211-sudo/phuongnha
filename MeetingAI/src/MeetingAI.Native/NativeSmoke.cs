@@ -90,6 +90,7 @@ internal static class NativeSmoke
             Check(meeting.AudioFilePath!=input&&File.Exists(meeting.AudioFilePath),"Native import failed");checks.Add("Native audio import; owned copy");
             await window.SmokeRefresh(meeting.Id);
             Check(window.SmokeMeetingVisible,"Import should open meeting detail");
+            Check(await window.SmokeGeminiDirectMissingKey(),"Gemini direct visible button must block with no saved key, no network");checks.Add("Gemini nhanh native button blocks safely before consent when key missing");
             window.SmokeOpenStudio();
             await Capture(window,Path.Combine(dir,"02-native-recording.png"));
             Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Studio navigation lost recorder readiness");

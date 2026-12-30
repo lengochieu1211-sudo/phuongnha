@@ -62,7 +62,7 @@ public static class OfficeExportService
         body.Add(Para("BIÊN BẢN CUỘC HỌP", true, 34, "08294D"), Para(m.Title,true,28),
             Para($"Ngày: {m.CreatedAt:dd/MM/yyyy HH:mm} • Thời lượng: {SttService.FormatTimestamp(m.DurationSeconds)}"),
             Para("Dự thảo: cần kiểm tra lời thoại, số liệu, người phụ trách và thời hạn trước khi phát hành.", false, 20, "7A4F00"));
-        if (m.SummaryNeedsReview) body.Add(Para("CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.",true,22,"A30000"));
+        if (m.SummaryNeedsReview) body.Add(Para(m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"DỰ THẢO: biên bản Gemini Audio trực tiếp cần nghe đối chiếu.":"CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.",true,22,"A30000"));
         XElement? table = null;
         foreach(var raw in (m.SummaryMarkdown ?? "").Replace("\r","").Split('\n'))
         {
@@ -101,7 +101,7 @@ public static class OfficeExportService
     {
         var rows = new List<string[]> { new[] {"STT","Đầu việc","Người phụ trách","Thời hạn","Mốc / Ghi chú","Trạng thái"} };
         rows.AddRange(ActionRows(m));
-        if (m.SummaryNeedsReview) foreach (var row in rows.Skip(1)) row[5] = "Biên bản cũ – cần cập nhật";
+        if (m.SummaryNeedsReview) foreach (var row in rows.Skip(1)) row[5] = m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"Dự thảo Gemini Audio – cần kiểm tra":"Biên bản cũ – cần cập nhật";
         var data = new XElement(S+"sheetData", rows.Select((row,i) => new XElement(S+"row",new XAttribute("r",i+1),
             row.Select((cell,j) => new XElement(S+"c",new XAttribute("r",$"{(char)('A'+j)}{i+1}"),new XAttribute("t","inlineStr"),
                 new XElement(S+"is",new XElement(S+"t",new XAttribute(XNamespace.Xml+"space","preserve"),Clean(cell))))))));

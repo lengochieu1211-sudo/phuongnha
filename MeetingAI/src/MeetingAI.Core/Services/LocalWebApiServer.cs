@@ -982,13 +982,26 @@ public sealed class LocalWebApiServer : IDisposable
                     await StreamAudioWithRangeAsync(req, res, m.AudioFilePath);
                     return;
                 }
-                else if ((action == "transcribe" || action == "summarize" || action == "pipeline") && method == "POST")
+                else if ((action == "transcribe" || action == "summarize" || action == "pipeline" || action == "gemini-direct") && method == "POST")
                 {
                     var m = _repo.GetById(meetingId);
                     if (m == null) { await WriteErrorAsync(res, 404, "Không tìm thấy cuộc họp."); return; }
 
                     var body = await ReadJsonAsync<AiActionRequest>(req) ?? new AiActionRequest();
                     var chosenProvider = body.Provider ?? _settingsStore.GetSnapshot().ActiveLlmProvider;
+                    if (action == "gemini-direct")
+                    {
+                        if (!trustedNative || !_inProcessOnly || !body.AudioConsent || body.Provider != LlmProviderType.Gemini)
+                        { await WriteErrorAsync(res, 403, "Gemini nhanh cần xác nhận gửi âm thanh trong ứng dụng Native."); return; }
+                        try
+                        {
+                            var cfg = _settingsStore.GetSnapshot().GetProviderConfig(LlmProviderType.Gemini);
+                            if (!string.IsNullOrWhiteSpace(body.Model)) cfg.SelectedModel = body.Model;
+                            GeminiDirectAudioService.Validate(cfg, m.AudioFilePath ?? "", m.DurationSeconds);
+                        }
+                        catch (InvalidOperationException ex) { await WriteErrorAsync(res,400,ex.Message);return; }
+                    }
+
                     // Local summary of a recording is a full speech-to-text + summary flow.
                     // An existing transcript is retained; a text-only meeting never invokes STT.
                     if (action == "summarize" && chosenProvider == LlmProviderType.OfflineBuiltIn &&
@@ -1331,6 +1344,26 @@ public sealed class LocalWebApiServer : IDisposable
                 await captionDrain.WaitAsync(ct); // release caption model before full recognition
                 var settings = jobSettings;
                 AppLogger.Info($"AI job started: {action}, STT={settings.ActiveSttProvider}, summary={body.Provider ?? settings.ActiveLlmProvider}");
+
+                if (action == "gemini-direct")
+                {
+                    var snapshot = _repo.GetById(meetingId) ?? throw new InvalidOperationException("Không tìm thấy cuộc họp.");
+                    var cfg = settings.GetProviderConfig(LlmProviderType.Gemini);
+                    if (!string.IsNullOrWhiteSpace(body.Model)) cfg.SelectedModel = body.Model;
+                    var templateId = string.IsNullOrWhiteSpace(body.TemplateId) ? settings.DefaultTemplateId : body.TemplateId;
+                    RequireJobUpdate(meetingId,m=>{m.Status=MeetingStatus.Summarizing;m.LastError=null;});
+                    var summary = await _llm.DirectAudio.SummarizeAsync(snapshot.AudioFilePath ?? "",snapshot.DurationSeconds,
+                        cfg,templateId,settings.CustomSummaryPrompt,settings.SummaryLanguage,msg=>job.Message=msg,ct);
+                    ct.ThrowIfCancellationRequested();
+                    RequireJobUpdate(meetingId,m=>{
+                        m.SummaryMarkdown="> Dự thảo Gemini Audio trực tiếp — không tạo bản gỡ băng đầy đủ; nghe lại trước khi xác nhận.\n\n"+summary;
+                        m.SummaryNeedsReview=true;
+                        m.SummaryTemplateId=templateId;
+                        m.SummaryProviderUsed="Google Gemini Audio trực tiếp";
+                        m.SummaryModelUsed=cfg.SelectedModel;
+                        m.Status=MeetingStatus.Completed;
+                    });
+                }
 
                 if (action is "transcribe" or "pipeline")
                 {
@@ -1767,6 +1800,7 @@ public sealed class LocalWebApiServer : IDisposable
         public string? Model { get; set; }
         public string? TemplateId { get; set; }
         public SttProviderType? SttProvider { get; set; }
+        public bool AudioConsent { get; set; }
         public string? SttLanguage { get; set; }
     }
 

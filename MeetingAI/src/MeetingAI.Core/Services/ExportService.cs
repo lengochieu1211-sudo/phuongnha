@@ -38,7 +38,7 @@ public static class ExportService
         {
             sb.AppendLine("## Tóm tắt nội dung cuộc họp");
             sb.AppendLine();
-            if (m.SummaryNeedsReview) sb.AppendLine("**CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.**");
+            if (m.SummaryNeedsReview) sb.AppendLine(m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"**DỰ THẢO: biên bản Gemini Audio trực tiếp cần nghe đối chiếu.**":"**CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.**");
             sb.AppendLine(m.SummaryMarkdown.Trim());
             sb.AppendLine();
         }
@@ -74,7 +74,7 @@ public static class ExportService
         if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown))
         {
             sb.AppendLine("--- TÓM TẮT CUỘC HỌP ---");
-            if (m.SummaryNeedsReview) sb.AppendLine("CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.");
+            if (m.SummaryNeedsReview) sb.AppendLine(m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"DỰ THẢO: biên bản Gemini Audio trực tiếp cần nghe đối chiếu.":"CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.");
             sb.AppendLine(m.SummaryMarkdown.Trim());
             sb.AppendLine();
         }
@@ -166,7 +166,7 @@ public static class ExportService
               <h1>{{HtmlEscape(m.Title)}}</h1>
               {{(m.SummaryTemplateId == "phanvu" ? "<p><strong>PHAN VŨ – MẪU DỰ THẢO</strong></p>" : m.SummaryTemplateId == "construction" ? "<p><strong>CÔNG TY CỔ PHẦN CÔNG NGHIỆP AN PHÚ</strong></p>" : "")}}
               <p style="color:#725315;font-size:12px;">Dự thảo – đối chiếu lời thoại, số liệu và phân công trước khi phát hành.</p>
-              {{(m.SummaryNeedsReview ? "<p style='color:#A30000'><strong>Lời thoại đã thay đổi; biên bản cần cập nhật.</strong></p>" : "")}}
+              {{(m.SummaryNeedsReview ? (m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"<p style='color:#A30000'><strong>Dự thảo Gemini Audio trực tiếp cần nghe đối chiếu.</strong></p>":"<p style='color:#A30000'><strong>Lời thoại đã thay đổi; biên bản cần cập nhật.</strong></p>") : "")}}
               <div class="meta">
                 <strong>Thời gian:</strong> {{m.CreatedAt:dd/MM/yyyy HH:mm}} &nbsp;|&nbsp;
                 <strong>Nguồn:</strong> {{HtmlEscape(m.DetectedApp)}} &nbsp;|&nbsp;

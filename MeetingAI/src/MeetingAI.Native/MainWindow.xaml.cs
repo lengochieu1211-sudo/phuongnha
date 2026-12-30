@@ -242,7 +242,7 @@ public partial class MainWindow : Window
         _selected=m;
         MeetingTitle.Text=m.Title;
         StepAudio.Foreground=(Brush)Resources["Green"];StepTranscript.Foreground=(Brush)Resources[string.IsNullOrWhiteSpace(m.FullTranscript)?"Muted":"Green"];StepSummary.Foreground=(Brush)Resources[string.IsNullOrWhiteSpace(m.SummaryMarkdown)||m.SummaryNeedsReview?"Muted":"Green"];
-        SummarySource.Text=string.IsNullOrWhiteSpace(m.SummaryMarkdown)?"":m.SummaryNeedsReview?"Biên bản cần cập nhật":$"Tạo bởi {m.SummaryProviderUsed} · {m.SummaryModelUsed}";
+        SummarySource.Text=string.IsNullOrWhiteSpace(m.SummaryMarkdown)?"":m.SummaryNeedsReview?(m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"Gemini Audio · Dự thảo cần kiểm tra":"Biên bản cần cập nhật"):$"Tạo bởi {m.SummaryProviderUsed} · {m.SummaryModelUsed}";
         SummarySource.MaxWidth=220;SummarySource.ToolTip=SummarySource.Text;
         TotalTime.Text=TimeSpan.FromSeconds(Math.Max(0,m.DurationSeconds)).ToString(@"hh\:mm\:ss");
         if(_playing==null){_updatingSeek=true;try{Seek.Maximum=Math.Max(1,m.DurationSeconds);Seek.Value=0;PlayTime.Text="00:00";}finally{_updatingSeek=false;}}
@@ -349,6 +349,7 @@ public partial class MainWindow : Window
         EmptyAiButton.IsEnabled=PipelineButton.IsEnabled;EmptyOfflineButton.IsEnabled=OfflineButton.IsEnabled;
         JobActivity.Visibility=processing?Visibility.Visible:Visibility.Collapsed;
         TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
+        GeminiDirectButton.IsEnabled=hasAudio&&!capture&&available;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
         RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=SaveTranscript.IsEnabled=SaveNotes.IsEnabled=ReviewSpeaker.IsEnabled=EditTranscript.IsEnabled=hasMeeting&&available&&!capture;MeetingTitle.IsReadOnly=!hasMeeting||!available||capture;
         PlayButton.IsEnabled=PauseAudioButton.IsEnabled=StopAudioButton.IsEnabled=hasAudio&&!capture&&available;
@@ -462,6 +463,20 @@ public partial class MainWindow : Window
             {ProcessingBlocked("Chưa có model Whisper Offline. Vào Cài đặt → STT & Whisper để tải/chọn model và Lưu.");return;}
         }
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel),sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
+        _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
+    }
+    private async void GeminiDirect(object sender,RoutedEventArgs e)=>await Run(StartGeminiDirectAsync);
+    private async Task StartGeminiDirectAsync()
+    {
+        if(_selected==null||HasEdits||_recording.IsRecording||_recording.HasPendingSave||_recording.HasRecordingFault||_command.HasNativeJobs)
+        {ProcessingBlocked("Chọn cuộc họp đã lưu, lưu chỉnh sửa và dừng tác vụ trước khi phân tích.");return;}
+        var cfg=_store.GetSnapshot().GetProviderConfig(LlmProviderType.Gemini);
+        if(SummaryProvider.SelectedValue is LlmProviderType p&&p==LlmProviderType.Gemini&&QuickModel.SelectedItem is string model)cfg.SelectedModel=model;
+        try{GeminiDirectAudioService.Validate(cfg,_selected.AudioFilePath??"",_selected.DurationSeconds);}
+        catch(InvalidOperationException ex){ProcessingBlocked(ex.Message);return;}
+        var size=new FileInfo(_selected.AudioFilePath!).Length/1024d/1024d;
+        if(MessageBox.Show(this,$"Gửi bản ghi {size:F1} MB tới Google Gemini ({cfg.SelectedModel}) để lập biên bản trực tiếp? Không chạy Whisper, không tạo bản gỡ băng đầy đủ; có thể tính phí API. File lớn được tải lên Files API và yêu cầu xóa sau xử lý; nếu xóa không thành công, Google có thể giữ file đến 48 giờ. Tiếp tục?","Xác nhận Gemini nhanh",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/gemini-direct",new{provider=LlmProviderType.Gemini,model=cfg.SelectedModel,audioConsent=true,templateId=TemplatePicker.SelectedValue as string});
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
     }
     private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));
@@ -688,6 +703,15 @@ public partial class MainWindow : Window
         while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
         if(_busy)throw new TimeoutException("Analysis button did not return.");
         return _job;
+    }
+    internal async Task<bool> SmokeGeminiDirectMissingKey()
+    {
+        UpdateControls();
+        if(!GeminiDirectButton.IsEnabled || !GeminiDirectButton.IsVisible)return false;
+        GeminiDirectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var deadline=DateTime.UtcNow.AddSeconds(5);
+        while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
+        return !_busy&&!_command.HasNativeJobs&&JobState.Text.Contains("Chưa có API Key Gemini");
     }
     internal string SmokeAnalysisMessage=>JobState.Text;
     internal bool SmokePlaybackRate()
