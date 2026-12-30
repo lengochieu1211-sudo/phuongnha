@@ -26,8 +26,11 @@ internal abstract class ThemedDetailWindow : Window
 internal sealed class PasteMeetingWindow : ThemedDetailWindow
 {
     readonly TextBox _title=new(){MaxLength=200},_body=new(){AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+    private readonly Button _offlineAction,_aiAction;
     internal string MeetingName=>_title.Text.Trim();
     internal string Transcript=>_body.Text;
+    internal bool UseOffline { get; private set; }
+    private void Submit(bool offline){if(string.IsNullOrWhiteSpace(Transcript)){_body.Focus();return;}UseOffline=offline;DialogResult=true;}
     internal PasteMeetingWindow(Window owner):base(owner,"Dán văn bản cuộc họp",680,470)
     {
         var d=new DockPanel{Margin=new Thickness(18)};
@@ -36,9 +39,18 @@ internal sealed class PasteMeetingWindow : ThemedDetailWindow
         DockPanel.SetDock(header,Dock.Top);d.Children.Add(header);
         var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
         footer.Children.Add(Action("Hủy",()=>DialogResult=false));
-        footer.Children.Add(Action("Tạo cuộc họp",()=>{if(!string.IsNullOrWhiteSpace(Transcript))DialogResult=true;else _body.Focus();},true));
+        _offlineAction=Action("⚡ Tạo & xử lý cục bộ (Không API)",()=>Submit(true));_offlineAction.SetResourceReference(BackgroundProperty,"Green");_offlineAction.Foreground=Brushes.White;footer.Children.Add(_offlineAction);
+        _aiAction=Action("Tạo & tóm tắt theo AI mặc định",()=>Submit(false),true);footer.Children.Add(_aiAction);
         DockPanel.SetDock(footer,Dock.Bottom);d.Children.Add(footer);d.Children.Add(_body);Content=d;Loaded+=(_,_)=>_title.Focus();
     }
+#if MEETINGAI_NATIVE_CI
+    internal bool SmokeSelect(bool offline)
+    {
+        _title.Text="CI Dán văn bản";_body.Text="Chúng ta thống nhất giao báo cáo vào ngày mai.";
+        Loaded+=(_,_)=>Dispatcher.BeginInvoke(new System.Action(()=> (offline?_offlineAction:_aiAction).RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        return ShowDialog()==true&&UseOffline==offline;
+    }
+#endif
 }
 
 internal sealed class SpeakerReviewWindow : ThemedDetailWindow

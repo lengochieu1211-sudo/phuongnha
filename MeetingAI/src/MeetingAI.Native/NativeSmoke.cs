@@ -34,6 +34,15 @@ internal static class NativeSmoke
             Check(api.Port==0,"Native allocated a TCP port");checks.Add("No TCP port; in-process commands");
             Check(window.SmokeNativeChrome(),"Native system title bar/minimize/maximize style missing");
             Check(window.SmokeBuildLabel,"Sidebar/displayed version differs from compiled build");checks.Add("Sidebar shows actual compiled version");
+            var table=MinutesDocument.Build("| Người phụ trách | Hạn |\n| --- | --- |\n| **Nam** | *Thứ Sáu* |",Brushes.Black,Brushes.DarkBlue,Brushes.AliceBlue);
+            var rendered=table.Blocks.OfType<System.Windows.Documents.Table>().Single();
+            Check(rendered.Columns.Count==2&&rendered.RowGroups[0].Rows.Count==2&&rendered.RowGroups[0].Rows[1].Cells.Count==2,"Markdown table did not render");
+            checks.Add("Native renders Markdown table and inline emphasis instead of literal pipes");
+            Check(window.SmokePlaybackRate(),"Segmented playback rate failed");
+            checks.Add("Original four playback speed selectors change native player");
+            var pasteOffline=new PasteMeetingWindow(window);Check(pasteOffline.SmokeSelect(true),"Offline paste action failed");
+            var pasteDefault=new PasteMeetingWindow(window);Check(pasteDefault.SmokeSelect(false),"Default paste action failed");
+            checks.Add("Paste dialog two original actions route explicitly");
             checks.Add("Win32 native title bar, system close, minimize, maximize and resize styles");
             await Capture(window,Path.Combine(dir,"01-native-home.png"));
             Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Old-style studio must be default, ready; no auto-record");
@@ -157,6 +166,14 @@ internal static class NativeSmoke
             Check(await window.SmokeAwaitAnalysisIdle(),"Text analysis controls stayed busy after completion");
             await window.SmokeRefresh(tm.Id);
             await Capture(window,Path.Combine(dir,"04-native-text.png"));
+            var pasteJob=await window.SmokePasteAndSummarize("CI Paste direct","Đội thi công gửi báo cáo vào ngày mai.",true)??throw new InvalidOperationException("Paste did not start offline summary");
+            var pasteClock=Stopwatch.StartNew();
+            while(pasteJob.State=="running"&&pasteClock.Elapsed<TimeSpan.FromSeconds(30)){
+                await Task.Delay(150);pasteJob=MainWindow.Read<JobStatus>((await api.InvokeNativeAsync("GET",$"/api/jobs/{pasteJob.JobId}")).GetProperty("job"));
+            }
+            Check(pasteJob.State=="completed"&&pasteJob.Type=="summarize"&&!string.IsNullOrWhiteSpace(repo.GetById(pasteJob.MeetingId)?.SummaryMarkdown),"Paste automatic summary failed");
+            Check(await window.SmokeAwaitAnalysisIdle(),"Paste analysis controls stayed busy");
+            checks.Add("Paste and process action creates meeting and summarizes without STT");
             // Exercise the real settings window, draft/close vs explicit save.
             var manager=new LocalWhisperManager(root);
             var initialPath=settings.GetSnapshot().LocalWhisperModelPath;
@@ -165,6 +182,7 @@ internal static class NativeSmoke
             await Capture(settingsDialog,Path.Combine(dir,"07-native-ai-settings.png"));
             settingsDialog.SmokeSttTab();
             Check(settingsDialog.SmokeSpeechVisibility(),"STT field visibility differs from provider");
+            Check(settingsDialog.SmokeCatalogAndKeyVisibility(),"Model catalog or API key reveal/hide missing");checks.Add("Model catalog rows and API key reveal/hide are local draft only");
             checks.Add("Provider cards and conditional offline/custom STT fields");
             await Capture(settingsDialog,Path.Combine(dir,"06-native-settings.png"));
             settingsDialog.SmokeDraftModel("");

@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         foreach (var c in new[] { Mode, SpeechProvider, LanguagePicker, SummaryProvider }) { c.DisplayMemberPath = "Name"; c.SelectedValuePath = "Id"; }
         ExportFormat.ItemsSource = new[] { "docx","xlsx","md","txt","srt","html","doc" }; ExportFormat.SelectedIndex = 0;
         SpeechProvider.SelectedIndex = 0;
-        RatePicker.ItemsSource=new[]{1.0,1.25,1.5,2.0};RatePicker.SelectedIndex=0;
+        RatePicker.ItemsSource=new[]{1.0,1.25,1.5,2.0};RatePicker.SelectedIndex=0;Rate1.IsChecked=true;
         SpeechProvider.SelectionChanged+=(_,_)=>UpdateProviderBadges();SummaryProvider.SelectionChanged+=(_,_)=>{RefreshQuickModels();UpdateProviderBadges();};
         for(int i=0;i<48;i++)_levels.Enqueue(new LevelBar(2,2));
         LevelsHistory.ItemsSource=_levels.ToArray();
@@ -240,6 +240,7 @@ public partial class MainWindow : Window
         SummarySource.Text=string.IsNullOrWhiteSpace(m.SummaryMarkdown)?"":m.SummaryNeedsReview?"Biên bản cần cập nhật":$"Tạo bởi {m.SummaryProviderUsed} · {m.SummaryModelUsed}";
         SummarySource.MaxWidth=220;SummarySource.ToolTip=SummarySource.Text;
         TotalTime.Text=TimeSpan.FromSeconds(Math.Max(0,m.DurationSeconds)).ToString(@"hh\:mm\:ss");
+        if(_playing==null){_updatingSeek=true;try{Seek.Maximum=Math.Max(1,m.DurationSeconds);Seek.Value=0;PlayTime.Text="00:00";}finally{_updatingSeek=false;}}
         MeetingMeta.Text=$"{m.CreatedAt:dd/MM/yyyy HH:mm} · {m.DetectedApp} · {TimeSpan.FromSeconds(m.DurationSeconds):hh\\:mm\\:ss} · {m.SttEngineUsed ?? m.Status.ToString()}";
         TranscriptText.Text=m.FullTranscript; SummaryText.Text=m.SummaryMarkdown; NotesText.Text=m.Notes;
         EditSummary.IsChecked=false; RenderSummary();
@@ -302,7 +303,7 @@ public partial class MainWindow : Window
         if(compact==_compactLayout)return;
         _compactLayout=compact;
         if(compact)ProcessingExpander.IsExpanded=false;
-        HistoryColumn.Width=new GridLength(compact?218:268);
+        HistoryColumn.Width=new GridLength(compact?218:286);
         MainContent.Margin=compact?new Thickness(14,8,14,6):new Thickness(22,12,22,10);
         TopBar.Padding=compact?new Thickness(0,0,0,5):new Thickness(0,0,0,10);
         TopBar.Margin=compact?new Thickness(0,0,0,6):new Thickness(0,0,0,14);
@@ -316,7 +317,7 @@ public partial class MainWindow : Window
         ExportFormat.Width=compact?86:120;
         ExportButton.Content=compact?"Xuất ▾":"Xuất biên bản ▾";
         PrintButton.Content=compact?"PDF":"In PDF";
-        SaveButton.Content="Lưu";
+        SaveButton.Content=compact?"Lưu":"Lưu thay đổi";
         CopyButton.Content=compact?"Chép":"Sao chép";
         UpdateControls();
     }
@@ -339,6 +340,8 @@ public partial class MainWindow : Window
         ImportButton.IsEnabled=PasteButton.IsEnabled=Dropzone.IsEnabled=!capture&&available;AutoProcess.IsEnabled=!capture&&available;
         Search.IsEnabled=!_busy&&!_closeInProgress&&!processing&&!capture;History.IsEnabled=available&&!capture;
         PipelineButton.IsEnabled=(hasAudio||hasMeeting&&string.IsNullOrWhiteSpace(_selected?.AudioFilePath)&&!string.IsNullOrWhiteSpace(TranscriptText.Text))&&!capture&&available;
+        EmptyAiButton.IsEnabled=PipelineButton.IsEnabled;EmptyOfflineButton.IsEnabled=OfflineButton.IsEnabled;
+        JobActivity.Visibility=processing?Visibility.Visible:Visibility.Collapsed;
         TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
         RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=SaveTranscript.IsEnabled=SaveNotes.IsEnabled=ReviewSpeaker.IsEnabled=EditTranscript.IsEnabled=hasMeeting&&available&&!capture;MeetingTitle.IsReadOnly=!hasMeeting||!available||capture;
@@ -416,7 +419,14 @@ public partial class MainWindow : Window
         if(!DiscardEdits())return;
         var d=new PasteMeetingWindow(this);
         if(d.ShowDialog()!=true)return;
-        await Run(async()=>{var r=await Cmd("POST","/api/meetings/create-text",new{title=d.MeetingName,transcript=d.Transcript});await RefreshHistoryAsync(Read<MeetingRecord>(r.GetProperty("meeting")).Id);ContentTabs.SelectedIndex=1;});
+        await Run(()=>CreateTextCore(d.MeetingName,d.Transcript,d.UseOffline));
+    }
+    private async Task CreateTextCore(string title,string transcript,bool offline)
+    {
+        var r=await Cmd("POST","/api/meetings/create-text",new{title,transcript});
+        var id=Read<MeetingRecord>(r.GetProperty("meeting")).Id;
+        await RefreshHistoryAsync(id);ContentTabs.SelectedIndex=0;
+        if(_selected?.Id==id)await StartJob("summarize",offline);
     }
     private void ProcessingBlocked(string message)
     {
@@ -498,10 +508,11 @@ public partial class MainWindow : Window
         if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn in dự thảo?","In PDF",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         var dialog=new PrintDialog();
         if(dialog.ShowDialog()!=true)return;
-        var doc=new FlowDocument { PagePadding=new Thickness(48),FontFamily=new FontFamily("Segoe UI"),FontSize=12,ColumnWidth=double.PositiveInfinity,PageWidth=dialog.PrintableAreaWidth,PageHeight=dialog.PrintableAreaHeight };
-        doc.Blocks.Add(new Paragraph(new Run(_selected.Title)){FontSize=20,FontWeight=FontWeights.Bold});
-        if(_selected.SummaryNeedsReview)doc.Blocks.Add(new Paragraph(new Run("DỰ THẢO – CẦN KIỂM TRA")));
-        foreach(var line in (string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?_selected.FullTranscript:_selected.SummaryMarkdown).Split('\n'))doc.Blocks.Add(new Paragraph(new Run(line)){Margin=new Thickness(0,2,0,2)});
+        var markdown=string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?_selected.FullTranscript:_selected.SummaryMarkdown;
+        var doc=MinutesDocument.Build(markdown,Brushes.Black,Brushes.DarkBlue,Brushes.AliceBlue);
+        doc.PagePadding=new Thickness(48);doc.FontSize=12;doc.PageWidth=dialog.PrintableAreaWidth;doc.PageHeight=dialog.PrintableAreaHeight;
+        var first=doc.Blocks.FirstBlock;
+        if(first!=null){doc.Blocks.InsertBefore(first,new Paragraph(new Run(_selected.Title)){FontSize=20,FontWeight=FontWeights.Bold});if(_selected.SummaryNeedsReview)doc.Blocks.InsertBefore(first,new Paragraph(new Run("DỰ THẢO – CẦN KIỂM TRA")));}
         dialog.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator,"MeetingAI – "+_selected.Title);
         StatusText.Text="Đã chuyển tài liệu đến máy in đã chọn.";
     }
@@ -510,10 +521,11 @@ public partial class MainWindow : Window
     {
         if(_recording.IsRecording){StatusText.Text="Dừng ghi âm trước khi nghe.";return;}
         if(_selected?.AudioFilePath is not string path||!File.Exists(path)){StatusText.Text="Không có file âm thanh.";return;}
-        if(_playing!=path){_playerOpened=false;_pendingSeek=null;_player.Open(new Uri(path));_playing=path;}
+        if(_playing!=path){_playerOpened=false;_pendingSeek=TimeSpan.FromSeconds(Seek.Value);_player.Open(new Uri(path));_playing=path;}
         _player.Play();
     }
     private void PlaybackRateChanged(object sender,SelectionChangedEventArgs e){if(RatePicker?.SelectedItem is double rate)_player.SpeedRatio=rate;}
+    private void RateChoiceChanged(object sender,RoutedEventArgs e){if(RatePicker!=null&&sender is RadioButton b&&double.TryParse(b.Tag as string,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out double rate))RatePicker.SelectedItem=rate;}
     private void PauseAudio(object sender,RoutedEventArgs e)=>_player.Pause();
     private void StopAudio(object sender,RoutedEventArgs e)=>_player.Stop();
     private void PlaySegment(object sender,RoutedEventArgs e){if(Segments.SelectedItem is SegmentEntry seg){PlayAudio(sender,e);if(!_recording.IsRecording&&_playing!=null&&_playing==_selected?.AudioFilePath){var seek=TimeSpan.FromSeconds(seg.Segment.StartSeconds);if(_playerOpened)_player.Position=seek;else _pendingSeek=seek;}}}
@@ -522,11 +534,11 @@ public partial class MainWindow : Window
         if(!_ready||_playing==null||!_playerOpened||Seek.IsMouseCaptureWithin)return;
         _updatingSeek=true;try{Seek.Maximum=_player.NaturalDuration.HasTimeSpan?Math.Max(1,_player.NaturalDuration.TimeSpan.TotalSeconds):Math.Max(1,_selected?.DurationSeconds??1);Seek.Value=Math.Clamp(_player.Position.TotalSeconds,0,Seek.Maximum);PlayTime.Text=_player.Position.ToString(@"hh\:mm\:ss");}finally{_updatingSeek=false;}
     }
-    private void SeekChanged(object sender,RoutedPropertyChangedEventArgs<double> e){if(_ready&&!_updatingSeek&&_playing!=null&&_playerOpened)_player.Position=TimeSpan.FromSeconds(e.NewValue);}
+    private void SeekChanged(object sender,RoutedPropertyChangedEventArgs<double> e){if(!_ready||_updatingSeek)return;var seek=TimeSpan.FromSeconds(e.NewValue);PlayTime.Text=seek.ToString(@"hh\:mm\:ss");if(_playing!=null&&_playerOpened)_player.Position=seek;else _pendingSeek=seek;}
     private void CopyForChatGpt(object sender,RoutedEventArgs e){if(string.IsNullOrWhiteSpace(TranscriptText.Text))return;Clipboard.SetText("Hãy lập biên bản họp dựa hoàn toàn vào lời thoại. Gồm nội dung, quyết định, đầu việc / người phụ trách / thời hạn / mốc thời gian, rủi ro. Không bịa tên, số liệu hay quyết định; đánh dấu cần xác minh.\n\n--- LỜI THOẠI GỐC ---\n"+TranscriptText.Text);StatusText.Text="Đã sao chép. Chỉ chia sẻ nội dung khi được phép.";}
     private void FindTranscript(object sender,TextChangedEventArgs e){if(!_ready)return;if(SegmentPane.Visibility==Visibility.Visible)RefreshSegments();else SelectTranscriptMatch(0);}
-    private void RefreshSegments(){if(_selected==null)return;var query=TranscriptSearch.Text.Trim();Segments.ItemsSource=_selected.Segments.Select((x,i)=>new SegmentEntry(i,x)).Where(x=>query.Length==0||x.Label.Contains(query,StringComparison.CurrentCultureIgnoreCase)).ToArray();}
-    private void TranscriptModeChanged(object sender,RoutedEventArgs e){if(TranscriptText==null||SegmentPane==null)return;bool edit=EditTranscript.IsChecked==true;bool hasSegments=_selected?.Segments.Count>0;bool dirty=_selected!=null&&TranscriptText.Text!=_selected.FullTranscript;bool showText=edit||dirty||!hasSegments;SegmentPane.Visibility=showText?Visibility.Collapsed:Visibility.Visible;TranscriptText.Visibility=showText?Visibility.Visible:Visibility.Collapsed;UpdateControls();}
+    private void RefreshSegments(){if(_selected==null)return;var query=TranscriptSearch.Text.Trim();var matches=_selected.Segments.Select((x,i)=>new SegmentEntry(i,x)).Where(x=>query.Length==0||x.Label.Contains(query,StringComparison.CurrentCultureIgnoreCase)).ToArray();Segments.ItemsSource=matches;TranscriptStats.Text=$"{matches.Length}/{_selected.Segments.Count} đoạn";}
+    private void TranscriptModeChanged(object sender,RoutedEventArgs e){if(TranscriptText==null||SegmentPane==null)return;bool edit=EditTranscript.IsChecked==true;bool hasSegments=_selected?.Segments.Count>0;bool dirty=_selected!=null&&!SameText(TranscriptText.Text,_selected.FullTranscript);bool showText=edit||dirty||!hasSegments;SegmentPane.Visibility=showText?Visibility.Collapsed:Visibility.Visible;TranscriptText.Visibility=showText?Visibility.Visible:Visibility.Collapsed;UpdateControls();}
     private void CopySummary(object sender,RoutedEventArgs e){if(!string.IsNullOrWhiteSpace(SummaryText.Text))Clipboard.SetText((_selected?.SummaryNeedsReview==true?"CẢNH BÁO: Biên bản cần cập nhật.\n\n":"")+SummaryText.Text);}
     private void CopyTranscript(object sender,RoutedEventArgs e){if(!string.IsNullOrWhiteSpace(TranscriptText.Text))Clipboard.SetText(TranscriptText.Text);}
     private void MeetingTitleChanged(object sender,TextChangedEventArgs e){if(_ready&&_selected!=null&&MeetingTitle.Text!=_selected.Title)StatusText.Text="Tên cuộc họp đã sửa · Ctrl+S để lưu.";}
@@ -624,11 +636,14 @@ public partial class MainWindow : Window
         var edit=EditSummary.IsChecked==true;
         SummaryText.Visibility=edit?Visibility.Visible:Visibility.Collapsed;
         SummaryPreview.Visibility=edit?Visibility.Collapsed:Visibility.Visible;
-        if(!edit)RenderSummary();
+        if(!edit)RenderSummary();else EmptySummaryPanel.Visibility=Visibility.Collapsed;
     }
     private void RenderSummary()
     {
         if(SummaryPreview==null||SummaryText==null)return;
+        bool empty=string.IsNullOrWhiteSpace(SummaryText.Text)&&EditSummary.IsChecked!=true;
+        EmptySummaryPanel.Visibility=empty?Visibility.Visible:Visibility.Collapsed;
+        SummaryPreview.Visibility=empty||EditSummary.IsChecked==true?Visibility.Collapsed:Visibility.Visible;
         SummaryPreview.Document=MinutesDocument.Build(SummaryText.Text, (Brush)Resources["TextColor"],(Brush)Resources["Blue"],(Brush)Resources["AccentSoft"]);
     }
     internal Task SmokeRefresh(string id)=>RefreshHistoryAsync(id);
@@ -644,6 +659,15 @@ public partial class MainWindow : Window
         return _job;
     }
     internal string SmokeAnalysisMessage=>JobState.Text;
+    internal bool SmokePlaybackRate()
+    {
+        Rate125.IsChecked=true;bool changed=Math.Abs(_player.SpeedRatio-1.25)<.001;
+        Rate1.IsChecked=true;return changed&&Math.Abs(_player.SpeedRatio-1)<.001;
+    }
+    internal async Task<JobStatus?> SmokePasteAndSummarize(string title,string transcript,bool offline)
+    {
+        await Run(()=>CreateTextCore(title,transcript,offline));return _job;
+    }
     internal bool SmokeBuildLabel=>VersionLabel.Text=="v"+Program.BuildInfo.Split('·')[0].Trim()+" · Native";
     internal async Task<bool> SmokeAwaitAnalysisIdle()
     {
