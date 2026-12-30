@@ -122,7 +122,7 @@ public partial class MainWindow : Window
         var chosen=SpeechProvider.SelectedItem is Choice<SttProviderType?> explicitStt?explicitStt.Id:null;
         var route=chosen??LocalWebApiServer.ResolveSpeechProvider(p,_store.GetSnapshot().ActiveSttProvider);
         ProcessingPlan.Text=$"{route} → {name} · {(route==SttProviderType.LocalWhisper?"Âm thanh giữ trên máy":"Âm thanh gửi đến STT đã chọn")} · {(p==LlmProviderType.OfflineBuiltIn?"Text giữ trên máy":"Text gửi đến AI đã chọn")}";
-        ProcessingPlan.Foreground=(Brush)Resources[route==SttProviderType.LocalWhisper&&p==LlmProviderType.OfflineBuiltIn?"Muted":"TextColor"];
+        ProcessingPlan.ToolTip=ProcessingPlan.Text;ProcessingPlan.Foreground=(Brush)Resources[route==SttProviderType.LocalWhisper&&p==LlmProviderType.OfflineBuiltIn?"Muted":"TextColor"];
         SttBadge.Text=stt.StartsWith("STT:")?stt:"STT: "+stt;
         AiBadge.Text="AI: "+name;AiBadge.ToolTip=AiBadge.Text;
         SettingsProviderBadge.Text=name;SettingsProviderBadge.ToolTip=name;
@@ -288,6 +288,11 @@ public partial class MainWindow : Window
         _compactLayout=compact;
         if(compact)ProcessingExpander.IsExpanded=false;
         HistoryColumn.Width=new GridLength(compact?218:268);
+        MainContent.Margin=compact?new Thickness(14,8,14,6):new Thickness(22,12,22,10);
+        TopBar.Padding=compact?new Thickness(0,0,0,5):new Thickness(0,0,0,10);
+        TopBar.Margin=compact?new Thickness(0,0,0,6):new Thickness(0,0,0,14);
+        SummarySource.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+        ProcessingPlan.MaxHeight=compact?15:40;ProcessingPlan.TextWrapping=compact?TextWrapping.NoWrap:TextWrapping.Wrap;ProcessingPlan.TextTrimming=TextTrimming.CharacterEllipsis;ProcessingPlan.ToolTip=ProcessingPlan.Text;
         StageColumn.Width=new GridLength(compact?1:1.1,GridUnitType.Star);GapColumn.Width=new GridLength(compact?0:12);SourceColumn.Width=compact?new GridLength(0):new GridLength(1,GridUnitType.Star);
         Grid.SetColumn(SourceCard,compact?0:2);Grid.SetRow(SourceCard,compact?1:0);SourceCard.Margin=compact?new Thickness(0,12,0,0):new Thickness(0);Grid.SetColumn(Dropzone,compact?0:2);Grid.SetRow(Dropzone,compact?2:1);
         PlayButton.Content=compact?"▶":"▶ Nghe";
@@ -552,7 +557,7 @@ public partial class MainWindow : Window
     private void RenderSummary()
     {
         if(SummaryPreview==null||SummaryText==null)return;
-        SummaryPreview.Document=MinutesDocument.Build(SummaryText.Text, (Brush)Resources["TextColor"]);
+        SummaryPreview.Document=MinutesDocument.Build(SummaryText.Text, (Brush)Resources["TextColor"],(Brush)Resources["Blue"],(Brush)Resources["AccentSoft"]);
     }
     internal Task SmokeRefresh(string id)=>RefreshHistoryAsync(id);
 #if MEETINGAI_NATIVE_CI

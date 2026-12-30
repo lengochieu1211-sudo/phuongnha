@@ -8,7 +8,7 @@ internal static class MinutesDocument
 {
     // Render local text only; no HTML, external resources or clickable links.
     // Original Markdown stays in editable field/export, never rewritten by preview.
-    internal static FlowDocument Build(string text,Brush foreground)
+    internal static FlowDocument Build(string text,Brush foreground,Brush accent,Brush accentSoft)
     {
         var doc=new FlowDocument { FontFamily=new FontFamily("Segoe UI"),FontSize=14,Foreground=foreground,
             PagePadding=new Thickness(14),ColumnWidth=double.PositiveInfinity,LineHeight=22 };
@@ -17,9 +17,9 @@ internal static class MinutesDocument
             var line=raw.TrimEnd();
             if(string.IsNullOrWhiteSpace(line))continue;
             var p=new Paragraph{Margin=new Thickness(0,0,0,5)};
-            var h=Regex.Match(line,@"^#{1,6}\s+(.+)");
-            if(h.Success){line=h.Groups[1].Value;p.FontSize=17;p.FontWeight=FontWeights.SemiBold;p.Margin=new Thickness(0,10,0,7);}
-            else if(line.StartsWith("> ")){line=line[2..];p.FontStyle=FontStyles.Italic;p.Margin=new Thickness(0,5,0,8);}
+            var h=Regex.Match(line,@"^(#{1,6})\s+(.+)");
+            if(h.Success){var depth=h.Groups[1].Value.Length;line=h.Groups[2].Value;p.FontSize=depth==1?23:depth==2?17:15;p.FontWeight=FontWeights.Bold;p.Foreground=depth==1?foreground:accent;p.Margin=new Thickness(0,depth==1?10:13,0,8);}
+            else if(line.StartsWith("> ")){line=line[2..];p.Background=accentSoft;p.BorderBrush=accent;p.BorderThickness=new Thickness(3,0,0,0);p.Padding=new Thickness(11,7,9,7);p.Margin=new Thickness(0,5,0,8);}
             else if(line.StartsWith("- ")||line.StartsWith("* ")){line="• "+line[2..];p.Margin=new Thickness(10,0,0,4);}
             // Markdown emphasis preview. Table source and all unrecognized syntax remain literal.
             var parts=Regex.Split(line,@"(\*\*[^*]+\*\*|`[^`]+`)");
