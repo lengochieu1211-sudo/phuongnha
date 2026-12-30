@@ -44,7 +44,7 @@ internal static class Program
             bool appData = args.Contains("--appdata", StringComparer.OrdinalIgnoreCase);
             var root = Path.GetFullPath(appData
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MeetingAI.Native.TEST")
-                : Path.Combine(AppContext.BaseDirectory, "Data"));
+                : Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? throw new InvalidOperationException("Không tìm thấy thư mục EXE."), "Data"));
             Directory.CreateDirectory(root);
             // Protect one profile even when the same portable folder is launched twice.
             string mutexName = "MeetingAI_Native_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));

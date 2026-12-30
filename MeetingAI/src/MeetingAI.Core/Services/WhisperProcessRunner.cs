@@ -190,6 +190,6 @@ public sealed class WhisperProcessRunner : IWhisperChunkRunner
             }
             finally { monitorCts.Cancel(); await monitor; }
         }
-        catch (Exception ex) { AppLogger.Warn("Whisper worker failed: " + ex.GetType().Name); return 4; }
+        catch (Exception ex) { AppLogger.Warn("Whisper worker failed: " + ex.GetType().Name + (ex is FileNotFoundException missing && !string.IsNullOrWhiteSpace(missing.FileName) ? " (" + Path.GetFileName(missing.FileName) + ")" : "")); return 4; }
     }
 }

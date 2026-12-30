@@ -38,10 +38,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         Mode.ItemsSource = new[] { new Choice<RecordingMode>(RecordingMode.Both,"Loa + Micro"), new Choice<RecordingMode>(RecordingMode.SystemOnly,"Chỉ loa"), new Choice<RecordingMode>(RecordingMode.MicOnly,"Chỉ micro") };
         SpeechProvider.ItemsSource = new[] { new Choice<SttProviderType?>(null,"STT: Tự động"), new Choice<SttProviderType?>(SttProviderType.LocalWhisper,"Whisper offline"), new Choice<SttProviderType?>(SttProviderType.GeminiAudio,"Gemini Audio"), new Choice<SttProviderType?>(SttProviderType.OpenAIWhisper,"OpenAI STT"),new Choice<SttProviderType?>(SttProviderType.GroqWhisper,"Groq STT"),new Choice<SttProviderType?>(SttProviderType.CustomOpenAIWhisper,"Custom STT") };
-        Language.ItemsSource = Languages;
+        LanguagePicker.ItemsSource = Languages;
         SummaryProvider.ItemsSource = Enum.GetValues<LlmProviderType>().Select(p => new Choice<LlmProviderType>(p, ProviderConfig.GetDisplayName(p))).ToArray();
-        Template.ItemsSource = SummaryTemplates.All; Template.DisplayMemberPath = "Name"; Template.SelectedValuePath = "Id";
-        foreach (var c in new[] { Mode, SpeechProvider, Language, SummaryProvider }) { c.DisplayMemberPath = "Name"; c.SelectedValuePath = "Id"; }
+        TemplatePicker.ItemsSource = SummaryTemplates.All; TemplatePicker.DisplayMemberPath = "Name"; TemplatePicker.SelectedValuePath = "Id";
+        foreach (var c in new[] { Mode, SpeechProvider, LanguagePicker, SummaryProvider }) { c.DisplayMemberPath = "Name"; c.SelectedValuePath = "Id"; }
         ExportFormat.ItemsSource = new[] { "docx","xlsx","md","txt","srt","html","doc" }; ExportFormat.SelectedIndex = 0;
         SpeechProvider.SelectedIndex = 0;
         LoadSettings();
@@ -75,11 +75,11 @@ public partial class MainWindow : Window
     {
         var s = _store.GetSnapshot();
         Mode.SelectedValue = s.RecordingMode;
-        Language.SelectedValue = s.SttLanguage;
-        if (Language.SelectedIndex < 0) Language.SelectedIndex = 0;
+        LanguagePicker.SelectedValue = s.SttLanguage;
+        if (LanguagePicker.SelectedIndex < 0) LanguagePicker.SelectedIndex = 0;
         SummaryProvider.SelectedValue = s.ActiveLlmProvider;
-        Template.SelectedValue = s.DefaultTemplateId;
-        if (Template.SelectedIndex < 0) Template.SelectedIndex = 0;
+        TemplatePicker.SelectedValue = s.DefaultTemplateId;
+        if (TemplatePicker.SelectedIndex < 0) TemplatePicker.SelectedIndex = 0;
         AssistantButton.Visibility = s.AssistantEnabled ? Visibility.Visible : Visibility.Collapsed;
         ApplyTheme(s.Theme == "light");
     }
@@ -254,7 +254,7 @@ public partial class MainWindow : Window
         bool sendsText=action!="transcribe"&&provider!=LlmProviderType.OfflineBuiltIn;
         if((sendsAudio||sendsText)&&MessageBox.Show(this,$"Sử dụng nhà cung cấp đã chọn ({(sendsAudio?"âm thanh ":"")}{(sendsText?"văn bản":"")}). Tiếp tục?","Xác nhận xử lý",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         var s=_store.GetSnapshot();
-        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=s.GetProviderConfig(provider).SelectedModel,sttProvider=speech,sttLanguage=Language.SelectedValue as string??"auto",templateId=Template.SelectedValue as string});
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=s.GetProviderConfig(provider).SelectedModel,sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;UpdateControls();
     }
     private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));

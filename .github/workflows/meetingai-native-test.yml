@@ -58,7 +58,7 @@ jobs:
       - name: Publish WPF capture executable
         run: |
           $stamp=[DateTimeOffset]::UtcNow.ToString('o')
-          dotnet publish src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=MEETINGAI_NATIVE_CI "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/native-capture
+          dotnet publish src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=MEETINGAI_NATIVE_CI "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/native-capture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run real WPF UI and native Whisper worker
         timeout-minutes: 8
@@ -84,7 +84,7 @@ jobs:
           dotnet clean src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           $stamp=[DateTimeOffset]::UtcNow.ToString('o')
-          dotnet publish src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=TRACE "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/portable
+          dotnet publish src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DefineConstants=TRACE "-p:BuildTimestampUtc=$stamp" "-p:SourceCommit=$env:GITHUB_SHA" -o dist/portable
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           if (Get-ChildItem dist/portable -Recurse -File | Where-Object { $_.Name -match 'WebView|msedge' }) { throw 'Unexpected browser dependency' }
           if((Get-Item dist/portable/MeetingAI.Native.exe).Length -lt 10000000){throw 'Unexpected EXE size'}
