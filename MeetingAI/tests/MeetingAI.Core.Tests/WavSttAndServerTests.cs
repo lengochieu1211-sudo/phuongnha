@@ -291,6 +291,9 @@ public sealed class WavSttAndServerTests : IDisposable
         public bool IsRecording { get; private set; }
         public bool IsPaused => false;
         public bool SimulateCapture { get; set; }
+        public double? DurationOverride { get; set; }
+        public string? ConvertedFixture { get; set; }
+        public int ConversionCount { get; private set; }
         public string? LastOutputDevice { get; private set; }
         public string? LastMicDevice { get; private set; }
         private string? _activePath;
@@ -318,8 +321,8 @@ public sealed class WavSttAndServerTests : IDisposable
         public RecordingStatusSnapshot GetStatus() => new() { DetectedMeetingApp = "Microsoft Teams", IsRecording=IsRecording, ActiveFilePath=_activePath, Mode=_mode,
             ElapsedSeconds=IsRecording?2:0, SystemSourceActive=SimulateCapture?true:null, MicSourceActive=SimulateCapture?true:null,
             SystemDeviceName=SimulateCapture?"Synthetic speaker":null, MicDeviceName=SimulateCapture?"Synthetic mic":null };
-        public double GetAudioDurationSeconds(string filePath) => WavUtils.GetDurationSeconds(filePath);
-        public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); error = null; return false; }
+        public double GetAudioDurationSeconds(string filePath) => DurationOverride ?? WavUtils.GetDurationSeconds(filePath);
+        public bool TryConvertToWhisperWav(string inputPath, string outputWavPath, out string? error, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); error = null; ConversionCount++; if(ConvertedFixture==null)return false; File.Copy(ConvertedFixture,outputWavPath,true); return true; }
         public void Dispose() { }
     }
 
@@ -761,7 +764,7 @@ public sealed class WavSttAndServerTests : IDisposable
     public async Task SttService_OpenAiAndGeminiAudio_ReturnNonOverlappingSegments()
     {
         var wavPath = Path.Combine(_tempRoot, "meeting.wav");
-        WavUtils.Write16kMonoPcmWav(wavPath, new float[16000 * 2]);
+        WavUtils.Write16kMonoPcmWav(wavPath, new float[16000 * 4]);
 
         var openAiHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -1864,6 +1867,86 @@ public sealed class WavSttAndServerTests : IDisposable
         await stt.TranscribeAsync(wav,settings,checkpointPath:path);
         Assert.Equal(11,calls);
         Assert.Equal(original,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
+    }
+
+    [Theory]
+    [InlineData(SttProviderType.OpenAIWhisper)]
+    [InlineData(SttProviderType.GeminiAudio)]
+    public async Task CloudSttCompressedLong_UsesDurationNotBytesAndResumesExactChunks(SttProviderType provider)
+    {
+        // Fake compressed container and mocked Windows conversion; no real audio leaves device.
+        var mp3=Path.Combine(_tempRoot,"tiny-long.mp3");File.WriteAllBytes(mp3,new byte[2048]);
+        var pcm=CreateSparseNativeWav("decoded-long.wav",601);
+        var original=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(mp3));
+        using var converter=new DummyRecorder{DurationOverride=601,ConvertedFixture=pcm};
+        var settings=new AppSettings{ActiveSttProvider=provider,SttLanguage="vi",SttModel=provider==SttProviderType.GeminiAudio?"gemini-2.5-flash":"whisper-1"};
+        settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey="fixture";settings.GetProviderConfig(LlmProviderType.Gemini).ApiKey="fixture";
+        int calls=0;bool fail=true;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            calls++;
+            if(fail&&calls==2)return new HttpResponseMessage(HttpStatusCode.TooManyRequests){Content=new StringContent("secret-echo")};
+            if(provider==SttProviderType.GeminiAudio)
+            {
+                var payload=req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();Assert.Contains("audio/wav",payload);
+                return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"[00:00] Nội dung"}]}}]}""")};
+            }
+            Assert.Contains("audio/wav",req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"segments":[{"start":0,"end":1,"text":"Nội dung"}]}""")};
+        }));
+        var checkpoint=Path.Combine(_tempRoot,"duration-cloud.json");var svc=new SttService(http);
+        var ex=await Assert.ThrowsAsync<HttpRequestException>(()=>svc.TranscribeAsync(mp3,settings,converter,checkpointPath:checkpoint));
+        Assert.Contains("429",ex.Message);Assert.DoesNotContain("secret-echo",ex.Message);Assert.Equal(2,calls);
+        var saved=System.Text.Json.JsonSerializer.Deserialize<SpeechCheckpoint>(File.ReadAllText(checkpoint))!;
+        Assert.Equal(1,saved.CompletedChunks);Assert.Equal(6,saved.ChunkCount);
+        fail=false;var result=await svc.TranscribeAsync(mp3,settings,converter,checkpointPath:checkpoint);
+        Assert.Equal(7,calls);Assert.Equal(2,converter.ConversionCount);
+        Assert.Equal(new double[]{0,120,240,360,480,600},result.Segments.Select(x=>x.StartSeconds).ToArray());
+        Assert.All(result.Segments,x=>Assert.InRange(x.EndSeconds,x.StartSeconds,601));
+        Assert.Equal(original,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(mp3)));
+    }
+
+    [Fact]
+    public async Task CloudSttShortCompressedTextOnlyUsesKnownDuration_DoesNotConvert()
+    {
+        var mp3=Path.Combine(_tempRoot,"tiny-short.mp3");File.WriteAllBytes(mp3,new byte[1024]);
+        using var converter=new DummyRecorder{DurationOverride=42};
+        var settings=new AppSettings{ActiveSttProvider=SttProviderType.OpenAIWhisper,SttModel="whisper-1",SttLanguage="vi"};
+        settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey="fixture";
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            Assert.Contains("audio/mpeg",req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"text":"Lời thoại không có mốc chi tiết"}""")};
+        }));
+        var result=await new SttService(http).TranscribeAsync(mp3,settings,converter);
+        Assert.Equal(0,converter.ConversionCount);var seg=Assert.Single(result.Segments);
+        Assert.Equal(0,seg.StartSeconds);Assert.Equal(42,seg.EndSeconds);
+    }
+
+    [Fact]
+    public async Task CloudStt_UnknownNetworkOrQuotaNeverAutoResent_SecretAndOversizedBodiesSuppressed()
+    {
+        var wav=Path.Combine(_tempRoot,"guard-cloud.wav");WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
+        var settings=new AppSettings{ActiveSttProvider=SttProviderType.OpenAIWhisper,SttModel="whisper-1"};
+        settings.GetProviderConfig(LlmProviderType.OpenAI).ApiKey="fixture-secret";
+        int calls=0,scenario=0;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            calls++;
+            return scenario switch
+            {
+                0=>throw new HttpRequestException("fixture-secret"),
+                1=>new HttpResponseMessage(HttpStatusCode.TooManyRequests){Content=new StringContent("fixture-secret")},
+                2=>new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("fixture-secret")},
+                _=>new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(new byte[8*1024*1024+1])}
+            };
+        }));
+        var svc=new SttService(http);
+        foreach(var i in new[]{0,1,2,3})
+        {
+            scenario=i;
+            Exception ex=i<2
+                ? await Assert.ThrowsAsync<HttpRequestException>(()=>svc.TranscribeAsync(wav,settings))
+                : await Assert.ThrowsAsync<InvalidDataException>(()=>svc.TranscribeAsync(wav,settings));
+            Assert.DoesNotContain("fixture-secret",ex.Message);Assert.Equal(i+1,calls);
+        }
     }
 
     [Theory]

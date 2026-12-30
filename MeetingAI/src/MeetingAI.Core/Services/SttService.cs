@@ -30,7 +30,7 @@ public sealed class SttService
 
     public SttService(HttpClient? httpClient = null, IWhisperChunkRunner? localRunner = null)
     {
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+        _http = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(15) };
         _localRunner = localRunner;
     }
 
@@ -165,7 +165,7 @@ public sealed class SttService
                 var fileName = Path.GetFileName(chunk.FilePath);
                 var mimeType = GetMimeType(chunk.FilePath);
 
-                var body = await SendWithRetryAsync(() =>
+                var body = await SendCloudRequestAsync(() =>
                 {
                     var form = new MultipartFormDataContent();
                     var fileContent = new ByteArrayContent(fileBytes);
@@ -191,7 +191,7 @@ public sealed class SttService
                     return req;
                 }, providerLabel, onProgress, ct);
 
-                using var doc = JsonDocument.Parse(body);
+                using var doc = ParseCloudJson(body);
                 if (doc.RootElement.TryGetProperty("segments", out var segArr) && segArr.ValueKind == JsonValueKind.Array && segArr.GetArrayLength() > 0)
                 {
                     foreach (var s in segArr.EnumerateArray())
@@ -338,7 +338,7 @@ public sealed class SttService
                 var payloadJson = payload.ToJsonString();
                 var url = $"{baseUrl}/models/{Uri.EscapeDataString(cleanModel)}:generateContent";
 
-                var body = await SendWithRetryAsync(() =>
+                var body = await SendCloudRequestAsync(() =>
                 {
                     var req = new HttpRequestMessage(HttpMethod.Post, url)
                     {
@@ -348,7 +348,7 @@ public sealed class SttService
                     return req;
                 }, "Gemini Audio", onProgress, ct);
 
-                using var doc = JsonDocument.Parse(body);
+                using var doc = ParseCloudJson(body);
                 if (!doc.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
                     throw new InvalidOperationException("Gemini Audio không trả về kết quả (có thể do bộ lọc nội dung hoặc file âm thanh bị lỗi).");
 
@@ -359,12 +359,12 @@ public sealed class SttService
                     finish.ValueKind == JsonValueKind.String &&
                     finish.GetString() is string reasonCode &&
                     reasonCode is not ("STOP" or "FINISH_REASON_UNSPECIFIED"))
-                    throw new InvalidOperationException($"Gemini Audio chưa hoàn tất nhận diện phần {i + 1}/{chunks.Count} (Lý do: {reasonCode}). Hãy thử lại hoặc chọn model khác. Bản ghi gốc vẫn được giữ.");
+                    throw new InvalidOperationException($"Gemini Audio chưa hoàn tất nhận diện phần {i + 1}/{chunks.Count} (Lý do: {SafeFinishReason(reasonCode)}). Hãy thử lại hoặc chọn model khác. Bản ghi gốc vẫn được giữ.");
                 if (!firstCandidate.TryGetProperty("content", out var contentEl) ||
                     !contentEl.TryGetProperty("parts", out var parts) ||
                     parts.ValueKind != JsonValueKind.Array)
                 {
-                    var reason = firstCandidate.TryGetProperty("finishReason", out var fr) ? fr.GetString() : "UNKNOWN";
+                    var reason = firstCandidate.TryGetProperty("finishReason", out var fr) && fr.ValueKind==JsonValueKind.String ? SafeFinishReason(fr.GetString()) : "UNKNOWN";
                     throw new InvalidOperationException($"Gemini Audio không thể chuyển âm thanh đoạn này (Lý do: {reason}).");
                 }
 
@@ -551,64 +551,68 @@ public sealed class SttService
         }
     }
 
-    private async Task<string> SendWithRetryAsync(
+    private async Task<string> SendCloudRequestAsync(
         Func<HttpRequestMessage> requestFactory,
         string providerLabel,
         Action<string>? onProgress,
         CancellationToken ct)
     {
-        const int maxAttempts = 3;
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        // A speech POST may have been billed even if the response is lost. Retry only
+        // after explicit user action; a valid checkpoint skips acknowledged chunks.
+        const int maxBytes = 8 * 1024 * 1024;
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(15));
+        var token=deadline.Token;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            HttpResponseMessage resp;
-            try
+            using var req=requestFactory();
+            using var resp=await _http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,token);
+            if(!resp.IsSuccessStatusCode)
             {
-                using var req = requestFactory();
-                resp = await _http.SendAsync(req, ct);
-            }
-            catch (HttpRequestException) when (attempt < maxAttempts)
-            {
-                int delaySec = attempt * 3;
-                onProgress?.Invoke($"[{providerLabel}] Lỗi mạng tạm thời, đang thử lại sau {delaySec}s (lần {attempt + 1}/{maxAttempts})...");
-                await Task.Delay(TimeSpan.FromSeconds(delaySec), ct);
-                continue;
-            }
-
-            using (resp)
-            {
-                var body = await resp.Content.ReadAsStringAsync(ct);
-
-                if (resp.IsSuccessStatusCode)
-                    return body;
-
-                bool isTransient = resp.StatusCode is HttpStatusCode.TooManyRequests
-                    or HttpStatusCode.BadGateway
-                    or HttpStatusCode.ServiceUnavailable
-                    or HttpStatusCode.GatewayTimeout;
-
-                if (isTransient && attempt < maxAttempts)
+                string hint=(int)resp.StatusCode switch
                 {
-                    var delay = TimeSpan.FromSeconds(attempt * 3);
-                    if (resp.Headers.RetryAfter?.Delta is TimeSpan delta && delta > TimeSpan.Zero)
-                    {
-                        delay = delta > TimeSpan.FromSeconds(20) ? TimeSpan.FromSeconds(20) : delta;
-                    }
-                    onProgress?.Invoke($"[{providerLabel}] API tạm bận (HTTP {(int)resp.StatusCode}), đang thử lại sau {(int)Math.Ceiling(delay.TotalSeconds)}s (lần {attempt + 1}/{maxAttempts})...");
-                    await Task.Delay(delay, ct);
-                    continue;
-                }
-
-                if (resp.StatusCode == HttpStatusCode.Unauthorized)
-                    throw new HttpRequestException($"[{providerLabel}] HTTP 401: API Key không hợp lệ hoặc không đúng nhà cung cấp. Kiểm tra API Key và Base URL trong Cài đặt, hoặc chọn Whisper Offline.", null, resp.StatusCode);
-                if (resp.StatusCode == HttpStatusCode.Forbidden)
-                    throw new HttpRequestException($"[{providerLabel}] HTTP 403: API Key chưa được cấp quyền sử dụng model hoặc Speech-to-Text.", null, resp.StatusCode);
-                throw new HttpRequestException($"[{providerLabel}] HTTP {(int)resp.StatusCode}: {ExtractApiError(body)}");
+                    401=>"API Key không hợp lệ hoặc không đúng nhà cung cấp. Kiểm tra API Key và Base URL.",
+                    403=>"API Key chưa được cấp quyền sử dụng model hoặc Speech-to-Text.",
+                    429=>"Hết hạn mức hoặc API đang quá tải. Kiểm tra quota trước khi bấm xử lý lại.",
+                    413=>"Đoạn âm thanh vượt giới hạn API.",
+                    400=>"Kiểm tra model, định dạng âm thanh và cấu hình API.",
+                    502 or 503 or 504=>"API tạm lỗi. Chỉ xử lý lại khi sẵn sàng.",
+                    _=>"Kiểm tra kết nối và cấu hình API."
+                };
+                throw new CloudSttHttpException($"[{providerLabel}] HTTP {(int)resp.StatusCode}: {hint} Không tự gửi lại; phần đã lưu được giữ.",resp.StatusCode);
             }
+            if(resp.Content.Headers.ContentLength is > maxBytes)throw new InvalidDataException($"[{providerLabel}] Phản hồi vượt giới hạn 8 MiB.");
+            await using var input=await resp.Content.ReadAsStreamAsync(token);
+            using var buffer=new MemoryStream();var block=new byte[64*1024];
+            while(true)
+            {
+                int n=await input.ReadAsync(block.AsMemory(),token);if(n==0)break;
+                if(buffer.Length+n>maxBytes)throw new InvalidDataException($"[{providerLabel}] Phản hồi vượt giới hạn 8 MiB.");
+                buffer.Write(block,0,n);
+            }
+            return Encoding.UTF8.GetString(buffer.ToArray());
         }
-
-        throw new HttpRequestException($"[{providerLabel}] Không thể kết nối sau {maxAttempts} lần thử.");
+        catch(CloudSttHttpException ex){throw new HttpRequestException(ex.Message,null,ex.StatusCode);}
+        catch(HttpRequestException){throw new HttpRequestException($"[{providerLabel}] Lỗi kết nối; chưa xác nhận kết quả phần đang gửi. Không tự gửi lại.");}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested)
+        {throw new HttpRequestException($"[{providerLabel}] Quá thời gian chờ; chưa xác nhận kết quả phần đang gửi. Không tự gửi lại.");}
     }
+
+    private sealed class CloudSttHttpException : HttpRequestException
+    {
+        public CloudSttHttpException(string message,HttpStatusCode status):base(message,null,status){}
+    }
+    private static JsonDocument ParseCloudJson(string body)
+    {
+        try
+        {
+            var doc=JsonDocument.Parse(body);
+            if(doc.RootElement.ValueKind==JsonValueKind.Object)return doc;
+            doc.Dispose();throw new InvalidDataException("API nhận diện trả JSON không đúng cấu trúc.");
+        }
+        catch(JsonException){throw new InvalidDataException("API nhận diện trả JSON không hợp lệ. Bản ghi và phần đã lưu được giữ.");}
+    }
+
 
     public static bool CanUseNativePcmDirectly(string path)
     {
@@ -656,7 +660,7 @@ public sealed class SttService
     {
         var fingerprint = string.IsNullOrWhiteSpace(path) ? "" :
             await SpeechCheckpoint.GetCloudFingerprintAsync(original,source,provider,endpoint,model,language,prompt,ct);
-        return SpeechCheckpoint.Load(path,fingerprint,chunks.Count,chunks.Count>1 ? chunks : null);
+        return SpeechCheckpoint.Load(path,fingerprint,chunks.Count,chunks.All(c=>c.DurationSeconds>0) ? chunks : null);
     }
 
     private static void CompleteCloudChunk(SpeechCheckpoint checkpoint,string? path,AudioChunkInfo chunk,int count,int first,int index)
@@ -665,7 +669,7 @@ public sealed class SttService
         {
             if (!double.IsFinite(segment.StartSeconds) || !double.IsFinite(segment.EndSeconds))
                 throw new InvalidDataException("API trả về mốc thời gian không hợp lệ.");
-            if (count>1)
+            if (chunk.DurationSeconds>0)
             {
                 double end = chunk.StartOffsetSeconds + chunk.DurationSeconds;
                 double start = Math.Clamp(segment.StartSeconds,chunk.StartOffsetSeconds,Math.Max(chunk.StartOffsetSeconds,end-0.01));
@@ -688,9 +692,15 @@ public sealed class SttService
         ct.ThrowIfCancellationRequested();
         var ext = Path.GetExtension(audioFilePath).ToLowerInvariant();
         var fileSize = new FileInfo(audioFilePath).Length;
-        if (fileSize <= maxChunkBytes)
+        double duration=ext==".wav"?WavUtils.GetDurationSeconds(audioFilePath):0;
+        if((!double.IsFinite(duration)||duration<=0)&&audioConverter!=null)
+            duration=audioConverter.GetAudioDurationSeconds(audioFilePath);
+        if(!double.IsFinite(duration)||duration<0)duration=0;
+        // A compressed 37-minute MP3 can be far below the byte budget.
+        // Keep short inputs intact, but split by time as well as size.
+        if (fileSize <= maxChunkBytes && duration<=300)
             return (audioFilePath,new List<AudioChunkInfo> { new() {
-                FilePath = audioFilePath, StartOffsetSeconds = 0, DurationSeconds = ext == ".wav" ? WavUtils.GetDurationSeconds(audioFilePath) : 0, IsTemporary = false } });
+                FilePath = audioFilePath, StartOffsetSeconds = 0, DurationSeconds = duration, IsTemporary = false } });
         Directory.CreateDirectory(tempDir);
         onProgress?.Invoke("File ghi âm dài — chuẩn bị chia đoạn 2 phút, chỉ tạo từng đoạn khi cần...");
         var source = audioFilePath;
@@ -880,22 +890,7 @@ public sealed class SttService
         };
     }
 
-    private static string ExtractApiError(string body)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.TryGetProperty("error", out var err))
-            {
-                if (err.ValueKind == JsonValueKind.Object && err.TryGetProperty("message", out var msg))
-                    return msg.GetString() ?? body;
-                if (err.ValueKind == JsonValueKind.String)
-                    return err.GetString() ?? body;
-            }
-        }
-        catch { }
-        return body.Length > 350 ? body[..350] + "..." : body;
-    }
+    private static string SafeFinishReason(string? value) => value is "STOP" or "MAX_TOKENS" or "SAFETY" or "RECITATION" or "OTHER" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" or "MALFORMED_FUNCTION_CALL" ? value : "UNKNOWN";
 
     private static void TryDeleteDirectory(string path)
     {
