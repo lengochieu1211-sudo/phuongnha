@@ -559,7 +559,7 @@ public partial class MainWindow : Window
     {
         if(!_assistantEnabled||!_assistantAlerts)return;
         var notice=AssistantContextNotice();
-        if(string.IsNullOrWhiteSpace(notice)){_lastNotice=null;_dismissedNotice=null;AssistantButton.Content="✦";AssistantButton.ToolTip="Trợ lý MeetingAI";return;}
+        if(string.IsNullOrWhiteSpace(notice)){if(_lastNotice!=null&&StatusText.Text=="Trợ lý: "+_lastNotice)StatusText.Text="Sẵn sàng";_lastNotice=null;_dismissedNotice=null;AssistantButton.Content="✦";AssistantButton.ToolTip="Trợ lý MeetingAI";return;}
         if(notice==_dismissedNotice||notice==_lastNotice)return;
         _lastNotice=notice;AssistantButton.Content="✦ !";AssistantButton.ToolTip=notice;AssistantTip.Text=notice;
         StatusText.Text="Trợ lý: "+notice;
@@ -571,7 +571,7 @@ public partial class MainWindow : Window
         AssistantTip.Text=AssistantContextNotice()??"Sẵn sàng. Kiểm tra âm thanh trước cuộc họp; dữ liệu offline giữ tại máy.";
         AssistantPopup.IsOpen=!AssistantPopup.IsOpen;
     }
-    private void DismissAssistantNotice(object sender,RoutedEventArgs e){_dismissedNotice=_lastNotice;AssistantButton.Content="✦";AssistantPopup.IsOpen=false;}
+    private void DismissAssistantNotice(object sender,RoutedEventArgs e){_dismissedNotice=_lastNotice;if(_lastNotice!=null&&StatusText.Text=="Trợ lý: "+_lastNotice)StatusText.Text="Sẵn sàng";AssistantButton.Content="✦";AssistantPopup.IsOpen=false;}
     private void EnsureTray()
     {
         if(_tray!=null||!NativeTray.ShellAvailable)return;
@@ -642,6 +642,20 @@ public partial class MainWindow : Window
         bool open=AssistantPopup.IsOpen&&!string.IsNullOrWhiteSpace(AssistantTip.Text);
         CloseAssistant(AssistantButton,new RoutedEventArgs());
         return open&&!AssistantPopup.IsOpen;
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="GetWindowLongPtrW",SetLastError=true)]
+    private static extern IntPtr GetWindowStyle(IntPtr window,int index);
+    internal bool SmokeNativeChrome()
+    {
+        long style=GetWindowStyle(new System.Windows.Interop.WindowInteropHelper(this).Handle,-16).ToInt64();
+        const long caption=0x00C00000,systemMenu=0x00080000,thickFrame=0x00040000,minimize=0x00020000,maximize=0x00010000;
+        long required=caption|systemMenu|thickFrame|minimize|maximize;
+        return (style&required)==required&&ResizeMode==ResizeMode.CanResize&&WindowStyle==WindowStyle.SingleBorderWindow;
+    }
+    internal bool SmokeResolvedNotice()
+    {
+        ObserveAssistant();
+        return _lastNotice==null&&AssistantButton.Content as string=="✦"&&!StatusText.Text.StartsWith("Trợ lý: Chưa chọn model",StringComparison.Ordinal);
     }
     internal bool SmokeDesktopExtras()
     {

@@ -32,6 +32,8 @@ internal static class NativeSmoke
         try
         {
             Check(api.Port==0,"Native allocated a TCP port");checks.Add("No TCP port; in-process commands");
+            Check(window.SmokeNativeChrome(),"Native system title bar/minimize/maximize style missing");
+            checks.Add("Win32 native title bar, system close, minimize, maximize and resize styles");
             await Capture(window,Path.Combine(dir,"01-native-home.png"));
             Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Old-style studio must be default, ready; no auto-record");
             checks.Add("Separate recording room, explicit Record; no auto-record");
@@ -42,6 +44,8 @@ internal static class NativeSmoke
             Check(File.Exists(input)&&File.Exists(model),"Synthetic fixture missing");
             string original=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input)));
             settings.Update(s=>{s.LocalWhisperModelPath=model;s.SttLanguage="en";s.ActiveLlmProvider=LlmProviderType.OfflineBuiltIn;});
+            Check(window.SmokeResolvedNotice(),"Stale assistant notice after model selected");
+            checks.Add("Assistant clears stale missing-model notice on resolution");
             var dropped=await api.ImportNativeAudioAsync(input);
             Check(dropped.AudioFilePath!=input&&File.Exists(dropped.AudioFilePath),"Native dropped file not copied");
             Check(original==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dropped.AudioFilePath!))),"Dropped file changed");
