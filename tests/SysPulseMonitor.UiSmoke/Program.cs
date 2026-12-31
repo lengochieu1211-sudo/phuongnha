@@ -31,6 +31,21 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        if(form.Text!="SysPulse Monitor 1.4.11 TEST") throw new Exception("Stale native title: "+form.Text);
+        if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
+        if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
+            throw new Exception("Declining PawnIO unexpectedly requested installation");
+        switchTab.Invoke(form,new object[]{1});Application.DoEvents();
+        var driverButton=(Button)typeof(MainForm).GetField("_btnCpuDriver",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        if(!driverButton.Visible||!driverButton.Enabled||!driverButton.Text.Contains("Cài ngoại tuyến"))
+            throw new Exception("Offline CPU driver button missing");
+        Directory.CreateDirectory("ui-evidence");
+        using(var driverShot=new Bitmap(form.Width,form.Height))
+        {
+            form.DrawToBitmap(driverShot,new Rectangle(Point.Empty,form.Size));
+            driverShot.Save(Path.Combine("ui-evidence","cpu-offline-pawnio.png"));
+        }
+        Console.WriteLine("Version title, embedded PawnIO SHA, default decline and actual CPU button: PASS (no driver installed)");
         var snap = new HardwareSnapshot { IsAdministrator = true, Cpu = new CpuInfo
             { Name = "Synthetic CPU (UI test)", PackageTempC = 58, TemperatureSource = "CPU Package", TotalLoadPercent = 32,
               CurrentClockMhz = 3200, PhysicalCores = 4, LogicalProcessors = 8 } };

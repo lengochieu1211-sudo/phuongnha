@@ -13,3 +13,6 @@ parts/
 portable/
 
 installer/payload-install.nsh
+
+# Pinned build-time vendor release; CI verifies its Authenticode signature.
+src/SysPulseMonitor/Resources/PawnIO_setup.exe

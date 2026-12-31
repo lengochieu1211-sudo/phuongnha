@@ -794,5 +794,22 @@ var dualCfg=new AppSettings{EnableTempAlertNotification=true,TempCriticalC=88,En
 var dualAlerts=new ReminderService(Path.Combine(Path.GetTempPath(),"unused-rem-"+Guid.NewGuid().ToString("N"))).EvaluateDue(DateTime.Now,dual,dualCfg);
 Assert(dualAlerts.Any(x=>x.Id=="hw-cpu-temp")&&dualAlerts.Any(x=>x.Id=="hw-gpu-temp"),"CPU and GPU independent simultaneous overheating alerts");
 Assert(ReminderService.HasMatchingHardwareNotification(dualAlerts,"cpu-crit") && ReminderService.HasMatchingHardwareNotification(dualAlerts,"gpu-crit") && !ReminderService.HasMatchingHardwareNotification(dualAlerts,"disk-crit"),"Duplicate Pulse tray events filtered by exact event type only");
+// Driver installation policy: no real driver, network, or UAC in tests.
+Assert(PawnIoInstallPolicy.BeforeLaunch(false,PawnIoPresence.Missing)==PawnIoInstallStatus.Declined,"PawnIO default decline blocks launch");
+Assert(PawnIoInstallPolicy.BeforeLaunch(true,PawnIoPresence.Installed)==PawnIoInstallStatus.Existing,"PawnIO shared existing installation never replaced");
+Assert(PawnIoInstallPolicy.BeforeLaunch(true,PawnIoPresence.Unknown)==PawnIoInstallStatus.UnknownPresence,"PawnIO unknown system state fails closed");
+Assert(PawnIoInstallPolicy.BeforeLaunch(true,PawnIoPresence.Missing)==PawnIoInstallStatus.Ready,"PawnIO launch requires both consent and confirmed absence");
+using(var invalidPackage=new MemoryStream(new byte[PawnIoInstallPolicy.SizeBytes]))
+    Assert(!PawnIoInstallPolicy.Verify(invalidPackage),"PawnIO tampered same-size package hash rejected");
+using(var truncatedPackage=new MemoryStream(new byte[16]))
+    Assert(!PawnIoInstallPolicy.Verify(truncatedPackage),"PawnIO truncated package rejected");
+Assert(PawnIoInstallPolicy.AfterExit(0,PawnIoPresence.Installed).Status==PawnIoInstallStatus.Installed &&
+    PawnIoInstallPolicy.AfterExit(0,PawnIoPresence.Unknown).Status==PawnIoInstallStatus.Unverified &&
+    PawnIoInstallPolicy.AfterExit(0,PawnIoPresence.Missing).Status==PawnIoInstallStatus.Unverified,
+    "PawnIO success requires independently detected installation");
+Assert(PawnIoInstallPolicy.AfterExit(3010,PawnIoPresence.Missing).Status==PawnIoInstallStatus.RestartRequired &&
+    PawnIoInstallPolicy.AfterExit(1223,PawnIoPresence.Missing).Status==PawnIoInstallStatus.Cancelled &&
+    PawnIoInstallPolicy.AfterExit(5,PawnIoPresence.Missing).Status==PawnIoInstallStatus.Failed,
+    "PawnIO distinguishes restart, cancellation and failure");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

@@ -21,27 +21,29 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Tùy chọn hiển thị icon số nhiệt độ CPU, GPU, HDD/SSD và Độ chai pin (%) trực tiếp trên khay hệ thống.
 - **Tùy chọn hiển thị độc lập**:
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
-  - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows qua Task Scheduler (quyền Admin không hiện hộp thoại UAC).
+  - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows tùy chọn; UI mở ở quyền thường, đọc cảm biến nâng quyền riêng khi người dùng chọn.
 
-## TEST 1.4.10
+## TEST 1.4.11
 - Pulse: Unicode multiline, IME composition guard, copy menu, aligned input/mic/send, exact language commands; responsive conversation and diagnostics.
 - Recursively enumerate nested hardware sensors, preserve owner; legitimate zero RPM distinct from unavailable. Physical CPU/fan depends on driver and hardware.
 - Taskbar reads shell accessibility bounds asynchronously, places metrics only in a verified gap, otherwise temporarily hides; no shell modification, no guessed icon area. Floating bar hides over the active main window.
 - Native grids refresh explicit row/cell/template colors across light/dark Glass, navigation radius 6.
 - Recheck sensor session when official PawnIO becomes available; no automatic driver installation or security bypass. GPU temperature labels and finite RPM checked.
+- Cả Setup và Portable tích hợp nguyên bộ cài **PawnIO 2.2.0** (không cần tải riêng khi dùng). Trong SysPulse, chọn **CPU → Driver PawnIO - Cài ngoại tuyến**. Mặc định không cài; chỉ chạy khi người dùng xác nhận và chấp thuận Windows UAC. Giữ nguyên PawnIO dùng chung đã có, không gỡ khi gỡ SysPulse, không cài bản unrestricted. Nếu yêu cầu restart, lưu công việc và tự khởi động lại. Không đảm bảo mọi CPU/quạt đều xuất dữ liệu.
+- Nguồn: [PawnIO official](https://pawnio.eu/), [upstream release 2.2.0](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0). Bản gốc `PawnIO_setup.exe` phân phối nguyên trạng theo tuyên bố trong bộ cài “This installer can be redistributed unmodified.” SHA-256 `1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032` (3,410,960 bytes); script fetch-pawnio.py tải và kiểm tra khi build, Windows CI yêu cầu Authenticode Valid, app kiểm tra hash nhúng và hash file trước khi chạy. Không tải lúc sử dụng. CI không cài driver.
 
 - Native rounded input outlines, expandable/collapsible Settings section headers, simpler CPU label, visible unavailable fan state.
 - On-demand driver inventory and Windows Update driver search, read-only licensing status for Windows and Office; no driver install or activation action. KMS is not proof of cracking.
 - Optional local Vietnamese Piper/VAIS1000 voice pack: explicit one-time download; asset hashes verified, no text goes online. This does not bundle the voice model or engine. Windows voice remains available.
 
 
-Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPulseMonitor-TEST. Thoát bản đang chạy trước khi mở TEST (giữ mutex phần cứng chung). CI xuất Portable và bộ cài TEST, giữ dữ liệu riêng và không thay PROD. Bộ cài chạy quyền Admin nhưng không tự mở UI nâng quyền. Mở ứng dụng bình thường từ Start Menu; bấm trạng thái để xin quyền tiến trình đọc cảm biến riêng. Khởi động cùng Windows tùy chọn mặc định tắt; giọng Việt cục bộ tải riêng.
+Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPulseMonitor-TEST. Thoát bản đang chạy trước khi mở TEST (giữ mutex phần cứng chung). CI xuất Portable và bộ cài TEST, giữ dữ liệu riêng và không thay PROD. Bộ cài chạy quyền Admin nhưng không tự mở UI nâng quyền. Mở ứng dụng bình thường từ Start Menu; bấm trạng thái để xin quyền tiến trình đọc cảm biến riêng. Khởi động cùng Windows tùy chọn mặc định tắt; giọng Việt cục bộ tải riêng. PawnIO có sẵn trong gói nhưng chỉ cài từ trang CPU sau xác nhận của người dùng.
 
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.10-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.10-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.11-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.11-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 

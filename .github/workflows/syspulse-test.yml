@@ -14,6 +14,15 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Verify official signed PawnIO installer
+        shell: pwsh
+        run: |
+          python scripts/fetch-pawnio.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = "src/SysPulseMonitor/Resources/PawnIO_setup.exe"
+          $s = Get-AuthenticodeSignature $package
+          if ($s.Status -ne "Valid" -or !$s.SignerCertificate) { throw "Official PawnIO Authenticode verification failed: $($s.Status)" }
+          "PawnIO official unmodified signed package, SHA256 $((Get-FileHash $package -Algorithm SHA256).Hash), signer $($s.SignerCertificate.Subject), thumbprint $($s.SignerCertificate.Thumbprint), status $($s.Status)" | Tee-Object -FilePath pawnio-package.log
       - name: Regression tests
         shell: pwsh
         run: |
@@ -33,18 +42,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish portable TEST
         run: dotnet publish src/SysPulseMonitor/SysPulseMonitor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o portable
+      - name: Verify packaged offline PawnIO resource in actual portable exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path portable/SysPulseMonitor.TEST.exe).Path -ArgumentList "--verify-driver-package" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Portable embedded driver verification exit $($p.ExitCode)" }
+          "Portable embedded PawnIO package SHA PASS; no driver installed" | Tee-Object -FilePath pawnio-package.log -Append
       - name: Hash portable TEST
         shell: pwsh
         run: Get-FileHash portable/SysPulseMonitor.TEST.exe -Algorithm SHA256 | Format-List | Out-File portable/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-TEST-portable
+          name: SysPulseMonitor-1.4.11-TEST-portable
           path: |
             portable/SysPulseMonitor.TEST.exe
             portable/SHA256.txt
             regression.log
             ui-smoke.log
             voice-smoke.log
+            pawnio-package.log
             ui-evidence/
       - name: Split portable into transferable chunks
         shell: pwsh
@@ -63,56 +79,57 @@ jobs:
           } finally { $inputFile.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-part-0
+          name: SysPulseMonitor-1.4.11-part-0
           path: parts/part-0.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-part-1
+          name: SysPulseMonitor-1.4.11-part-1
           path: parts/part-1.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-part-2
+          name: SysPulseMonitor-1.4.11-part-2
           path: parts/part-2.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-part-3
+          name: SysPulseMonitor-1.4.11-part-3
           path: parts/part-3.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-4.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-part-4
+          name: SysPulseMonitor-1.4.11-part-4
           path: parts/part-4.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-5.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-part-5
+          name: SysPulseMonitor-1.4.11-part-5
           path: parts/part-5.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-6.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-part-6
+          name: SysPulseMonitor-1.4.11-part-6
           path: parts/part-6.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-7.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-part-7
+          name: SysPulseMonitor-1.4.11-part-7
           path: parts/part-7.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-evidence
+          name: SysPulseMonitor-1.4.11-evidence
           path: |
             portable/SHA256.txt
             regression.log
             ui-smoke.log
             voice-smoke.log
+            pawnio-package.log
             ui-evidence/
       - name: Build self-contained Windows installer payload
         shell: pwsh
@@ -127,36 +144,45 @@ jobs:
             choco install nsis -y --no-progress
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          $output = Join-Path (Resolve-Path dist).Path "SysPulseMonitor-Setup-1.4.10-win-x64.exe"
+          $output = Join-Path (Resolve-Path dist).Path "SysPulseMonitor-Setup-1.4.11-win-x64.exe"
           Push-Location installer
           try { & $nsis "/DOUTPUT_FILE=$output" SysPulseMonitor.nsi; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
           finally { Pop-Location }
       - name: Install and uninstall test in disposable Windows runner
         shell: pwsh
         run: |
+          $driverKeys = @("HKLM:\SYSTEM\CurrentControlSet\Services\PawnIO", "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")
+          $before = $driverKeys | ForEach-Object { Test-Path $_ }
           $installDir = Join-Path $env:RUNNER_TEMP "SysPulse-Test-Install"
-          $setup = (Resolve-Path dist/SysPulseMonitor-Setup-1.4.10-win-x64.exe).Path
+          $setup = (Resolve-Path dist/SysPulseMonitor-Setup-1.4.11-win-x64.exe).Path
           $p = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$installDir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Setup exit $($p.ExitCode)" }
           $registered = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
           $meta = Get-ItemProperty $registered
-          if ($meta.DisplayVersion -ne "1.4.10" -or $meta.InstallLocation -ne $installDir) { throw "Installer registry mismatch" }
+          if ($meta.DisplayVersion -ne "1.4.11" -or $meta.InstallLocation -ne $installDir) { throw "Installer registry mismatch" }
           $installed = Join-Path $installDir "SysPulseMonitor.TEST.exe"
           if (!(Test-Path $installed) -or !(Test-Path (Join-Path $installDir "Uninstall.exe"))) { throw "Setup payload absent" }
           if ((Get-FileHash $installed).Hash -ne (Get-FileHash publish/installer-payload/SysPulseMonitor.TEST.exe).Hash) { throw "Installed payload hash mismatch" }
+          $v = Start-Process -FilePath $installed -ArgumentList "--verify-driver-package" -Wait -PassThru
+          if ($v.ExitCode -ne 0) { throw "Installed embedded driver verification exit $($v.ExitCode)" }
+          "Installed embedded PawnIO package SHA PASS; no driver installed" | Tee-Object -FilePath installer-smoke.log
+
           if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).SysPulseMonitorTEST) { throw "Optional startup is unexpectedly enabled" }
           Set-Content -Path (Join-Path $installDir "user-sentinel.txt") -Value "unrelated file must survive"
           $u = Start-Process -FilePath (Join-Path $installDir "Uninstall.exe") -ArgumentList "/S" -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "Uninstall exit $($u.ExitCode)" }
           for ($i=0; $i -lt 20 -and (Test-Path $registered); $i++){ Start-Sleep -Milliseconds 500 }
           if ((Test-Path $registered) -or (Test-Path $installed) -or !(Test-Path (Join-Path $installDir "user-sentinel.txt"))) { throw "Uninstall registry/payload/user-data verification failed" }
-          "Installer registration, exact installed payload, startup OFF, uninstall and unrelated-file preservation PASS" | Tee-Object -FilePath installer-smoke.log
+          "Installer registration, exact installed payload, startup OFF, uninstall and unrelated-file preservation PASS" | Tee-Object -FilePath installer-smoke.log -Append
+          $after = $driverKeys | ForEach-Object { Test-Path $_ }
+          if (($before -join ",") -ne ($after -join ",")) { throw "Setup or uninstall changed shared driver registration" }
+          "No automatic driver install or shared driver removal during Setup/Uninstall PASS" | Tee-Object -FilePath installer-smoke.log -Append
           Get-FileHash $setup -Algorithm SHA256 | Format-List | Out-File dist/SETUP_SHA256.txt
       - name: Split setup EXE into transferable chunks
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force setup-parts | Out-Null
-          $inputFile = [IO.File]::OpenRead((Resolve-Path dist/SysPulseMonitor-Setup-1.4.10-win-x64.exe))
+          $inputFile = [IO.File]::OpenRead((Resolve-Path dist/SysPulseMonitor-Setup-1.4.11-win-x64.exe))
           try {
             $buffer = New-Object byte[] (20MB)
             $i = 0
@@ -169,55 +195,55 @@ jobs:
           } finally { $inputFile.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.10-setup-evidence
+          name: SysPulseMonitor-1.4.11-setup-evidence
           path: |
             dist/SETUP_SHA256.txt
             installer-smoke.log
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-0.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-0
+          name: SysPulseMonitor-1.4.11-setup-part-0
           path: setup-parts/part-0.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-1.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-1
+          name: SysPulseMonitor-1.4.11-setup-part-1
           path: setup-parts/part-1.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-2.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-2
+          name: SysPulseMonitor-1.4.11-setup-part-2
           path: setup-parts/part-2.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-3.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-3
+          name: SysPulseMonitor-1.4.11-setup-part-3
           path: setup-parts/part-3.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-4.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-4
+          name: SysPulseMonitor-1.4.11-setup-part-4
           path: setup-parts/part-4.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-5.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-5
+          name: SysPulseMonitor-1.4.11-setup-part-5
           path: setup-parts/part-5.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-6.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-6
+          name: SysPulseMonitor-1.4.11-setup-part-6
           path: setup-parts/part-6.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-7.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.10-setup-part-7
+          name: SysPulseMonitor-1.4.11-setup-part-7
           path: setup-parts/part-7.bin
           compression-level: 0

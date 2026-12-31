@@ -2,7 +2,7 @@
 !include "x64.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.10"
+!define APP_VERSION "1.4.11"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
@@ -27,6 +27,7 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TEXT "$(DriverFinishText)"
 !insertmacro MUI_PAGE_FINISH
 
 ; Uninstaller Pages
@@ -36,6 +37,9 @@ SetCompressor /SOLID lzma
 ; Languages (Vietnamese default + English)
 !insertmacro MUI_LANGUAGE "Vietnamese"
 !insertmacro MUI_LANGUAGE "English"
+
+LangString DriverFinishText ${LANG_VIETNAMESE} "Cài đặt SysPulse hoàn tất. Bộ cài PawnIO chính thức đã được tích hợp. Mở SysPulse bình thường, vào CPU > Driver PawnIO để tùy chọn cài driver ngoại tuyến (không tự cài)."
+LangString DriverFinishText ${LANG_ENGLISH} "SysPulse installation is complete. The official PawnIO installer is embedded. Open SysPulse normally, choose CPU > PawnIO driver to optionally install offline (not installed automatically)."
 
 Function .onInit
   ${IfNot} ${RunningX64}

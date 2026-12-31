@@ -12,9 +12,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>SysPulseMonitor.TEST</AssemblyName>
     <RootNamespace>SysPulseMonitor</RootNamespace>
-    <Version>1.4.10</Version>
-    <AssemblyVersion>1.4.10.0</AssemblyVersion>
-    <FileVersion>1.4.10.0</FileVersion>
+    <Version>1.4.11</Version>
+    <AssemblyVersion>1.4.11.0</AssemblyVersion>
+    <FileVersion>1.4.11.0</FileVersion>
     <Product>SysPulse Monitor</Product>
     <Company>SysPulse</Company>
     <Description>Native Windows 10/11 Hardware &amp; Sensor Monitor (CPU-Z + HWMonitor + Taskbar &amp; Floating Overlay, No WebView)</Description>
@@ -37,6 +37,7 @@
     <EmbeddedResource Include="Resources\app.ico" LogicalName="SysPulseMonitor.Resources.app.ico" />
     <EmbeddedResource Include="Resources\VoicePackManifest.txt" LogicalName="SysPulseMonitor.Resources.VoicePackManifest.txt" />
     <EmbeddedResource Include="Resources\logo.png" LogicalName="SysPulseMonitor.Resources.logo.png" />
+    <EmbeddedResource Include="Resources\PawnIO_setup.exe" LogicalName="SysPulseMonitor.Resources.PawnIO_setup.exe" />
   </ItemGroup>
 
 </Project>

@@ -51,6 +51,7 @@ internal sealed class MainForm : Form
     private Button _btnCsvLog = null!;
     private Button _btnExportTxt = null!;
     private Button _btnExportJson = null!;
+    private Button _btnCpuDriver = null!;
 
     // Section headers (for dynamic VI/EN localization)
     private Label _secTopProcs = null!;
@@ -135,7 +136,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.4.6 TEST";
+        Text = $"SysPulse Monitor {typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "TEST"} TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -410,6 +411,7 @@ internal sealed class MainForm : Form
         _secTopProcs.Text = vi ? "Top 5 Tiến trình (CPU / RAM)" : "Top 5 Processes (CPU / RAM)";
         SetHeaders(_dgvTopProcs, vi ? new[] { "Ứng dụng", "CPU", "RAM" } : new[] { "Process", "CPU", "RAM" });
 
+        _btnCpuDriver.Text = vi ? "Driver PawnIO - Cài ngoại tuyến" : "PawnIO driver - Offline installer";
         _secCpuSpec.Text = vi ? "Thông số CPU" : "CPU Specifications";
         _secCpuCores.Text = vi ? "Nhiệt độ, Xung nhịp & Tải từng nhân" : "Per-Core Live Telemetry";
         SetHeaders(_dgvCpuSpecs, vi ? new[] { "Thông số", "Giá trị" } : new[] { "Property", "Value" });
@@ -1034,26 +1036,77 @@ internal sealed class MainForm : Form
 
         split.Controls.Add(WrapSection("", _dgvCpuSpecs, out _secCpuSpec), 0, 0);
         split.Controls.Add(WrapSection("", _dgvCpuCores, out _secCpuCores), 0, 1);
-        var cpuHelp = CreateMiniButton("CPU / PawnIO");
-        cpuHelp.Dock = DockStyle.Top;
-        cpuHelp.Height = 30;
-        cpuHelp.Click += (_, _) =>
-        {
-            bool vi = _settings.IsVietnamese;
-            if (MessageBox.Show(this,
-                vi ? "Một số CPU cần driver PawnIO chính thức và quyền Admin. Không tắt bảo mật Windows. Mở trang PawnIO để xem hướng dẫn? Sau khi cài chính thức, SysPulse tự kiểm tra lại; nếu vẫn thiếu thì mở lại ứng dụng."
-                   : "Some CPUs require official PawnIO and Administrator access. Do not disable Windows security. Open the PawnIO documentation? SysPulse rechecks after installation; restart if still unavailable.",
-                "CPU / PawnIO", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
-                MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-            {
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://pawnio.eu/") { UseShellExecute = true }); }
-                catch { }
-            }
-        };
+        _btnCpuDriver = CreateMiniButton("Driver PawnIO - Cài ngoại tuyến");
+        _btnCpuDriver.Dock = DockStyle.Top;
+        _btnCpuDriver.Height = 30;
+        _btnCpuDriver.Click += async (_, _) => await OfferPawnIoInstallAsync();
         page.Controls.Add(split);
-        page.Controls.Add(cpuHelp);
+        page.Controls.Add(_btnCpuDriver);
         return page;
     }
+
+    private async Task OfferPawnIoInstallAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        const string title = "PawnIO " + PawnIoInstallPolicy.Version;
+        var presence = PawnIoInstaller.DetectPresence();
+        if (presence != PawnIoPresence.Missing)
+        {
+            MessageBox.Show(this, PawnIoResultMessage(
+                new PawnIoInstallResult(PawnIoInstallPolicy.BeforeLaunch(true, presence)), vi),
+                title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (MessageBox.Show(this, vi
+                ? "SysPulse đã tích hợp bộ cài chính thức PawnIO 2.2.0 có chữ ký. Cài driver dùng chung để đọc cảm biến CPU/quạt? Không cần Internet. Windows sẽ hỏi quyền Admin. Tùy phần cứng, một số cảm biến vẫn có thể không đọc được."
+                : "SysPulse includes the official signed PawnIO 2.2.0 installer. Install the shared sensor driver for CPU/fan readings? No Internet required. Windows will request Administrator permission. Some hardware may still not expose sensors.",
+            title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
+        _btnCpuDriver.Enabled = false;
+        try
+        {
+            var result = await PawnIoInstaller.InstallAsync(consent: true);
+            if (IsDisposed || Disposing) return;
+            MessageBox.Show(this, PawnIoResultMessage(result, _settings.IsVietnamese),
+                title, MessageBoxButtons.OK,
+                result.Status is PawnIoInstallStatus.InvalidPackage or PawnIoInstallStatus.Failed or PawnIoInstallStatus.Unverified
+                    ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing) _btnCpuDriver.Enabled = true;
+        }
+    }
+
+    private static string PawnIoResultMessage(PawnIoInstallResult result, bool vi) => result.Status switch
+    {
+        PawnIoInstallStatus.Existing => vi
+            ? "Đã có PawnIO dùng chung trên máy; SysPulse không cài đè. Bật quyền cảm biến ở thanh trạng thái. Nếu vẫn thiếu số liệu, hãy mở lại ứng dụng; phần cứng có thể không hỗ trợ."
+            : "A shared PawnIO installation exists; SysPulse will not replace it. Enable sensor access in the status bar. Restart the app if readings remain unavailable; hardware support may vary.",
+        PawnIoInstallStatus.UnknownPresence => vi
+            ? "Không xác minh được trạng thái driver trên máy. Đã bỏ qua cài đặt để không ảnh hưởng driver hiện có."
+            : "Unable to verify existing driver state. Installation was skipped to protect any existing driver.",
+        PawnIoInstallStatus.Installed => vi
+            ? "Bộ cài trả thành công và đã phát hiện PawnIO. Bật quyền cảm biến ở thanh trạng thái, hoặc mở lại SysPulse để kiểm tra CPU/quạt. Không đảm bảo mọi cảm biến đều có dữ liệu."
+            : "The installer returned success and PawnIO was detected. Enable sensor access in the status bar or reopen SysPulse to check CPU/fan readings. Not all sensors are guaranteed.",
+        PawnIoInstallStatus.RestartRequired => vi
+            ? "Bộ cài yêu cầu khởi động lại Windows. Lưu công việc và tự khởi động lại khi thuận tiện; SysPulse không tự khởi động lại máy."
+            : "The installer requires a Windows restart. Save your work and restart when convenient; SysPulse will not restart the computer.",
+        PawnIoInstallStatus.InvalidPackage => vi
+            ? "Bộ cài tích hợp không khớp mã kiểm tra. Đã chặn chạy. Hãy dùng bản SysPulse chính thức mới."
+            : "The embedded installer failed its integrity check. Nothing was launched. Use a verified SysPulse release.",
+        PawnIoInstallStatus.Cancelled or PawnIoInstallStatus.Declined => vi
+            ? "Đã hủy, không cài driver." : "Cancelled; no driver installation was requested.",
+        PawnIoInstallStatus.Busy => vi
+            ? "Đang có yêu cầu cài PawnIO." : "A PawnIO installation request is already running.",
+        PawnIoInstallStatus.Unverified => vi
+            ? "Bộ cài báo thành công nhưng chưa xác minh được PawnIO. Kiểm tra lại sau khi mở lại ứng dụng."
+            : "The installer reported success but PawnIO could not be verified. Recheck after reopening the app.",
+        _ => vi
+            ? $"Không cài được PawnIO (mã: {result.ExitCode?.ToString() ?? "--"}). Không thay đổi cài đặt bảo mật Windows."
+            : $"PawnIO installation did not complete (code: {result.ExitCode?.ToString() ?? "--"}). Do not disable Windows security."
+    };
 
     private Panel BuildBoardRamPage()
     {
@@ -1427,7 +1480,7 @@ internal sealed class MainForm : Form
         if (snap.Cpu.PackageTempC.HasValue)
             return string.IsNullOrWhiteSpace(snap.Cpu.TemperatureSource) ? (vi ? "Cảm biến CPU" : "CPU sensor") : snap.Cpu.TemperatureSource;
         if (snap.Cpu.PawnIoInstalled == false)
-            return vi ? "Chưa thấy PawnIO; mở hướng dẫn CPU" : "PawnIO not detected; see CPU help";
+            return vi ? "Chưa thấy PawnIO; vào CPU để cài" : "PawnIO not detected; install from CPU tab";
         if (!snap.SensorAccessElevated)
             return vi ? "Chưa đọc được; bấm mở quyền cảm biến" : "Unavailable; enable sensor access";
         return vi ? "Cảm biến CPU chưa trả dữ liệu" : "CPU sensor has no reading";

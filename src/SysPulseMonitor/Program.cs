@@ -17,6 +17,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // Packaging check only: no UI, hardware access, elevation or install.
+        if (args.Length == 1 && args[0] == "--verify-driver-package")
+        {
+            Environment.ExitCode = PawnIoInstaller.VerifyEmbedded() ? 0 : 3;
+            return;
+        }
         if (ElevatedSensorBridge.IsWorkerCommand(args))
         {
             ElevatedSensorBridge.RunWorkerAsync(args).GetAwaiter().GetResult();
