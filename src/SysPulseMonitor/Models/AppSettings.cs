@@ -121,7 +121,7 @@ public class AppSettings
     public bool JarvisVoiceEnabled { get; set; } = true;
     public bool JarvisProactiveAlerts { get; set; } = true;
     public bool JarvisStartupGreeting { get; set; } = true;
-    public string JarvisVietnameseVoiceMode { get; set; } = "windows"; // windows or local
+    public string JarvisVietnameseVoiceMode { get; set; } = "bundled"; // windows, local (legacy R1), bundled (R2)
     public string JarvisVoiceLanguage { get; set; } = "vi"; // "vi", "en", or "auto"
     public int JarvisVoiceRate { get; set; } = 0;       // -4..+4
     public int JarvisVoiceVolume { get; set; } = 85;    // 10..100

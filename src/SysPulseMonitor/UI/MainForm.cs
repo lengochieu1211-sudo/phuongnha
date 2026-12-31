@@ -1341,7 +1341,7 @@ internal sealed class MainForm : Form
                 (vi ? "Tên bộ xử lý" : "Processor Name", snap.Cpu.Name),
                 (vi ? "Hãng sản xuất" : "Manufacturer", snap.Cpu.Manufacturer),
                 (vi ? "Kiến trúc / Socket" : "Architecture / Socket", $"{snap.Cpu.Architecture}  |  {snap.Cpu.Socket}"),
-                (vi ? "Số nhân / Số luồng" : "Cores / Threads", $"{snap.Cpu.PhysicalCores} Cores / {snap.Cpu.LogicalProcessors} Threads"),
+                (vi ? "Số nhân / Số luồng" : "Cores / Threads", snap.Cpu.PhysicalCores > 0 && snap.Cpu.LogicalProcessors > 0 ? $"{snap.Cpu.PhysicalCores} / {snap.Cpu.LogicalProcessors}" : "--"),
                 (vi ? "Bộ nhớ đệm L2 / L3" : "Cache L2 / L3", $"L2: {snap.Cpu.L2Cache}  |  L3: {snap.Cpu.L3Cache}"),
                 (vi ? "Ảo hóa (VT-x / AMD-V)" : "Virtualization", snap.Cpu.VirtualizationEnabled ? (vi ? "Đã bật" : "Enabled") : (vi ? "Tắt / Không rõ" : "Disabled / Unknown")),
                 (vi ? "Nhiệt độ CPU" : "CPU Temperature", FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)),

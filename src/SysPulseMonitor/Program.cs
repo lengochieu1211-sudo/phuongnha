@@ -23,6 +23,16 @@ internal static class Program
             Environment.ExitCode = PawnIoInstaller.VerifyEmbedded() ? 0 : 3;
             return;
         }
+        if (args.Length == 1 && args[0] == "--verify-voice-package")
+        {
+            Environment.ExitCode = BundledVietnameseVoice.VerifyEmbedded() ? 0 : 3;
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--verify-voice-offline")
+        {
+            Environment.ExitCode = BundledVietnameseVoice.VerifyPackagedInferenceAsync().GetAwaiter().GetResult() ? 0 : 4;
+            return;
+        }
         if (ElevatedSensorBridge.IsWorkerCommand(args))
         {
             ElevatedSensorBridge.RunWorkerAsync(args).GetAwaiter().GetResult();
@@ -286,6 +296,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
 
         // Ensure Win32 handle exists for global hotkeys, wake-up listener & BeginInvoke
         _ = _mainForm.Handle;
+        if (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode == "bundled")
+            _jarvisVoice.PrepareBundledVoice();
         if (!startMinimized)
         {
             _mainForm.Show();
@@ -570,6 +582,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
 
     private void OnSettingsChanged()
     {
+        if (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode == "bundled")
+            _jarvisVoice.PrepareBundledVoice();
         _pollTimer.Interval = Math.Clamp(_settings.RefreshIntervalMs, 500, 10000);
         _mainForm.SyncGlobalHotkeys();
         _floatingForm.ApplySettings();

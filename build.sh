@@ -3,10 +3,11 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$ROOT_DIR/src/SysPulseMonitor/SysPulseMonitor.csproj"
-VERSION="1.4.12"
+VERSION="1.4.13"
 
 echo "==> Verifying embedded official PawnIO package..."
 python3 "$ROOT_DIR/scripts/fetch-pawnio.py"
+python3 "$ROOT_DIR/scripts/build-voice-r2.py"
 
 echo "==> Cleaning previous publish/dist outputs..."
 rm -rf "$ROOT_DIR/publish" "$ROOT_DIR/dist"
@@ -37,7 +38,7 @@ dotnet publish "$PROJ" \
 cp "$ROOT_DIR/publish/portable/SysPulseMonitor.TEST.exe" \
    "$ROOT_DIR/dist/SysPulseMonitor-Portable-${VERSION}-win-x64.exe"
 
-echo "==> 3/4 Publishing ultra-lightweight Lite EXE (~2-3 MB, uses installed .NET 8 Desktop Runtime)..."
+echo "==> 3/4 Publishing Lite EXE (includes voice R2; uses installed .NET 8 Desktop Runtime)..."
 dotnet publish "$PROJ" \
   -c Release \
   -r win-x64 \

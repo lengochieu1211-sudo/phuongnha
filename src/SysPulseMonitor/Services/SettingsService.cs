@@ -83,7 +83,7 @@ public static class SettingsService
         s.JarvisVoiceRate = Math.Clamp(s.JarvisVoiceRate, -4, 4);
         s.JarvisVoiceVolume = Math.Clamp(s.JarvisVoiceVolume, 10, 100);
         s.JarvisOrbSize = Math.Clamp(s.JarvisOrbSize, 56, 96);
-        if (s.JarvisVietnameseVoiceMode is not ("windows" or "local")) s.JarvisVietnameseVoiceMode = "windows";
+        if (s.JarvisVietnameseVoiceMode is not ("windows" or "local" or "bundled")) s.JarvisVietnameseVoiceMode = "bundled";
         if (s.JarvisVoiceLanguage is not ("vi" or "en" or "auto"))
             s.JarvisVoiceLanguage = "vi";
     }

@@ -492,8 +492,8 @@ public sealed class JarvisAssistantService
             return Reply("Giao diện hiện tại: " + settings.ThemeMode + ". Có thể chọn giao diện trong Tùy chọn. Chưa đổi giao diện.",
                 "Current theme: " + settings.ThemeMode + ". Choose a theme in Settings. No theme changed.", actions: SettingsAction());
         if (ContainsAny(q, "cai giong", "goi giong", "install voice", "vietnamese voice", "speech settings", "tat tieng", "bat tieng", "mute", "unmute", "giong noi"))
-            return Reply($"Giọng Pulse hiện {(settings.JarvisVoiceEnabled ? "bật" : "tắt")}. Trong Tùy chọn > Pulse, chọn giọng Windows hoặc gói AI Việt cục bộ đã cài. Chưa thay đổi cài đặt.",
-                $"Pulse voice is currently {(settings.JarvisVoiceEnabled ? "on" : "off")}. In Settings > Pulse select Windows voice or an installed local Vietnamese pack. No setting changed.", actions: SettingsAction());
+            return Reply($"Giọng Pulse hiện {(settings.JarvisVoiceEnabled ? "bật" : "tắt")}. Trong Tùy chọn > Pulse, chọn giọng Windows, giọng Việt AI tích hợp R2 hoặc gói cũ. Chưa thay đổi cài đặt.",
+                $"Pulse voice is currently {(settings.JarvisVoiceEnabled ? "on" : "off")}. In Settings > Pulse select Windows voice, bundled Vietnamese R2, or an installed legacy pack. No setting changed.", actions: SettingsAction());
         if (ContainsAny(q, "ban phim", "keyboard", "mouse", "chuot", "diem chet", "stress test", "benchmark", "chan doan", "kiem tra may"))
             return Reply("Các phép kiểm tra nằm trong trang Kiểm tra máy. Chỉ chạy khi bạn chọn công cụ.",
                 "Tests are in PC Diagnostics. They run only after you choose the tool.", actions: new() { new(vi ? "Mở Kiểm tra máy" : "Open Diagnostics", JarvisActionType.OpenTab, 6) });
@@ -834,16 +834,16 @@ public sealed class JarvisAssistantService
         bool vi = settings.UseJarvisVietnamese;
         var sb = new StringBuilder();
         sb.AppendLine(vi ? "🖥 THÔNG SỐ PHẦN CỨNG CHÍNH (CPU-Z)" : "🖥 HARDWARE SPECIFICATIONS (CPU-Z)");
-        sb.AppendLine($"• CPU: {snap.Cpu.Name} ({snap.Cpu.PhysicalCores}C / {snap.Cpu.LogicalProcessors}T)");
-        sb.AppendLine($"• RAM: {snap.Memory.TotalGb:0.#} GB" + (snap.Memory.Modules.Count > 0 ? $" ({snap.Memory.Modules.Count}× {snap.Memory.Modules[0].MemoryType} @ {snap.Memory.Modules[0].SpeedMhz} MHz)" : ""));
+        sb.AppendLine($"• CPU: {snap.Cpu.Name}" + (snap.Cpu.PhysicalCores>0 && snap.Cpu.LogicalProcessors>0 ? $" ({snap.Cpu.PhysicalCores}C / {snap.Cpu.LogicalProcessors}T)" : " (--)"));
+        sb.AppendLine((snap.Memory.TotalGb > 0 ? $"• RAM: {snap.Memory.TotalGb:0.#} GB" : (vi ? "• RAM: chưa đọc được" : "• RAM: unavailable")) + (snap.Memory.Modules.Count > 0 ? $" ({snap.Memory.Modules.Count}× {snap.Memory.Modules[0].MemoryType} @ {snap.Memory.Modules[0].SpeedMhz} MHz)" : ""));
         foreach (var g in snap.Gpus)
             sb.AppendLine($"• GPU: {g.Name}" + (g.VramTotalMb.HasValue ? $" ({g.VramTotalMb / 1024f:0.#} GB VRAM)" : ""));
         sb.AppendLine($"• Mainboard: {snap.Motherboard.Manufacturer} {snap.Motherboard.Product} (BIOS {snap.Motherboard.BiosVersion})");
         sb.AppendLine($"• OS: {snap.Motherboard.OsName}");
 
-        string spokenVi = $"Cấu hình máy gồm vi xử lý {snap.Cpu.Name}, bộ nhớ RAM {Math.Round(snap.Memory.TotalGb)} gigabyte" +
+        string spokenVi = $"Vi xử lý {snap.Cpu.Name}. " + (snap.Memory.TotalGb>0 ? $"RAM {Math.Round(snap.Memory.TotalGb)} gigabyte" : "Chưa đọc được dung lượng RAM") +
                           (snap.PrimaryGpu != null ? $" và đồ họa {snap.PrimaryGpu.Name}." : ".");
-        string spokenEn = $"System runs on {snap.Cpu.Name} with {Math.Round(snap.Memory.TotalGb)} gigabytes of memory" +
+        string spokenEn = $"Processor {snap.Cpu.Name}. " + (snap.Memory.TotalGb>0 ? $"RAM {Math.Round(snap.Memory.TotalGb)} gigabytes" : "RAM capacity unavailable") +
                           (snap.PrimaryGpu != null ? $" and {snap.PrimaryGpu.Name} graphics." : ".");
 
         return new JarvisResponse(

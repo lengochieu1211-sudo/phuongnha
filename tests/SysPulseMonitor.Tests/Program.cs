@@ -861,5 +861,6 @@ Assert(detectedNoFan.PrimaryFanRpm==null && detectedNoFan.DescribeFanTelemetry(t
     noExposedFan.DescribeFanTelemetry(true).Contains("chưa công bố RPM") && stoppedFan.PrimaryFanRpm==0 &&
     stoppedFan.DescribeFanTelemetry(true).Contains("EmbeddedController / Fan #1: 0 RPM"),
     "Fan status distinguishes exposed-null, no exposed RPM and real zero RPM with owner");
+Assert(new AppSettings().JarvisVietnameseVoiceMode=="bundled","New settings prefer bundled Vietnamese voice");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

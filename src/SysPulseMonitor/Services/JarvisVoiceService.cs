@@ -20,6 +20,28 @@ public sealed class JarvisVoiceService : IDisposable
     private CancellationTokenSource? _oneCoreCts;
     private SoundPlayer? _oneCorePlayer;
     private readonly LocalVietnameseVoice _localVoice = new();
+    private readonly BundledVietnameseVoice _bundledVoice = new();
+    private readonly CancellationTokenSource _bundlePrepCts = new();
+    private Task? _bundlePreparation;
+    public bool BundledVoiceFilesPresent => _bundledVoice.FilesPresent;
+    public Task InstallBundledVoiceAsync(IProgress<string>? progress, CancellationToken ct)
+        => _bundledVoice.InstallAsync(progress, ct);
+
+    // Preparing files does not play any speech or alter the selected engine.
+    public void PrepareBundledVoice()
+    {
+        lock (_lock)
+        {
+            if (_disposed || _bundlePreparation != null) return;
+            var token = _bundlePrepCts.Token;
+            _bundlePreparation = Task.Run(async () =>
+            {
+                try { await _bundledVoice.InstallAsync(null,token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex) { if (!token.IsCancellationRequested) VoiceError?.Invoke("Voice R2: " + ex.Message); }
+            });
+        }
+    }
     private CancellationTokenSource? _localCts;
     private SoundPlayer? _localPlayer;
     public bool LocalVoiceFilesPresent => _localVoice.FilesPresent;
@@ -155,7 +177,7 @@ public sealed class JarvisVoiceService : IDisposable
         }
     }
 
-    public void Speak(string spokenVi, string spokenEn, bool preferVietnamese, int rate = 0, int volume = 85, bool useLocalVietnamese = false)
+    public void Speak(string spokenVi, string spokenEn, bool preferVietnamese, int rate = 0, int volume = 85, bool useLocalVietnamese = false, bool useBundledVietnamese = false)
     {
         if (!OperatingSystem.IsWindows() || _disposed) return;
 
@@ -165,6 +187,26 @@ public sealed class JarvisVoiceService : IDisposable
             StopOneCoreLocked();
             try { _synth?.SpeakAsyncCancelAll(); } catch { }
 
+            if (preferVietnamese && useBundledVietnamese)
+            {
+                if (string.IsNullOrWhiteSpace(spokenVi)) return;
+                // The pack lives in user-writable LocalAppData; never run it from an elevated UI.
+                try
+                {
+                    using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                    if (new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                    {
+                        VoiceError?.Invoke("Mở SysPulse ở quyền thường để dùng giọng AI tích hợp / Open SysPulse as a standard user for bundled voice.");
+                        _isSpeaking = false;
+                        SpeakingStateChanged?.Invoke(false);
+                        return;
+                    }
+                }
+                catch { VoiceError?.Invoke("Cannot verify standard-user voice process."); return; }
+                StartLocalVietnameseLocked(spokenVi, rate, volume, bundled: true);
+                return; // Never fall back silently.
+            }
+
             if (preferVietnamese && useLocalVietnamese)
             {
                 if (string.IsNullOrWhiteSpace(spokenVi)) return;
@@ -172,7 +214,7 @@ public sealed class JarvisVoiceService : IDisposable
                 {
                     _isSpeaking = false;
                     SpeakingStateChanged?.Invoke(false);
-                    VoiceError?.Invoke("Chưa tải giọng Việt AI cục bộ / Offline Vietnamese voice not installed.");
+                    VoiceError?.Invoke("Gói giọng Việt cũ không có; chọn giọng Việt tích hợp R2 / Legacy pack absent; select bundled R2.");
                     return;
                 }
                 StartLocalVietnameseLocked(spokenVi, rate, volume);
@@ -221,7 +263,7 @@ public sealed class JarvisVoiceService : IDisposable
         }
     }
 
-    private void StartLocalVietnameseLocked(string text, int rate, int volume)
+    private void StartLocalVietnameseLocked(string text, int rate, int volume, bool bundled = false)
     {
         var cts = new CancellationTokenSource();
         _localCts = cts;
@@ -236,7 +278,9 @@ public sealed class JarvisVoiceService : IDisposable
             {
                 Directory.CreateDirectory(dir);
                 string wav = Path.Combine(dir,"voice.wav");
-                double seconds = await _localVoice.SynthesizeAsync(text,wav,rate,volume,ct);
+                double seconds = bundled
+                    ? await _bundledVoice.SynthesizeAsync(text,wav,rate,volume,ct)
+                    : await _localVoice.SynthesizeAsync(text,wav,rate,volume,ct);
                 player = new SoundPlayer(wav);
                 player.Load();
                 lock (_lock)
@@ -529,6 +573,7 @@ public sealed class JarvisVoiceService : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            try { _bundlePrepCts.Cancel(); } catch { }
             StopLocalLocked();
             StopOneCoreLocked();
             StopListeningLocked();

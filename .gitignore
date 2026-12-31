@@ -16,3 +16,8 @@ installer/payload-install.nsh
 
 # Pinned build-time vendor release; CI verifies its Authenticode signature.
 src/SysPulseMonitor/Resources/PawnIO_setup.exe
+
+# Pinned voice R2 generated build resources
+src/SysPulseMonitor/Resources/VoicePackR2.zip
+src/SysPulseMonitor/Resources/VoicePackR2Manifest.txt
+src/SysPulseMonitor/Resources/VoicePackR2.sha256
