@@ -263,6 +263,14 @@ internal static class Program
             }
             hud.Hide();
         }
+        var remoteFixture = new HardwareSnapshot { IsAdministrator=false, SensorWorkerActive=true,
+            Cpu=new CpuInfo { Name="Read-only elevated sensor fixture", PackageTempC=58, PawnIoInstalled=true } };
+        form.UpdateSnapshot(remoteFixture);
+        Application.DoEvents();
+        var adminLabel=(Label)typeof(MainForm).GetField("_lblStatusAdmin",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        if(!adminLabel.Text.Contains("UI thường") || adminLabel.Text.Contains("Giao diện Admin"))
+            throw new Exception("Read-only worker shown incorrectly as UI Admin: "+adminLabel.Text);
+        Console.WriteLine("Worker fixture: sensor privilege and standard UI displayed independently PASS");
         form.ForceClose();
         return 0;
     }

@@ -2,7 +2,7 @@
 !include "x64.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.9"
+!define APP_VERSION "1.4.10"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
@@ -21,10 +21,6 @@ SetCompressor /SOLID lzma
 !define MUI_ICON "../src/SysPulseMonitor/Resources/app.ico"
 !define MUI_UNICON "../src/SysPulseMonitor/Resources/app.ico"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION "LaunchApp"
-!define MUI_FINISHPAGE_RUN_TEXT "Khởi chạy với quyền Admin để kiểm tra cảm biến / Launch as Admin"
-!define MUI_FINISHPAGE_RUN_NOTCHECKED
 
 ; Installer Pages
 !insertmacro MUI_PAGE_WELCOME
@@ -72,10 +68,6 @@ Function un.CheckRunning
   ${EndIf}
 FunctionEnd
 
-Function LaunchApp
-  SetOutPath "$INSTDIR"
-  ExecShell "runas" "$INSTDIR\${APP_EXE}" "" SW_SHOWNORMAL
-FunctionEnd
 
 Section "SysPulse Monitor (Core)" SecCore
   SectionIn RO

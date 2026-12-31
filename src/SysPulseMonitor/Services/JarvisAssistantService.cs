@@ -520,17 +520,17 @@ public sealed class JarvisAssistantService
 
         if (IsExactCommand(q, "chay admin", "chay quyen admin", "chay voi quyen admin", "run as administrator", "elevate"))
         {
-            return snap.IsAdministrator
+            return snap.SensorAccessElevated
                 ? new JarvisResponse(
-                    vi ? "SysPulse đang chạy với quyền Quản trị viên. Cảm biến còn phụ thuộc driver và phần cứng."
-                       : "SysPulse is running as Administrator. Sensor availability still depends on hardware and drivers.",
+                    vi ? "Quyền đọc cảm biến đã được cấp. Giao diện không cần quyền Admin; cảm biến còn phụ thuộc driver và phần cứng."
+                       : "Elevated sensor access is active. Sensor availability still depends on hardware and drivers.",
                     "Ứng dụng đã có quyền Quản trị viên đầy đủ.",
                     "Already running with full administrator privileges, sir.",
                     JarvisSeverity.Nominal,
                     new List<JarvisQuickAction> { new(vi ? "🌡 Xem cảm biến" : "🌡 All Sensors", JarvisActionType.OpenTab, 5) })
                 : new JarvisResponse(
-                    vi ? "Đang yêu cầu quyền Quản trị viên để đọc thêm cảm biến được phần cứng và driver hỗ trợ."
-                       : "Requesting Administrator access to supported sensors.",
+                    vi ? "Đang xin quyền riêng cho tiến trình đọc cảm biến. Cửa sổ Pulse vẫn chạy quyền thường."
+                       : "Requesting elevation for the sensor reader only. The UI stays standard.",
                     "Đang xin quyền quản trị viên để mở khóa đầy đủ cảm biến.",
                     "Requesting administrator elevation for full sensor telemetry, sir.",
                     JarvisSeverity.Info,
@@ -799,7 +799,7 @@ public sealed class JarvisAssistantService
             new(vi ? "🌡 Mở Tất cả cảm biến" : "🌡 All Sensors", JarvisActionType.OpenTab, 5),
             new(vi ? "🔥 Stress Test tản nhiệt" : "🔥 Thermal Stress Test", JarvisActionType.OpenTab, 6)
         };
-        if (!snap.IsAdministrator)
+        if (!snap.SensorAccessElevated)
             actions.Add(new(vi ? "🛡 Chạy quyền Admin" : "🛡 Run as Admin", JarvisActionType.ElevateAdmin));
 
         return new JarvisResponse(sb.ToString().TrimEnd(), spokenVi, spokenEn, sev, actions);

@@ -572,6 +572,32 @@ var jLangEnOnViApp = new AppSettings { Language = "vi", JarvisVoiceLanguage = "e
 var jLangAutoEn = new AppSettings { Language = "en", JarvisVoiceLanguage = "auto" };
 var jLangAutoVi = new AppSettings { Language = "vi", JarvisVoiceLanguage = "auto" };
 var jRespViOnEn = jarvis.BuildStartupGreeting(coolSnap, jLangViOnEnApp);
+var workerSnap = new HardwareSnapshot { IsAdministrator = true, Cpu = new CpuInfo { Name="Fixture CPU", PackageTempC=58, PawnIoInstalled=true },
+    Fans = new List<FanInfo> { new() { Name="Stopped fan", Rpm=0 } } };
+var wireBytes=SensorBridgeProtocol.Encode(workerSnap);
+using(var frame=new MemoryStream())
+{
+    SensorBridgeProtocol.WriteFrameAsync(frame,wireBytes,CancellationToken.None).GetAwaiter().GetResult();
+    frame.Position=0;
+    var roundtrip=SensorBridgeProtocol.Decode(SensorBridgeProtocol.ReadFrameAsync(frame,SensorBridgeProtocol.MaxFrame,CancellationToken.None).GetAwaiter().GetResult());
+    Assert(roundtrip.IsAdministrator && !roundtrip.SensorWorkerActive && roundtrip.Cpu.PackageTempC==58 && roundtrip.PrimaryFanRpm==0,
+        "Read-only sensor worker protocol roundtrip preserves real values and zero RPM");
+}
+using(var invalidFrame=new MemoryStream(new byte[]{255,255,255,127}))
+{
+    bool rejected=false;
+    try { SensorBridgeProtocol.ReadFrameAsync(invalidFrame,SensorBridgeProtocol.MaxFrame,CancellationToken.None).GetAwaiter().GetResult(); }
+    catch(InvalidDataException){rejected=true;}
+    Assert(rejected,"Sensor worker frame has strict bounded length");
+}
+using(var truncated=new MemoryStream(new byte[]{5,0,0,0,1,2}))
+{
+    bool rejected=false;
+    try { SensorBridgeProtocol.ReadFrameAsync(truncated,64,CancellationToken.None).GetAwaiter().GetResult(); }
+    catch(EndOfStreamException){rejected=true;}
+    Assert(rejected,"Truncated sensor worker frame fails closed");
+}
+Assert(new HardwareSnapshot{IsAdministrator=false, SensorWorkerActive=true}.SensorAccessElevated, "Worker privilege separate from UI Admin");
 var partialThermal = jarvis.ProcessQuery("Nhiệt độ máy", new HardwareSnapshot { Cpu=new CpuInfo { PackageTempC=58 } }, jSettingsVi, Array.Empty<ReminderItem>());
 Assert(partialThermal.Text.Contains("Chưa đủ dữ liệu") && partialThermal.Text.Contains("Quạt: chưa đọc được RPM") && !partialThermal.Text.Contains("toàn máy đang mát"), "Missing hardware readings cannot certify overall thermal health");
 var jMixedQuery = jarvis.ProcessQuery("Kiểm tra nhiệt độ CPU, quạt tản nhiệt\r\nTiếng Việt có dấu: Ắ Ề Ỹ Đ", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());

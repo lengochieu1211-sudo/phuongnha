@@ -213,6 +213,8 @@ public class HardwareSnapshot
 {
     public DateTime Timestamp { get; set; } = DateTime.Now;
     public bool IsAdministrator { get; set; }
+    public bool SensorWorkerActive { get; set; }
+    public bool SensorAccessElevated => IsAdministrator || SensorWorkerActive;
     public CpuInfo Cpu { get; set; } = new();
     public MotherboardInfo Motherboard { get; set; } = new();
     public MemoryInfo Memory { get; set; } = new();

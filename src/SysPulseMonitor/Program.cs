@@ -17,6 +17,11 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (ElevatedSensorBridge.IsWorkerCommand(args))
+        {
+            ElevatedSensorBridge.RunWorkerAsync(args).GetAwaiter().GetResult();
+            return;
+        }
         WriteStartupLog("Launch started.");
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -153,6 +158,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
 {
     private readonly AppSettings _settings;
     private readonly HardwareMonitorService _monitor;
+    private readonly ElevatedSensorBridge _sensorBridge = new();
+    private DateTime _lastCsvTimestamp = DateTime.MinValue;
     private readonly ReminderService _reminders;
     private readonly CsvLoggerService _csvLogger;
     private readonly JarvisAssistantService _jarvisBrain;
@@ -190,7 +197,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
             OnThemeChanged,
             ShowReminderNotification,
             ToggleJarvisHud,
-            () => Program.RestartAsAdministrator(ExitApplication),
+            BeginElevatedSensorAccess,
             ExitApplication);
 
         _miniLunarForm = new MiniLunarPopupForm(
@@ -397,8 +404,29 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 _mainForm.TriggerHardwareTester(action);
                 break;
             case JarvisActionType.ElevateAdmin:
-                Program.RestartAsAdministrator(ExitApplication);
+                BeginElevatedSensorAccess();
                 break;
+        }
+    }
+
+    private void BeginElevatedSensorAccess()
+    {
+        if (_exiting || _monitor.LatestSnapshot.IsAdministrator || _sensorBridge.IsRunning) return;
+        _mainForm.ShowSensorBridgePending();
+        // Close local sensor sessions before the elevated sensor reader opens its own.
+        _monitor.SuspendLocalForWorker();
+        if (!_sensorBridge.Start(_settings.RefreshIntervalMs, reason =>
+        {
+            if (_exiting) return;
+            _monitor.ResumeLocalAfterWorker();
+            SafeMainInvoke(() =>
+            {
+                if (reason == "cancelled") _trayManager.ShowBalloon("SysPulse", _settings.IsVietnamese ? "Đã hủy quyền đọc cảm biến. Giao diện vẫn chạy bình thường." : "Sensor elevation cancelled; UI remains usable.", false);
+                else if (!string.IsNullOrWhiteSpace(reason)) _trayManager.ShowBalloon("SysPulse", _settings.IsVietnamese ? "Không kết nối được tiến trình đọc cảm biến; đã trở lại chế độ thường." : "Sensor reader unavailable; standard mode restored.", true);
+            });
+        }))
+        {
+            _monitor.ResumeLocalAfterWorker();
         }
     }
 
@@ -409,11 +437,23 @@ internal sealed class SysPulseAppContext : ApplicationContext
         try
         {
             var result=await Task.Run(()=>{
-                var value=_monitor.Poll();bool wasLogging=_csvLogger.IsLogging;
-                if(wasLogging)_csvLogger.Append(value);
+                HardwareSnapshot? value;
+                if (_sensorBridge.IsRunning)
+                {
+                    var fresh = _sensorBridge.LatestFresh();
+                    value = fresh == null ? null : _monitor.AdoptWorkerSnapshot(fresh);
+                }
+                else value = _monitor.Poll();
+                bool wasLogging = _csvLogger.IsLogging;
+                if (wasLogging && value != null && value.Timestamp != _lastCsvTimestamp)
+                {
+                    _csvLogger.Append(value);
+                    _lastCsvTimestamp = value.Timestamp;
+                }
                 return (snapshot:value,csvError:wasLogging&&!_csvLogger.IsLogging?_csvLogger.LastWriteError:null);
             });
             var snap=result.snapshot;
+            if (snap == null) return; // waiting for real worker data; no stale alert/CSV sample
             if (!_exiting)
             {
                 if(result.csvError!=null)
@@ -544,6 +584,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _taskbarForm.Dispose();
         _mainForm.ForceClose();
         _mainForm.Dispose();
+        _sensorBridge.Dispose();
         _monitor.Dispose();
         _wakeCts.Dispose();
         ExitThread();

@@ -53,6 +53,7 @@ public sealed class HardwareMonitorService : IDisposable
     private readonly Queue<float> _ramLoadHistory = new(HistoryCapacity);
     private readonly Queue<float> _diskTempHistory = new(HistoryCapacity);
 
+    private bool _localSuspended;
     public HardwareSnapshot LatestSnapshot { get; private set; } = new();
 
     public HardwareMonitorService()
@@ -81,7 +82,7 @@ public sealed class HardwareMonitorService : IDisposable
             catch { _pawnIoInstalled = null; }
             try
             {
-                _computer.Open();
+                if (!_localSuspended) _computer.Open();
             }
             catch
             {
@@ -97,6 +98,54 @@ public sealed class HardwareMonitorService : IDisposable
         }
     }
 
+    internal void SuspendLocalForWorker()
+    {
+        lock (_syncLock)
+        {
+            if (_disposed || _localSuspended) return;
+            _localSuspended = true;
+            try { _computer.Close(); } catch { }
+            _minMax.Clear();
+        }
+    }
+
+    internal void ResumeLocalAfterWorker()
+    {
+        lock (_syncLock)
+        {
+            if (_disposed || !_localSuspended) return;
+            _localSuspended = false;
+            try { _computer.Open(); } catch { }
+            _minMax.Clear();
+        }
+    }
+
+    internal HardwareSnapshot AdoptWorkerSnapshot(HardwareSnapshot snapshot)
+    {
+        lock (_syncLock)
+        {
+            if (_disposed) return LatestSnapshot;
+            snapshot.SensorWorkerActive = true;
+            snapshot.IsAdministrator = _isAdmin; // reflects UI process, not sensor process
+            foreach(var sensor in snapshot.AllSensors)
+            {
+                // UI owns resettable min/max, including remote samples.
+                if (sensor.Value is float v && float.IsFinite(v))
+                {
+                    if (_minMax.TryGetValue(sensor.Identifier, out var mm))
+                        _minMax[sensor.Identifier] = (Math.Min(mm.Min, v), Math.Max(mm.Max, v));
+                    else _minMax[sensor.Identifier] = (v, v);
+                    var current = _minMax[sensor.Identifier];
+                    sensor.Min = current.Min;
+                    sensor.Max = current.Max;
+                }
+                else { sensor.Min = null; sensor.Max = null; }
+            }
+            LatestSnapshot = snapshot;
+            return snapshot;
+        }
+    }
+
     public void ResetMinMax()
     {
         lock (_syncLock)
@@ -109,7 +158,7 @@ public sealed class HardwareMonitorService : IDisposable
     {
         lock (_syncLock)
         {
-            if (_disposed) return LatestSnapshot;
+            if (_disposed || _localSuspended) return LatestSnapshot;
             if (!LatestSnapshot.Cpu.PackageTempC.HasValue && DateTime.UtcNow-_lastPawnIoCheckUtc>TimeSpan.FromSeconds(15))
             {
                 _lastPawnIoCheckUtc=DateTime.UtcNow;
@@ -1257,7 +1306,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine("============================================================");
         sb.AppendLine("  SysPulse Monitor - Hardware & Sensor Report");
         sb.AppendLine($"  Generated: {snap.Timestamp:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"  Machine:   {snap.Motherboard.ComputerName} | Admin: {snap.IsAdministrator}");
+        sb.AppendLine($"  Machine:   {snap.Motherboard.ComputerName} | UI Admin: {snap.IsAdministrator} | Sensor worker active: {snap.SensorWorkerActive}");
         sb.AppendLine("============================================================");
         sb.AppendLine();
         sb.AppendLine("[CPU]");

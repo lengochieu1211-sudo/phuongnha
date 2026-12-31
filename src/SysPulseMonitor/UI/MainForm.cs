@@ -588,7 +588,7 @@ internal sealed class MainForm : Form
         };
         _lblStatusAdmin.Click += (_, _) =>
         {
-            if (!_lastSnapshot.IsAdministrator)
+            if (!_lastSnapshot.SensorAccessElevated)
                 _onElevateAdmin();
         };
         _lblStatusInfo = new Label
@@ -1166,11 +1166,13 @@ internal sealed class MainForm : Form
 
         UpdateHeaderLunarPill();
 
-        _lblStatusAdmin.Text = snap.IsAdministrator
-            ? (vi ? "● Quyền Admin" : "● Administrator")
-            : (vi ? "▲ Quyền User — Bấm để chạy Admin" : "▲ Standard User — Click for Admin");
-        _lblStatusAdmin.ForeColor = snap.IsAdministrator ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
-        _lblStatusAdmin.Cursor = snap.IsAdministrator ? Cursors.Default : Cursors.Hand;
+        _lblStatusAdmin.Text = snap.SensorWorkerActive
+            ? (vi ? "● Cảm biến Admin · UI thường" : "● Elevated sensors · Standard UI")
+            : snap.IsAdministrator
+                ? (vi ? "● Giao diện Admin" : "● Elevated UI")
+                : (vi ? "▲ Bấm để mở quyền cảm biến" : "▲ Click for sensor access");
+        _lblStatusAdmin.ForeColor = snap.SensorAccessElevated ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
+        _lblStatusAdmin.Cursor = snap.SensorAccessElevated ? Cursors.Default : Cursors.Hand;
         _lblStatusInfo.Text = (vi
             ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
             : $"Sensors: {snap.AllSensors.Count}  |  Updated: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}");
@@ -1415,14 +1417,19 @@ internal sealed class MainForm : Form
         }
     }
 
+    internal void ShowSensorBridgePending()
+    {
+        _lblStatusAdmin.Text = _settings.IsVietnamese ? "● Đang xin quyền cảm biến…" : "● Requesting sensor access…";
+    }
+
     private static string CpuTemperatureHelp(HardwareSnapshot snap, bool vi)
     {
         if (snap.Cpu.PackageTempC.HasValue)
             return string.IsNullOrWhiteSpace(snap.Cpu.TemperatureSource) ? (vi ? "Cảm biến CPU" : "CPU sensor") : snap.Cpu.TemperatureSource;
         if (snap.Cpu.PawnIoInstalled == false)
             return vi ? "Chưa thấy PawnIO; mở hướng dẫn CPU" : "PawnIO not detected; see CPU help";
-        if (!snap.IsAdministrator)
-            return vi ? "Chưa đọc được; thử chạy Admin" : "Unavailable; try Administrator";
+        if (!snap.SensorAccessElevated)
+            return vi ? "Chưa đọc được; bấm mở quyền cảm biến" : "Unavailable; enable sensor access";
         return vi ? "Cảm biến CPU chưa trả dữ liệu" : "CPU sensor has no reading";
     }
 
