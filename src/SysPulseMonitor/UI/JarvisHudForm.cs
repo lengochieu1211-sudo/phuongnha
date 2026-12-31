@@ -251,7 +251,7 @@ internal sealed class JarvisHudForm : Form
         _bottomArea = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 118,
+            Height = 146,
             BackColor = ThemePalette.BgSidebar,
             Tag = "sidebar",
             Padding = new Padding(12, 6, 12, 10)
@@ -265,8 +265,8 @@ internal sealed class JarvisHudForm : Form
         _chipsFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 32,
-            WrapContents = false,
+            Height = 60,
+            WrapContents = true,
             AutoScroll = false,
             BackColor = Color.Transparent
         };
@@ -349,7 +349,62 @@ internal sealed class JarvisHudForm : Form
         Controls.Add(_lblTelemetryStrip);
         Controls.Add(_headerPanel);
 
+        _chatFlow.SizeChanged += (_, _) => ReflowChatCards();
         RefreshLocalizedChrome();
+    }
+
+    private int ChatCardWidth => Math.Max(100, _chatFlow.ClientSize.Width - _chatFlow.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 4);
+
+    private void ReflowChatCards()
+    {
+        if (_chatFlow == null || _chatFlow.IsDisposed) return;
+        _chatFlow.SuspendLayout();
+        try
+        {
+            foreach (Control item in _chatFlow.Controls)
+                if (item is Panel panel) LayoutChatCard(panel, ChatCardWidth);
+        }
+        finally { _chatFlow.ResumeLayout(true); }
+    }
+
+    private static void LayoutChatCard(Panel card, int width)
+    {
+        card.SuspendLayout();
+        try
+        {
+            card.Width = width;
+            if (card.Tag is string tag && tag == "user-row")
+            {
+                var bubble = (Panel)card.Controls[0];
+                var label = (Label)bubble.Controls[0];
+                int maxWidth = Math.Max(60, width - 32);
+                label.MaximumSize = new Size(Math.Max(20, maxWidth - bubble.Padding.Horizontal), 0);
+                label.AutoSize = true;
+                label.Location = new Point(bubble.Padding.Left, bubble.Padding.Top);
+                bubble.Size = new Size(Math.Min(maxWidth, label.PreferredWidth + bubble.Padding.Horizontal), label.Height + bubble.Padding.Vertical);
+                bubble.Location = new Point(width - bubble.Width, 0);
+                card.Height = bubble.Height;
+            }
+            else if (card.Controls.Count > 0 && card.Controls[0] is FlowLayoutPanel stack)
+            {
+                int innerWidth = Math.Max(40, width - card.Padding.Horizontal);
+                stack.MaximumSize = new Size(innerWidth, 0);
+                stack.Width = innerWidth;
+                foreach (Control child in stack.Controls)
+                {
+                    child.MaximumSize = new Size(innerWidth - child.Margin.Horizontal, 0);
+                    if (child is FlowLayoutPanel actions)
+                    {
+                        actions.Width = innerWidth;
+                        actions.PerformLayout();
+                    }
+                }
+                stack.Location = new Point(card.Padding.Left, card.Padding.Top);
+                stack.PerformLayout();
+                card.Height = stack.GetPreferredSize(new Size(innerWidth, 0)).Height + card.Padding.Vertical;
+            }
+        }
+        finally { card.ResumeLayout(true); }
     }
 
     public void RefreshLocalizedChrome()
@@ -475,13 +530,15 @@ internal sealed class JarvisHudForm : Form
             var b = new Button
             {
                 Text = label,
-                AutoSize = true,
-                Height = 24,
+                AutoSize = false,
+                Width = 76,
+                Height = 26,
                 Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
                 Padding = new Padding(4, 0, 4, 0),
                 Margin = new Padding(0, 2, 5, 2),
                 Cursor = Cursors.Hand
             };
+            b.Width = Math.Max(72, TextRenderer.MeasureText(label, b.Font).Width + b.Padding.Horizontal + 12);
             ThemePalette.StyleNeutralButton(b, accentText: true);
             string qCopy = query;
             b.Click += (_, _) => SubmitUserQuery(qCopy);
@@ -636,22 +693,22 @@ internal sealed class JarvisHudForm : Form
     private void AppendUserMessage(string text)
     {
         TrimOldMessages();
-        int cardW = Math.Max(260, _chatFlow.ClientSize.Width - 36);
+        int cardW = ChatCardWidth;
         var wrap = new Panel
         {
             Width = cardW,
-            AutoSize = true,
+            AutoSize = false,
+            Tag = "user-row",
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 8)
         };
         var bubble = new Panel
         {
-            AutoSize = true,
-            MaximumSize = new Size(cardW - 36, 0),
+            AutoSize = false,
             BackColor = ThemePalette.AccentPrimaryBg,
             Tag = "user-bubble",
             Padding = new Padding(10, 7, 10, 7),
-            Dock = DockStyle.Right
+            Dock = DockStyle.None
         };
         var lbl = new Label
         {
@@ -664,14 +721,16 @@ internal sealed class JarvisHudForm : Form
         };
         bubble.Controls.Add(lbl);
         wrap.Controls.Add(bubble);
+        LayoutChatCard(wrap, cardW);
         _chatFlow.Controls.Add(wrap);
+        ReflowChatCards();
         ScrollChatToBottom();
     }
 
     private void AppendJarvisMessage(JarvisResponse resp)
     {
         TrimOldMessages();
-        int cardW = Math.Max(260, _chatFlow.ClientSize.Width - 36);
+        int cardW = ChatCardWidth;
         Color accent = resp.Severity switch
         {
             JarvisSeverity.Critical => ThemePalette.AccentRose,
@@ -683,7 +742,7 @@ internal sealed class JarvisHudForm : Form
         var card = new Panel
         {
             Width = cardW,
-            AutoSize = true,
+            AutoSize = false,
             BackColor = ThemePalette.BgCard,
             Tag = "card",
             Padding = new Padding(12, 8, 10, 8),
@@ -707,8 +766,10 @@ internal sealed class JarvisHudForm : Form
 
         var stack = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.None,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Width = cardW - 22,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = Color.Transparent,
@@ -748,6 +809,7 @@ internal sealed class JarvisHudForm : Form
             var actFlow = new FlowLayoutPanel
             {
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = true,
                 MaximumSize = new Size(cardW - 26, 0),
                 BackColor = Color.Transparent,
@@ -780,7 +842,9 @@ internal sealed class JarvisHudForm : Form
         }
 
         card.Controls.Add(stack);
+        LayoutChatCard(card, cardW);
         _chatFlow.Controls.Add(card);
+        ReflowChatCards();
         ScrollChatToBottom();
     }
 

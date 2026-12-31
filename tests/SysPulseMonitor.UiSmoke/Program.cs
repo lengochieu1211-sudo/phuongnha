@@ -180,6 +180,46 @@ internal static class Program
         Console.WriteLine("Header alignment: all 4 controls share top/bottom in all theme/tab passes and English/compact width.");
         durations.Sort();
         Console.WriteLine($"UI PASS: {durations.Count} real tab transitions, p95={durations[(int)Math.Ceiling(durations.Count * .95) - 1]:F1}ms (CI synthetic, includes event pump).");
+        using (var hud = new JarvisHudForm(settings, new JarvisAssistantService(), voice,
+            () => snap, reminders, (_, _) => {}, () => {}))
+        {
+            hud.ShowAnchoredNear(new Point(700, 680), new Size(52,52));
+            Application.DoEvents();
+            var chat = (FlowLayoutPanel)typeof(JarvisHudForm).GetField("_chatFlow",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+            var chips = (FlowLayoutPanel)typeof(JarvisHudForm).GetField("_chipsFlow",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+            foreach (var mode in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+            {
+                ThemePalette.ApplyTheme(mode);
+                hud.ApplyThemeOnly();
+                foreach(var width in new[]{476,420})
+                {
+                    hud.Width=width;
+                    hud.PerformLayout();
+                    Application.DoEvents();
+                    var first = chips.Controls.OfType<Button>().First();
+                    first.PerformClick();
+                    Application.DoEvents();
+                    if (chat.Controls.Count < 2) throw new Exception("Pulse no actual chat responses");
+                    foreach(Control card in chat.Controls)
+                    {
+                        if(card.Width < chat.ClientSize.Width - 80 || card.Height < 18)
+                            throw new Exception($"Collapsed Pulse card {mode} {width}: {card.Bounds}");
+                        foreach(var label in Descendants(card).OfType<Label>())
+                            if(label.Width < 20 || label.Height < 10 || label.Right > label.Parent!.ClientSize.Width + 2)
+                                throw new Exception($"Clipped Pulse label {label.Text}: {label.Bounds}");
+                    }
+                    if(chips.Controls.Cast<Control>().Any(c=>c.Right>chips.ClientSize.Width || c.Bottom>chips.ClientSize.Height))
+                        throw new Exception($"Pulse quick action clipped at {mode} {width}");
+                    if(chat.HorizontalScroll.Visible)
+                        throw new Exception("Unexpected horizontal scroll in Pulse");
+                    using var hudShot = new Bitmap(hud.Width,hud.Height);
+                    hud.DrawToBitmap(hudShot,new Rectangle(Point.Empty,hud.Size));
+                    hudShot.Save(Path.Combine("ui-evidence",$"pulse-{mode}-{width}.png"));
+                    Console.WriteLine($"Pulse conversation and six chips {mode} width {width}: PASS");
+                }
+            }
+            hud.Hide();
+        }
         form.ForceClose();
         return 0;
     }

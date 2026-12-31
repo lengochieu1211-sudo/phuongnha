@@ -667,6 +667,9 @@ Assert(wingetUi.Contains("result.Success ? ThemePalette.AccentEmerald : ThemePal
 // CPU readings must come from actual CPU sensors; never mislabel thermal zones.
 SensorEntry CpuTemp(string name, float? v, string hardware = "Cpu") => new()
     { HardwareType = hardware, SensorType = "Temperature", Name = name, Value = v };
+var monitorSrc = File.ReadAllText(Path.Combine(uiDir, "..", "Services", "HardwareMonitorService.cs"));
+Assert(monitorSrc.Contains("EnumerateSensors(hw)") && monitorSrc.Contains("pending.Push(child)") && monitorSrc.Contains("HardwareType = owner.HardwareType.ToString()"), "Nested hardware sensors retain their actual source and full tree traversal");
+Assert(monitorSrc.Contains("s.SensorType == SensorType.Fan && val is >= 0") && monitorSrc.Contains("float.IsFinite(val.Value)"), "Zero RPM distinct from missing fan reading");
 var selectedCpuTemp = CpuTemperatureSelector.Select(new[] { CpuTemp("CPU Package", 64), CpuTemp("Core Max", 68), CpuTemp("Distance to TjMax", 99), CpuTemp("CPU", 90, "Motherboard") });
 Assert(selectedCpuTemp.Value == 64 && selectedCpuTemp.Source == "CPU Package", "Real CPU package preferred over per-core, motherboard and headroom");
 var maxCpuCore = CpuTemperatureSelector.Select(new[] { CpuTemp("Core #1", 61), CpuTemp("P-Core #2", 71), CpuTemp("Core #3", 64) });

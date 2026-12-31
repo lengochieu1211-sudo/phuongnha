@@ -230,6 +230,26 @@ public sealed class HardwareMonitorService : IDisposable
         }
     }
 
+    private static IEnumerable<(IHardware Owner, ISensor Sensor)> EnumerateSensors(IHardware root)
+    {
+        var pending = new Stack<IHardware>();
+        var seenNodes = new HashSet<IHardware>(ReferenceEqualityComparer.Instance);
+        var seenSensors = new HashSet<string>(StringComparer.Ordinal);
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (!seenNodes.Add(node)) continue;
+            ISensor[] sensors;
+            IHardware[] children;
+            try { sensors = node.Sensors; } catch { sensors = Array.Empty<ISensor>(); }
+            try { children = node.SubHardware; } catch { children = Array.Empty<IHardware>(); }
+            foreach (var sensor in sensors)
+                if (seenSensors.Add(sensor.Identifier.ToString())) yield return (node, sensor);
+            foreach (var child in children) pending.Push(child);
+        }
+    }
+
     private void ProcessHardwareNode(
         IHardware hw,
         HardwareSnapshot snap,
@@ -244,12 +264,13 @@ public sealed class HardwareMonitorService : IDisposable
         ref string activeNic,
         ref float maxNicRate)
     {
-        var allSensors = new List<ISensor>(hw.Sensors);
-        foreach (var sub in hw.SubHardware)
-            allSensors.AddRange(sub.Sensors);
+        var ownedSensors = EnumerateSensors(hw).ToList();
+        var allSensors = ownedSensors.Select(x => x.Sensor).ToList();
 
-        foreach (var s in allSensors)
+        foreach (var owned in ownedSensors)
         {
+            var s = owned.Sensor;
+            var owner = owned.Owner;
             string id = s.Identifier.ToString();
             float? val = s.Value;
             float? min = s.Min;
@@ -273,8 +294,8 @@ public sealed class HardwareMonitorService : IDisposable
 
             var entry = new SensorEntry
             {
-                HardwareName = hw.Name,
-                HardwareType = hw.HardwareType.ToString(),
+                HardwareName = owner.Name,
+                HardwareType = owner.HardwareType.ToString(),
                 SensorType = s.SensorType.ToString(),
                 Name = s.Name,
                 Identifier = id,
@@ -285,14 +306,11 @@ public sealed class HardwareMonitorService : IDisposable
             };
             snap.AllSensors.Add(entry);
 
-            if (hw.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO or HardwareType.Cooler or HardwareType.EmbeddedController)
-            {
+            if (owner.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO or HardwareType.Cooler or HardwareType.EmbeddedController)
                 snap.Motherboard.BoardSensors.Add(entry);
-                if (s.SensorType == SensorType.Fan && val is > 0 && float.IsFinite(val.Value))
-                {
-                    snap.Fans.Add(new FanInfo { Source = hw.Name, Name = s.Name, Rpm = val.Value });
-                }
-            }
+            // Valid zero RPM is a stopped fan, not an unavailable reading.
+            if (s.SensorType == SensorType.Fan && val is >= 0 && float.IsFinite(val.Value))
+                snap.Fans.Add(new FanInfo { Source = owner.Name, Name = s.Name, Rpm = val.Value });
         }
 
         switch (hw.HardwareType)
@@ -412,11 +430,8 @@ public sealed class HardwareMonitorService : IDisposable
                             if (!gpu.PowerW.HasValue || n.Contains("Package", StringComparison.OrdinalIgnoreCase)) gpu.PowerW = v;
                             break;
                         case SensorType.Fan:
-                            if (v > 0 && float.IsFinite(v))
-                            {
-                                gpu.FanRpm = v;
-                                snap.Fans.Add(new FanInfo { Source = hw.Name, Name = n, Rpm = v });
-                            }
+                            if (v >= 0 && float.IsFinite(v))
+                                gpu.FanRpm = Math.Max(gpu.FanRpm ?? 0, v);
                             break;
                         case SensorType.Control:
                             if (n.Contains("Fan", StringComparison.OrdinalIgnoreCase)) gpu.FanPercent = v;
