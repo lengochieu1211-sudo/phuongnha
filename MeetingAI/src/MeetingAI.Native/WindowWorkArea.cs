@@ -67,6 +67,32 @@ internal static class WindowWorkArea
         var w=System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
         return rect.Left>=w.Left-8&&rect.Top>=w.Top-8&&rect.Right<=w.Right+8&&rect.Bottom<=w.Bottom+8;
     }
+#if MEETINGAI_NATIVE_CI
+    internal static bool NativeTitleBarDraggable(Window window)
+    {
+        IntPtr hwnd=new WindowInteropHelper(window).Handle;
+        if(hwnd==IntPtr.Zero||!GetWindowRect(hwnd,out var r))return false;
+        double scale=VisualTreeHelper.GetDpi(window).DpiScaleY;
+        int x=r.Left+(r.Right-r.Left)/2,y=r.Top+(int)Math.Round(18*scale);
+        long packed=(ushort)x|((long)(ushort)y<<16);
+        // WM_NCHITTEST: HTCAPTION is the real native drag hit result.
+        return SendMessage(hwnd,0x0084,IntPtr.Zero,new IntPtr(packed)).ToInt64()==2;
+    }
+    internal static bool CaptureFullFrame(Window window,string path)
+    {
+        IntPtr hwnd=new WindowInteropHelper(window).Handle;
+        if(hwnd==IntPtr.Zero||!GetWindowRect(hwnd,out var r)||r.Right<=r.Left||r.Bottom<=r.Top)return false;
+        using var image=new System.Drawing.Bitmap(r.Right-r.Left,r.Bottom-r.Top);
+        using var graphics=System.Drawing.Graphics.FromImage(image);
+        var dc=graphics.GetHdc();bool ok;
+        try{ok=PrintWindow(hwnd,dc,2);}
+        finally{graphics.ReleaseHdc(dc);}
+        if(!ok)return false;
+        image.Save(path,System.Drawing.Imaging.ImageFormat.Png);return true;
+    }
+    [DllImport("user32.dll")]private static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll")]private static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
+#endif
     [StructLayout(LayoutKind.Sequential)]private struct NativeRect{public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll")]private static extern bool GetWindowRect(IntPtr hwnd,out NativeRect rect);
     [DllImport("user32.dll")]private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);

@@ -55,7 +55,10 @@ internal static class NativeSmoke
             Check(window.WindowState==WindowState.Maximized,"Maximize failed");
             window.WindowState=WindowState.Normal;await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
             Check(WindowWorkArea.FitsMonitor(window),"Restored window title bar off-screen");
-            checks.Add("Real maximize and restore preserve visible title bar");
+            Check(WindowWorkArea.NativeTitleBarDraggable(window),"Windows caption is not a draggable hit target");
+            if(WindowWorkArea.CaptureFullFrame(window,Path.Combine(dir,"15-native-full-window-frame.png")))
+                checks.Add("Actual full HWND frame capture includes system title bar");
+            checks.Add("Real maximize and restore preserve visible and draggable title bar");
             await Capture(window,Path.Combine(dir,"01-native-home.png"));
             Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Old-style studio must be default, ready; no auto-record");
             checks.Add("Separate recording room, explicit Record; no auto-record");
