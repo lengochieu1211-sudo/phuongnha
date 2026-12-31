@@ -679,5 +679,7 @@ Assert(mainFormSrc.Contains("ReferenceEquals(_renderedSnapshots[index], _lastSna
     && mainFormSrc.Contains("Rows.AddRange(newRows)"), "Tab switch reuses existing samples and defers grid updates");
 Assert(themeSrc.Contains("ResolveOpaqueSurface") && themeSrc.Contains("MaxBackdropCache"), "Opaque theme parent and bounded multiple-size backdrop cache");
 
+Assert(themeSrc.Contains("g.Clear(ThemePalette.ResolveOpaqueSurface(Parent))")
+    && setSrc.Contains("ApplyOpaqueFormSurface"), "Navigation uses opaque themed pixels; Settings interior avoids cascading transparent paints");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

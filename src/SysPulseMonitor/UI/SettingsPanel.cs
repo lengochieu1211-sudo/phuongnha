@@ -84,7 +84,6 @@ internal sealed class SettingsPanel : Panel
             {
                 AdjustCardWidths();
                 SyncJarvisLanguageSelector();
-                Invalidate();
             }
         };
         RebuildUi();
@@ -148,6 +147,7 @@ internal sealed class SettingsPanel : Panel
         flow.Controls.Add(BuildTrayCard(vi));
         flow.Controls.Add(BuildRemindersCard(vi));
         flow.Controls.Add(BuildBackupCard(vi));
+        foreach (Control card in flow.Controls) ApplyOpaqueFormSurface(card);
 
         _flow = flow;
         Controls.Add(flow);
@@ -840,6 +840,28 @@ internal sealed class SettingsPanel : Panel
     {
         SettingsService.Save(_settings);
         _onChanged();
+    }
+
+    // Forms contain many native child controls. Transparent label/layout trees
+    // repaint every ancestor card for each child; keep the rounded outer card,
+    // but use the current opaque card fill for form interiors.
+    private static void ApplyOpaqueFormSurface(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            if (child is Panel or Label or CheckBox)
+                child.BackColor = ThemePalette.BgCard;
+            ApplyOpaqueFormSurface(child);
+        }
+    }
+
+    public void ApplyThemeInPlace()
+    {
+        if (_flow == null || _flow.IsDisposed) return;
+        foreach (Control card in _flow.Controls)
+            ApplyOpaqueFormSurface(card);
+        SyncThemeSelector();
+        SyncJarvisLanguageSelector();
     }
 
     private static Panel CreateCard(string title)

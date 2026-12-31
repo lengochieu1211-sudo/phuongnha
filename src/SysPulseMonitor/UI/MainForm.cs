@@ -134,7 +134,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.3.7 TEST";
+        Text = "SysPulse Monitor 1.3.8 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -354,7 +354,7 @@ internal sealed class MainForm : Form
             UpdateHeaderLunarPill();
             UpdateQuickToggleButtons();
             UpdateCsvButtonState();
-            _settingsPanel.SyncThemeSelector();
+            _settingsPanel.ApplyThemeInPlace();
             _diagnosticsPanel.ApplyThemeInPlace();
             _softwarePanel.ApplyThemeInPlace();
             _lunarPanel.ApplyThemeInPlace();

@@ -34,6 +34,7 @@ internal static class Program
         var durations = new List<double>();
         foreach (var mode in new[] { AppThemeMode.Dark, AppThemeMode.Light, AppThemeMode.LiquidGlass, AppThemeMode.LiquidGlassDark, AppThemeMode.Light })
         {
+            settings.ThemeMode = mode;
             ThemePalette.ApplyTheme(mode);
             form.ApplyCurrentTheme();
             Application.DoEvents();
@@ -48,6 +49,14 @@ internal static class Program
                     throw new Exception("Incorrect visible page " + i);
                 if (ThemePalette.IsLightMode)
                 {
+                    foreach (var nav in Descendants(form).OfType<NavItemControl>())
+                    {
+                        using var navBitmap = new Bitmap(nav.Width, nav.Height);
+                        nav.DrawToBitmap(navBitmap, new Rectangle(Point.Empty, nav.Size));
+                        var pixel = navBitmap.GetPixel(nav.Width - 4, nav.Height / 2);
+                        if ((pixel.R + pixel.G + pixel.B) / 3 < 170)
+                            throw new Exception("Dark rendered navigation background in Light mode");
+                    }
                     foreach (var control in Descendants(pages[i]).Where(c => c.Visible))
                     {
                         if (control is DataGridView grid && grid.BackgroundColor != ThemePalette.BgCard)
@@ -71,6 +80,7 @@ internal static class Program
         int before = ThemePalette.BackdropBuildCount;
         for (int i = 0; i < 8; i++) { ThemePalette.DrawLiquidBackdrop(g, first); ThemePalette.DrawLiquidBackdrop(g, second); }
         if (ThemePalette.BackdropBuildCount != before) throw new Exception("Backdrop cache rebuilt warm sizes");
+        settings.ThemeMode = AppThemeMode.Light;
         ThemePalette.ApplyTheme(AppThemeMode.Light);
         form.ApplyCurrentTheme();
         switchTab.Invoke(form, new object[] { 0 });
@@ -79,6 +89,20 @@ internal static class Program
         using var screenshot = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(screenshot, new Rectangle(Point.Empty, form.Size));
         screenshot.Save(Path.Combine("ui-evidence", "light-overview-synthetic.png"));
+        // Settings used to take 1-2 seconds even warm. Measure a separate warm
+        // cycle after all native controls are instantiated, without screenshots.
+        var settingsTimes = new List<double>();
+        for (int i = 0; i < 5; i++)
+        {
+            switchTab.Invoke(form, new object[] { 0 });
+            Application.DoEvents();
+            var sw = Stopwatch.StartNew();
+            switchTab.Invoke(form, new object[] { 9 });
+            Application.DoEvents();
+            sw.Stop();
+            settingsTimes.Add(sw.Elapsed.TotalMilliseconds);
+        }
+        Console.WriteLine($"Settings warm median: {settingsTimes.OrderBy(x => x).ElementAt(2):F1}ms; samples={string.Join(", ", settingsTimes.Select(x => x.ToString("F1")))}");
         durations.Sort();
         Console.WriteLine($"UI PASS: {durations.Count} real tab transitions, p95={durations[(int)Math.Ceiling(durations.Count * .95) - 1]:F1}ms (CI synthetic, includes event pump).");
         form.ForceClose();

@@ -795,7 +795,8 @@ internal static class ThemePalette
         {
             if (panel.Width < 4 || panel.Height < 4) return;
             Color parentBg = ResolveOpaqueSurface(panel.Parent);
-            e.Graphics.Clear(parentBg);
+            using var parentBrush = new SolidBrush(parentBg);
+            e.Graphics.FillRectangle(parentBrush, e.ClipRectangle);
             DrawGlassCard(e.Graphics, new Rectangle(0, 0, panel.Width, panel.Height), radius);
         };
     }
@@ -831,7 +832,7 @@ internal sealed class NavItemControl : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Parent?.BackColor ?? ThemePalette.BgSidebar);
+        g.Clear(ThemePalette.ResolveOpaqueSurface(Parent));
 
         if (IsActive || _hovered)
         {
