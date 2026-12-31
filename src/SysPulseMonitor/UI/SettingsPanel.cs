@@ -911,9 +911,11 @@ internal sealed class SettingsPanel : Panel
                     if (confirmed != DialogResult.Yes) return;
                     bundle.Settings.StartWithWindows = _settings.StartWithWindows;
                     bundle.Settings.StartMinimized = _settings.StartMinimized;
-                    CopySettings(bundle.Settings, _settings);
-                    SettingsService.Save(_settings);
-                    _reminders.ReplaceAll(bundle.Reminders);
+                    var previous = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(_settings))!;
+                    string recovery=Path.Combine(SettingsService.SettingsDirectory,"Recovery","BeforeRestore-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".json");
+                    SettingsService.ExportBackup(recovery,previous,_reminders.Items);
+                    RestoreTransaction.Apply(previous,bundle.Settings,bundle.Reminders,SettingsService.SaveChecked,_reminders.ReplaceAll);
+                    CopySettings(bundle.Settings,_settings);
                     _onBackupRestored();
                     bool restoredVi = _settings.IsVietnamese;
                     MessageBox.Show(this,

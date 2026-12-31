@@ -19,10 +19,49 @@ public sealed class OrderedSettingsWriter
             _last = sequence;
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            string temp = path + ".tmp";
-            File.WriteAllText(temp, json);
-            File.Move(temp, path, overwrite: true);
+            AtomicJsonFile.Write(path,json);
             return true;
+        }
+    }
+}
+
+public static class AtomicJsonFile
+{
+    public static void Write(string path,string json)
+    {
+        var full=Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var temp=full+".tmp-"+Guid.NewGuid().ToString("N");
+        try
+        {
+            using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var writer=new StreamWriter(stream,new System.Text.UTF8Encoding(false),leaveOpen:true))
+            {writer.Write(json);writer.Flush();stream.Flush(true);}
+            File.Move(temp,full,overwrite:true);
+        }
+        finally{try{if(File.Exists(temp))File.Delete(temp);}catch{}}
+    }
+    public static string PreserveCorrupt(string path)
+    {
+        var backup=path+".corrupt-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".bak";
+        File.Copy(path,backup,overwrite:false);
+        return backup;
+    }
+}
+public static class RestoreTransaction
+{
+    // Settings and reminders are separate files. Preserve a pre-restore recovery copy
+    // at the caller; restore settings if the atomic reminder commit fails.
+    public static void Apply(AppSettings oldSettings,AppSettings nextSettings,IEnumerable<ReminderItem> nextReminders,
+        Action<AppSettings> writeSettings,Action<IEnumerable<ReminderItem>> writeReminders)
+    {
+        writeSettings(nextSettings);
+        try{writeReminders(nextReminders);}
+        catch(Exception original)
+        {
+            try{writeSettings(oldSettings);}
+            catch(Exception rollback){throw new IOException("Restore failed and settings rollback failed; use the pre-restore recovery backup.",new AggregateException(original,rollback));}
+            throw new IOException("Restore failed; previous settings retained.",original);
         }
     }
 }
@@ -72,8 +111,13 @@ public static class BackupValidator
             throw new InvalidDataException("Incomplete backup / File sao lưu thiếu dữ liệu.");
         var bundle = JsonSerializer.Deserialize<BackupBundle>(json, options)
             ?? throw new InvalidDataException("Invalid backup / File sao lưu không hợp lệ.");
+        ValidateReminders(bundle.Reminders);
+        return bundle;
+    }
+    public static void ValidateReminders(IEnumerable<ReminderItem> reminders)
+    {
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in bundle.Reminders)
+        foreach (var item in reminders)
         {
             if (item is null || string.IsNullOrWhiteSpace(item.Id) || !ids.Add(item.Id)
                 || !Enum.IsDefined(item.ScheduleType) || item.Hour is < 0 or > 23
@@ -81,6 +125,5 @@ public static class BackupValidator
                 || item.Month is < 1 or > 12 || item.Year is < 1 or > 9999)
                 throw new InvalidDataException("Invalid reminder / Nhắc nhở không hợp lệ hoặc trùng mã.");
         }
-        return bundle;
     }
 }

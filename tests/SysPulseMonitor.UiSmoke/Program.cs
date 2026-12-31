@@ -19,10 +19,15 @@ internal static class Program
         using var logger = new CsvLoggerService();
         using var voice = new JarvisVoiceService();
         var reminders = new ReminderService(Path.Combine(Path.GetTempPath(), "syspulse-smoke-" + Guid.NewGuid() + ".json"));
-        using var form = new MainForm(settings, monitor, reminders, logger, voice, () => {}, () => {}, _ => {}, () => {}, () => {}, () => {});
+        int pulseOpens=0;
+        using var form = new MainForm(settings, monitor, reminders, logger, voice, () => {}, () => {}, _ => {}, () => pulseOpens++, () => {}, () => {});
         form.Show();
         Application.DoEvents();
         form.Size = new Size(1200, 750);
+        var pulseButton=Descendants(form).OfType<Button>().First(b=>b.Text.Contains("Pulse"));
+        pulseButton.PerformClick();Application.DoEvents();
+        if(pulseOpens!=1)throw new Exception("Pulse button click did not invoke its action");
+        Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var snap = new HardwareSnapshot { IsAdministrator = true, Cpu = new CpuInfo

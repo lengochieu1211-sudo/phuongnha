@@ -713,5 +713,33 @@ int calls=0;
 var lost=await DiagnosticsService.RunCpuStressAsync(1,5,()=> ++calls==1?(55f,3000f,20f):(null,null,null),90,null,CancellationToken.None);
 Assert(lost.SensorUnavailable && !lost.Completed,"CPU test stops when sensor disappears");
 using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();var result=await DiagnosticsService.RunCpuStressAsync(1,5,()=> (55f,3000f,20f),90,null,cancelled.Token);Assert(result.Cancelled&&!result.Completed,"CPU test cancelled before start not marked complete");}
+string auditDir=Path.Combine(Path.GetTempPath(),"syspulse-persistence-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(auditDir);
+try
+{
+    string corrupt=Path.Combine(auditDir,"reminders-corrupt.json");
+    File.WriteAllText(corrupt,"{truncated");
+    var recovering=new ReminderService(corrupt); recovering.Load();
+    Assert(recovering.Items.Count==0 && recovering.LoadWarning!=null && File.ReadAllText(corrupt)=="{truncated" &&
+        Directory.GetFiles(auditDir,"*.bak").Any(b=>File.ReadAllText(b)=="{truncated"),"Corrupt reminder source preserved and not overwritten on startup");
+    string target=Path.Combine(auditDir,"reminders.json");
+    var durable=new ReminderService(target);durable.ReplaceAll(new[]{new ReminderItem{Id="old",Title="Original"}});
+    var detached=durable.Items.First();detached.Title="Uncommitted";
+    Assert(durable.Items.First().Title=="Original","Reminder item read is a detached copy");
+    File.Move(target,target+".saved");Directory.CreateDirectory(target);
+    bool writeFailed=false;
+    try{durable.AddOrUpdate(new ReminderItem{Id="new",Title="Should not commit"});}catch{writeFailed=true;}
+    Assert(writeFailed && durable.Items.Count==1 && durable.Items[0].Title=="Original" && durable.LastPersistenceError!=null
+        && File.ReadAllText(target+".saved").Contains("Original") && Directory.GetFiles(auditDir,"*.tmp-*").Length==0,
+        "Reminder write failure retains prior state and removes temp file");
+    var old=AppSettings.CreateDefault();old.Language="vi";var next=AppSettings.CreateDefault();next.Language="en";
+    string savedLang=old.Language;bool rollback=false;
+    try{RestoreTransaction.Apply(old,next,Array.Empty<ReminderItem>(),cfg=>savedLang=cfg.Language,_=>throw new IOException("Injected reminder write error"));}catch(IOException){rollback=true;}
+    Assert(rollback && savedLang=="vi","Backup restore rolls back settings on reminder commit failure");
+    using var failLogger=new CsvLoggerService(); bool csvFail=false;
+    try{failLogger.Start(target);}catch{csvFail=true;}
+    Assert(csvFail && !failLogger.IsLogging && failLogger.CurrentFilePath==null,"CSV start failure never reports active recording");
+}
+finally{Directory.Delete(auditDir,true);}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

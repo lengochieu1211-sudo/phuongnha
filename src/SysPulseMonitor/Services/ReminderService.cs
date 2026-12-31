@@ -14,6 +14,9 @@ public sealed class ReminderService
     private readonly object _lock = new();
     private readonly string _remindersPath;
     private List<ReminderItem> _items = new();
+    private bool _writeBlocked;
+    public string? LastPersistenceError { get; private set; }
+    public string? LoadWarning { get; private set; }
     private DateTime _lastTempAlertUtc = DateTime.MinValue;
     private DateTime _lastDiskAlertUtc = DateTime.MinValue;
     private DateTime _lastLowBatAlertUtc = DateTime.MinValue;
@@ -31,7 +34,7 @@ public sealed class ReminderService
     {
         get
         {
-            lock (_lock) return _items.ToList();
+            lock (_lock) return _items.Select(r=>r.Copy()).ToList();
         }
     }
 
@@ -39,19 +42,33 @@ public sealed class ReminderService
     {
         lock (_lock)
         {
+            _writeBlocked=false; LoadWarning=null; LastPersistenceError=null;
             try
             {
                 if (File.Exists(_remindersPath))
                 {
                     var loaded = JsonSerializer.Deserialize<List<ReminderItem>>(File.ReadAllText(_remindersPath), JsonOptions);
-                    if (loaded != null)
-                    {
-                        _items = loaded;
-                        return;
-                    }
+                    if (loaded == null) throw new InvalidDataException("Reminder file is empty");
+                    BackupValidator.ValidateReminders(loaded);
+                    _items=loaded;
+                    return;
                 }
             }
-            catch { }
+            catch(Exception ex)
+            {
+                _items=new();
+                try
+                {
+                    var preserved=AtomicJsonFile.PreserveCorrupt(_remindersPath);
+                    LoadWarning="Không đọc được nhắc nhở / Reminder file invalid; preserved: "+preserved;
+                }
+                catch
+                {
+                    _writeBlocked=true;
+                    LoadWarning="Không đọc được nhắc nhở; khóa ghi để bảo toàn file / Reminder writes blocked: "+ex.Message;
+                }
+                return; // Never replace a corrupt source with default reminders on startup.
+            }
 
             _items = new List<ReminderItem>
             {
@@ -89,56 +106,48 @@ public sealed class ReminderService
 
     public void ReplaceAll(IEnumerable<ReminderItem> newItems)
     {
-        lock (_lock)
-        {
-            _items = newItems.ToList();
-            SaveLocked();
-        }
+        lock(_lock) CommitLocked(newItems.Select(r=>r.Copy()).ToList());
     }
-
-    private void SaveLocked()
+    private void CommitLocked(List<ReminderItem> next)
     {
         try
         {
-            string? dir = Path.GetDirectoryName(_remindersPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string tmpPath = _remindersPath + ".tmp";
-            File.WriteAllText(tmpPath, JsonSerializer.Serialize(_items, JsonOptions));
-            File.Move(tmpPath, _remindersPath, overwrite: true);
+            if(_writeBlocked)throw new IOException("Reminder writes blocked; preserve original file first.");
+            BackupValidator.ValidateReminders(next);
+            AtomicJsonFile.Write(_remindersPath,JsonSerializer.Serialize(next,JsonOptions));
+            _items=next; LastPersistenceError=null;
         }
-        catch { }
+        catch(Exception ex){LastPersistenceError=ex.Message;throw;}
     }
-
+    private void SaveLocked()
+    {
+        // Automatic schedule state remains in memory if disk unavailable; caller
+        // can disclose the write failure rather than claim durable reminders.
+        try { CommitLocked(_items); } catch { }
+    }
     public void AddOrUpdate(ReminderItem item)
     {
-        lock (_lock)
+        lock(_lock)
         {
-            int idx = _items.FindIndex(r => r.Id == item.Id);
-            if (idx >= 0) _items[idx] = item;
-            else _items.Add(item);
-            SaveLocked();
+            var next=_items.Select(r=>r.Copy()).ToList();
+            int idx=next.FindIndex(r=>r.Id==item.Id);
+            if(idx>=0)next[idx]=item.Copy();else next.Add(item.Copy());
+            CommitLocked(next);
         }
     }
-
     public void Delete(string id)
     {
-        lock (_lock)
-        {
-            _items.RemoveAll(r => r.Id == id);
-            SaveLocked();
-        }
+        lock(_lock)CommitLocked(_items.Where(r=>r.Id!=id).Select(r=>r.Copy()).ToList());
     }
-
-    public void Snooze(string id, int minutes)
+    public void Snooze(string id,int minutes)
     {
-        lock (_lock)
+        lock(_lock)
         {
-            var r = _items.FirstOrDefault(x => x.Id == id);
-            if (r != null)
-            {
-                r.SnoozeUntilLocal = DateTime.Now.AddMinutes(minutes);
-                SaveLocked();
-            }
+            var next=_items.Select(r=>r.Copy()).ToList();
+            var r=next.FirstOrDefault(x=>x.Id==id);
+            if(r==null)return;
+            r.SnoozeUntilLocal=DateTime.Now.AddMinutes(Math.Clamp(minutes,1,1440));
+            CommitLocked(next);
         }
     }
 
@@ -163,7 +172,7 @@ public sealed class ReminderService
         var lunar = VietnameseLunarCalendar.FromSolar(solarDate);
         lock (_lock)
         {
-            return _items.Where(r => MatchesDate(r, solarDate, lunar)).OrderBy(r => r.Hour).ThenBy(r => r.Minute).ToList();
+            return _items.Where(r => MatchesDate(r, solarDate, lunar)).OrderBy(r => r.Hour).ThenBy(r => r.Minute).Select(r=>r.Copy()).ToList();
         }
     }
 

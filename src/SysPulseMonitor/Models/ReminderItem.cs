@@ -40,6 +40,8 @@ public class ReminderItem
     public DateTime? LastIntervalTriggerUtc { get; set; }
     public DateTime? SnoozeUntilLocal { get; set; }
 
+    public ReminderItem Copy() => (ReminderItem)MemberwiseClone();
+
     public string FormatSchedule(bool vi)
     {
         string core = ScheduleType switch

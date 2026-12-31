@@ -135,7 +135,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.4.4 TEST";
+        Text = "SysPulse Monitor 1.4.5 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -512,7 +512,7 @@ internal sealed class MainForm : Form
         finally { _headerRightFlow.ResumeLayout(true); }
     }
 
-    private void UpdateCsvButtonState()
+    internal void UpdateCsvButtonState()
     {
         bool vi = _settings.IsVietnamese;
         if (_csvLogger.IsLogging)

@@ -14,12 +14,13 @@ public sealed class CsvLoggerService : IDisposable
 
     public bool IsLogging { get; private set; }
     public string? CurrentFilePath { get; private set; }
+    public string? LastWriteError { get; private set; }
 
     public string Start(string? customPath = null)
     {
         lock (_lock)
         {
-            StopLocked();
+            StopLocked(); CurrentFilePath=null; LastWriteError=null;
 
             string path = customPath ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
@@ -32,15 +33,17 @@ public sealed class CsvLoggerService : IDisposable
                 Directory.CreateDirectory(dir);
 
             bool writeHeader = !File.Exists(path) || new FileInfo(path).Length == 0;
-            _writer = new StreamWriter(path, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true))
+            var candidate = new StreamWriter(path, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true))
             {
                 AutoFlush = true
             };
 
-            if (writeHeader)
+            try
             {
-                _writer.WriteLine("Timestamp,CPU_Temp_C,CPU_Load_Pct,CPU_Clock_MHz,CPU_Power_W,GPU_Temp_C,GPU_Load_Pct,RAM_Load_Pct,RAM_Used_GB,Hottest_Drive_Temp_C,Battery_Pct,Battery_Wear_Pct,Net_Down_KBps,Net_Up_KBps");
+                if(writeHeader)candidate.WriteLine("Timestamp,CPU_Temp_C,CPU_Load_Pct,CPU_Clock_MHz,CPU_Power_W,GPU_Temp_C,GPU_Load_Pct,RAM_Load_Pct,RAM_Used_GB,Hottest_Drive_Temp_C,Battery_Pct,Battery_Wear_Pct,Net_Down_KBps,Net_Up_KBps");
             }
+            catch{candidate.Dispose();throw;}
+            _writer=candidate;
 
             CurrentFilePath = path;
             IsLogging = true;
@@ -56,8 +59,8 @@ public sealed class CsvLoggerService : IDisposable
             try
             {
                 var ic = CultureInfo.InvariantCulture;
-                string F(float? v) => v.HasValue ? v.Value.ToString("0.##", ic) : "";
-                string D(double? v) => v.HasValue ? v.Value.ToString("0.##", ic) : "";
+                string F(float? v) => v.HasValue && float.IsFinite(v.Value) ? v.Value.ToString("0.##", ic) : "";
+                string D(double? v) => v.HasValue && double.IsFinite(v.Value) ? v.Value.ToString("0.##", ic) : "";
 
                 var gpu = snap.PrimaryGpu;
                 string line = string.Join(",",
@@ -78,8 +81,9 @@ public sealed class CsvLoggerService : IDisposable
 
                 _writer.WriteLine(line);
             }
-            catch
+            catch(Exception ex)
             {
+                LastWriteError=ex.Message;
                 StopLocked();
             }
         }

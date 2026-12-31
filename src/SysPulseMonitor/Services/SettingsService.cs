@@ -22,9 +22,14 @@ public static class SettingsService
 
     public static string SettingsPath => Path.Combine(SettingsDirectory, "settings.json");
 
+    private static bool _writesBlocked;
+    public static string? LastPersistenceError { get; private set; }
+    public static string? LoadWarning { get; private set; }
+
     public static AppSettings Load()
     {
         AppSettings result;
+        _writesBlocked=false; LastPersistenceError=null;LoadWarning=null;
         try
         {
             if (File.Exists(SettingsPath))
@@ -38,7 +43,7 @@ public static class SettingsService
                 }
                 else
                 {
-                    result = AppSettings.CreateDefault();
+                    throw new InvalidDataException("Empty settings file");
                 }
             }
             else
@@ -46,9 +51,11 @@ public static class SettingsService
                 result = AppSettings.CreateDefault();
             }
         }
-        catch
+        catch(Exception ex)
         {
-            result = AppSettings.CreateDefault();
+            try{LoadWarning="Cấu hình lỗi / Invalid settings, preserved: "+AtomicJsonFile.PreserveCorrupt(SettingsPath);}
+            catch{_writesBlocked=true;LoadWarning="Cấu hình lỗi, khóa ghi / Settings writes blocked: "+ex.Message;}
+            result=AppSettings.CreateDefault();
         }
 
         if (OperatingSystem.IsWindows())
@@ -83,30 +90,32 @@ public static class SettingsService
 
     private static readonly OrderedSettingsWriter Writer = new();
 
-    public static void Save(AppSettings settings)
+    public static void SaveChecked(AppSettings settings)
     {
         try
         {
-            long sequence = Writer.Reserve();
-            string json = JsonSerializer.Serialize(settings, JsonOptions);
-            Writer.Write(sequence, SettingsPath, json);
+            if(_writesBlocked)throw new IOException("Settings writes blocked; preserve original file first.");
+            long sequence=Writer.Reserve();
+            string json=JsonSerializer.Serialize(settings,JsonOptions);
+            if(!Writer.Write(sequence,SettingsPath,json))throw new IOException("Settings save superseded");
+            LastPersistenceError=null;
         }
-        catch { }
+        catch(Exception ex){LastPersistenceError=ex.Message;throw;}
     }
-
+    public static void Save(AppSettings settings)
+    {
+        try{SaveChecked(settings);}catch{}
+    }
     public static void SaveAsync(AppSettings settings)
     {
         try
         {
-            long sequence = Writer.Reserve();
-            string json = JsonSerializer.Serialize(settings, JsonOptions);
-            _ = Task.Run(() =>
-            {
-                try { Writer.Write(sequence, SettingsPath, json); }
-                catch { }
-            });
+            if(_writesBlocked)throw new IOException("Settings writes blocked");
+            long sequence=Writer.Reserve(); string json=JsonSerializer.Serialize(settings,JsonOptions);
+            _=Task.Run(()=>{try{if(Writer.Write(sequence,SettingsPath,json))LastPersistenceError=null;}
+                catch(Exception ex){LastPersistenceError=ex.Message;}});
         }
-        catch { }
+        catch(Exception ex){LastPersistenceError=ex.Message;}
     }
 
     public static void ExportBackup(string filePath, AppSettings settings, IEnumerable<ReminderItem> reminders)
@@ -117,7 +126,7 @@ public static class SettingsService
             Settings = settings,
             Reminders = reminders.ToList()
         };
-        File.WriteAllText(filePath, JsonSerializer.Serialize(bundle, JsonOptions));
+        AtomicJsonFile.Write(filePath, JsonSerializer.Serialize(bundle, JsonOptions));
     }
 
     public static BackupBundle ImportBackup(string filePath)

@@ -506,7 +506,7 @@ internal sealed class LunarReminderPanel : Panel
             RemindDaysBefore = _numDaysBefore.Enabled ? (int)_numDaysBefore.Value : 0,
             Enabled = existing?.Enabled ?? true
         };
-        _reminderService.AddOrUpdate(item);
+        if(!TryReminderChange(()=>_reminderService.AddOrUpdate(item)))return;
         _editingReminderId = null;
         _btnAdd.Text = vi ? "Thêm nhắc nhở" : "Add Reminder";
         _txtTitle.Clear();
@@ -514,13 +514,24 @@ internal sealed class LunarReminderPanel : Panel
         RefreshCalendarAndList();
     }
 
+    private bool TryReminderChange(Action action)
+    {
+        try{action();return true;}
+        catch(Exception ex)
+        {
+            MessageBox.Show(this,(_settings.IsVietnamese?"Không lưu được nhắc nhở: ":"Reminder not saved: ")+ex.Message,
+                "SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return false;
+        }
+    }
+
     private void AddPresetMung1Ram()
     {
         bool vi = _settings.IsVietnamese;
-        var existing = _reminderService.Items;
+        var existing = _reminderService.Items.ToList();
         if (!existing.Any(r => r.ScheduleType == ReminderScheduleType.LunarMonthly && r.Day == 1))
         {
-            _reminderService.AddOrUpdate(new ReminderItem
+            existing.Add(new ReminderItem
             {
                 Title = vi ? "Ngày Mùng 1 Âm lịch" : "Lunar 1st Day (Mùng 1)",
                 Note = vi ? "Hôm nay là Mùng 1 Âm lịch." : "Today is the 1st day of the lunar month.",
@@ -534,7 +545,7 @@ internal sealed class LunarReminderPanel : Panel
         }
         if (!existing.Any(r => r.ScheduleType == ReminderScheduleType.LunarMonthly && r.Day == 15))
         {
-            _reminderService.AddOrUpdate(new ReminderItem
+            existing.Add(new ReminderItem
             {
                 Title = vi ? "Ngày Rằm (15 Âm lịch)" : "Lunar Full Moon (15th)",
                 Note = vi ? "Hôm nay là Ngày Rằm (15 Âm lịch)." : "Today is the 15th (Full Moon) of the lunar month.",
@@ -546,7 +557,7 @@ internal sealed class LunarReminderPanel : Panel
                 Enabled = true
             });
         }
-        RefreshCalendarAndList();
+        if(TryReminderChange(()=>_reminderService.ReplaceAll(existing)))RefreshCalendarAndList();
     }
 
     private void AddPresetEyeRest()
@@ -554,14 +565,14 @@ internal sealed class LunarReminderPanel : Panel
         bool vi = _settings.IsVietnamese;
         if (!_reminderService.Items.Any(r => r.ScheduleType == ReminderScheduleType.IntervalMinutes && r.IntervalMinutes == 45))
         {
-            _reminderService.AddOrUpdate(new ReminderItem
+            if(!TryReminderChange(()=>_reminderService.AddOrUpdate(new ReminderItem
             {
                 Title = vi ? "Nghỉ mắt & uống nước" : "Eye Break & Hydrate",
                 Note = vi ? "Hãy nhìn xa 20 giây và uống một ngụm nước!" : "Look away for 20 seconds and drink some water!",
                 ScheduleType = ReminderScheduleType.IntervalMinutes,
                 IntervalMinutes = 45,
                 Enabled = true
-            });
+            })))return;
         }
         RefreshCalendarAndList();
     }
@@ -573,14 +584,14 @@ internal sealed class LunarReminderPanel : Panel
         var item = _reminderService.Items.FirstOrDefault(r => r.Id == id);
         if (item == null) return;
         item.Enabled = !item.Enabled;
-        _reminderService.AddOrUpdate(item);
-        RefreshCalendarAndList();
+        if(TryReminderChange(()=>_reminderService.AddOrUpdate(item)))RefreshCalendarAndList();
     }
 
     private void DeleteSelectedReminder()
     {
         if (_dgvReminders.SelectedRows.Count == 0) return;
         if (_dgvReminders.SelectedRows[0].Tag is not string id) return;
+        if(!TryReminderChange(()=>_reminderService.Delete(id)))return;
         if (string.Equals(_editingReminderId, id, StringComparison.Ordinal))
         {
             _editingReminderId = null;
@@ -588,7 +599,6 @@ internal sealed class LunarReminderPanel : Panel
             _txtTitle.Clear();
             _txtNote.Clear();
         }
-        _reminderService.Delete(id);
         RefreshCalendarAndList();
     }
 

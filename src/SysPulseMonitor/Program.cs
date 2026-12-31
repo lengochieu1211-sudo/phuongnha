@@ -168,6 +168,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private readonly CancellationTokenSource _wakeCts = new();
     private bool _isPolling;
     private bool _exiting;
+    private string? _lastPersistenceNotice;
 
     public SysPulseAppContext(AppSettings settings, bool startMinimized, EventWaitHandle wakeEvent)
     {
@@ -258,6 +259,11 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 OnSettingsChanged();
             },
             onExit: ExitApplication);
+
+        if(!string.IsNullOrWhiteSpace(SettingsService.LoadWarning))
+            _trayManager.ShowBalloon("SysPulse",SettingsService.LoadWarning,true);
+        if(!string.IsNullOrWhiteSpace(_reminders.LoadWarning))
+            _trayManager.ShowBalloon("SysPulse",_reminders.LoadWarning,true);
 
         _pollTimer = new System.Windows.Forms.Timer
         {
@@ -402,17 +408,28 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _isPolling = true;
         try
         {
-            var snap = await Task.Run(() => _monitor.Poll());
+            var result=await Task.Run(()=>{
+                var value=_monitor.Poll();bool wasLogging=_csvLogger.IsLogging;
+                if(wasLogging)_csvLogger.Append(value);
+                return (snapshot:value,csvError:wasLogging&&!_csvLogger.IsLogging?_csvLogger.LastWriteError:null);
+            });
+            var snap=result.snapshot;
             if (!_exiting)
             {
-                if (_csvLogger.IsLogging)
-                    _csvLogger.Append(snap);
-
+                if(result.csvError!=null)
+                {
+                    _mainForm.UpdateCsvButtonState();
+                    _trayManager.ShowBalloon(_settings.IsVietnamese?"Ghi CSV bị dừng":"CSV logging stopped",result.csvError,true);
+                }
                 ApplySnapshotToUi(snap);
 
                 var due = _reminders.EvaluateDue(DateTime.Now, snap, _settings);
                 foreach (var trig in due)
                     ShowReminderNotification(trig);
+                var saveError=_reminders.LastPersistenceError??SettingsService.LastPersistenceError;
+                if(saveError!=null && saveError!=_lastPersistenceNotice)
+                    _trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được cấu hình/nhắc nhở":"Settings/reminders not saved",saveError,true);
+                _lastPersistenceNotice=saveError;
 
                 // Proactive Pulse Sentinel alerts (with root-cause guidance & spoken warnings)
                 var sentinelAlerts = _jarvisBrain.EvaluateProactiveAlerts(snap, _settings, DateTime.UtcNow);
@@ -450,7 +467,11 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 _settings.IsVietnamese,
                 _settings.EnableReminderSound,
                 _settings.TaskbarMonitorIndex,
-                (id, mins) => _reminders.Snooze(id, mins));
+                (id, mins) =>
+                {
+                    try{_reminders.Snooze(id,mins);}
+                    catch(Exception ex){_trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được tạm hoãn":"Snooze not saved",ex.Message,true);}
+                });
             toast.Show();
         }
     }
