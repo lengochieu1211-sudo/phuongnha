@@ -33,7 +33,7 @@ jobs:
         run: Get-FileHash portable/SysPulseMonitor.TEST.exe -Algorithm SHA256 | Format-List | Out-File portable/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.0-TEST-portable
+          name: SysPulseMonitor-1.4.1-TEST-portable
           path: |
             portable/SysPulseMonitor.TEST.exe
             portable/SHA256.txt
@@ -57,27 +57,27 @@ jobs:
           } finally { $inputFile.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.0-part-0
+          name: SysPulseMonitor-1.4.1-part-0
           path: parts/part-0.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.0-part-1
+          name: SysPulseMonitor-1.4.1-part-1
           path: parts/part-1.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.0-part-2
+          name: SysPulseMonitor-1.4.1-part-2
           path: parts/part-2.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.0-part-3
+          name: SysPulseMonitor-1.4.1-part-3
           path: parts/part-3.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.0-evidence
+          name: SysPulseMonitor-1.4.1-evidence
           path: |
             portable/SHA256.txt
             regression.log

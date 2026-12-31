@@ -135,7 +135,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.4.0 TEST";
+        Text = "SysPulse Monitor 1.4.1 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -497,9 +497,13 @@ internal sealed class MainForm : Form
             {
                 var button = buttons[i];
                 int textWidth = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
-                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
-                int width = Math.Max(Scale(minWidths[i]), textWidth + Scale(22));
+                    TextFormatFlags.SingleLine).Width;
+                // WinForms button text has internal drawing margins in addition to
+                // Padding. Reserve them explicitly so long lunar names never wrap.
+                int width = Math.Max(Scale(minWidths[i]), Math.Max(button.GetPreferredSize(Size.Empty).Width,
+                    textWidth + button.Padding.Horizontal + Scale(26)));
                 button.AutoSize = false;
+                button.AutoEllipsis = true;
                 var margin = new Padding(Scale(8), 0, 0, 0);
                 if (button.Margin != margin) button.Margin = margin;
                 if (button.Size != new Size(width, height)) button.Size = new Size(width, height);

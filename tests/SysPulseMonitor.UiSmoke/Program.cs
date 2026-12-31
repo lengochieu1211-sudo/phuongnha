@@ -149,6 +149,12 @@ internal static class Program
             buttons.Any(b => !b.Visible))
             throw new Exception("Header actions are not aligned on the same row: " +
                 string.Join(", ", buttons.Select(b => $"{b.Text}: {b.Bounds}")));
+        foreach (var button in buttons)
+        {
+            int measured = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty, TextFormatFlags.SingleLine).Width;
+            if (button.Width < measured + button.Padding.Horizontal + 8)
+                throw new Exception("Header text may wrap: " + button.Text);
+        }
         for (int i = 1; i < buttons.Length; i++)
             if (buttons[i-1].Right > buttons[i].Left)
                 throw new Exception("Header actions overlap");

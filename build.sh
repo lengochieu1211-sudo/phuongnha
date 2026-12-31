@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$ROOT_DIR/src/SysPulseMonitor/SysPulseMonitor.csproj"
-VERSION="1.4.0"
+VERSION="1.4.1"
 
 echo "==> Cleaning previous publish/dist outputs..."
 rm -rf "$ROOT_DIR/publish" "$ROOT_DIR/dist"

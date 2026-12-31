@@ -79,14 +79,25 @@ internal static class RoundedChrome
 
     private static void DrawButtonCornerBorder(Button button, Graphics graphics)
     {
-        if (button.FlatStyle != FlatStyle.Flat || button.FlatAppearance.BorderSize == 0 ||
-            button.Width < 12 || button.Height < 12) return;
+        if (button.Width < 12 || button.Height < 12) return;
         var original = graphics.SmoothingMode;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = ThemePalette.CreateRoundedRect(new Rectangle(0, 0, button.Width - 1, button.Height - 1), Radius(button));
-        Color color = button.FlatAppearance.BorderColor.IsEmpty ? ThemePalette.BorderSubtle : button.FlatAppearance.BorderColor;
-        using var pen = new Pen(color);
-        graphics.DrawPath(pen, path);
+        // The native window region clips corners on screen. Paint the same corner
+        // surface for off-screen WinForms renders as well, including solid buttons.
+        using var outer = ThemePalette.CreateRoundedRect(new Rectangle(0, 0, button.Width, button.Height), Radius(button));
+        using var outside = new GraphicsPath(FillMode.Alternate);
+        outside.AddRectangle(button.ClientRectangle);
+        outside.AddPath(outer, false);
+        using var clearBrush = new SolidBrush(ThemePalette.ResolveOpaqueSurface(button.Parent));
+        graphics.FillPath(clearBrush, outside);
+
+        if (button.FlatStyle == FlatStyle.Flat && button.FlatAppearance.BorderSize > 0)
+        {
+            using var path = ThemePalette.CreateRoundedRect(new Rectangle(0, 0, button.Width - 1, button.Height - 1), Radius(button));
+            Color color = button.FlatAppearance.BorderColor.IsEmpty ? ThemePalette.BorderSubtle : button.FlatAppearance.BorderColor;
+            using var pen = new Pen(color);
+            graphics.DrawPath(pen, path);
+        }
         graphics.SmoothingMode = original;
     }
 }
