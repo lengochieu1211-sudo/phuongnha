@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.14 TEST") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.15 TEST") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");

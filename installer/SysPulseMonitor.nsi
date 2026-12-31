@@ -2,7 +2,7 @@
 !include "x64.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.14"
+!define APP_VERSION "1.4.15"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
@@ -103,6 +103,19 @@ Section "SysPulse Monitor (Core)" SecCore
   WriteRegDWORD HKLM "${UNINSTALL_REG}" "EstimatedSize" 168000
   WriteRegDWORD HKLM "${UNINSTALL_REG}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_REG}" "NoRepair" 1
+
+  ; Retire only the exact legacy SysPulse elevated task; never create a replacement task.
+  nsExec::ExecToStack 'schtasks.exe /Query /TN "SysPulseMonitorTestAutoStart"'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    nsExec::ExecToStack 'schtasks.exe /Delete /TN "SysPulseMonitorTestAutoStart" /F'
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+      WriteRegDWORD HKLM "${UNINSTALL_REG}" "RetiredLegacyStartupTask" 1
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section "Tạo biểu tượng Desktop / Desktop Shortcut" SecDesktop

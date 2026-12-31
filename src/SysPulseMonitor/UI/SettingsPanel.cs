@@ -88,9 +88,9 @@ internal sealed class SettingsPanel : Panel
         {
             _tips.Dispose();
             try { _voiceInstallCts?.Cancel(); } catch { }
-            if (_jarvisVoice != null) _jarvisVoice.VoiceError -= ShowVoiceError;
+            if (_jarvisVoice != null) { _jarvisVoice.VoiceError -= ShowVoiceError; _jarvisVoice.BundledVoicePreparationChanged -= RefreshBundledVoiceStatus; }
         };
-        if (_jarvisVoice != null) _jarvisVoice.VoiceError += ShowVoiceError;
+        if (_jarvisVoice != null) { _jarvisVoice.VoiceError += ShowVoiceError; _jarvisVoice.BundledVoicePreparationChanged += RefreshBundledVoiceStatus; }
 
         Dock = DockStyle.Fill;
         AutoScroll = true;
@@ -360,7 +360,13 @@ internal sealed class SettingsPanel : Panel
 
         // Startup & Hotkeys
         var chkWrap = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
-        var chkStartup = CreateCheckBox(vi ? "Khởi động cùng Windows (Task Scheduler quyền Admin, không hiện UAC)" : "Start with Windows (Elevated Task Scheduler, no UAC prompt)", _settings.StartWithWindows);
+        var chkStartup = CreateCheckBox(vi ? "Khởi động cùng Windows (quyền thường)" : "Start with Windows (standard user)", _settings.StartWithWindows);
+        var chkSensorAuto = CreateCheckBox(vi ? "Ghi nhớ mở quyền cảm biến (lần khởi động sau)" : "Remember sensor access (next launch)", _settings.RememberSensorAccess);
+        string sensorHelp=vi ? "Bản cài đặt trong Program Files: chỉ xin quyền một lần khi cửa sổ mở; vẫn cần xác nhận UAC. Portable mở quyền thủ công."
+            : "Installed in Program Files: request once when window opens; UAC confirmation still required. Portable requires manual access.";
+        _tips.SetToolTip(chkSensorAuto,sensorHelp);
+        chkSensorAuto.AccessibleDescription=sensorHelp;
+        chkSensorAuto.CheckedChanged+=(_,_)=> { if(!_loading) { _settings.RememberSensorAccess=chkSensorAuto.Checked; SaveAndNotify(); } };
         var chkStartMin = CreateCheckBox(vi ? "Khởi động thu gọn xuống khay hệ thống / Taskbar" : "Start minimized to System Tray / Taskbar", _settings.StartMinimized);
         var chkMinClose = CreateCheckBox(vi ? "Thu nhỏ xuống khay hệ thống khi bấm nút Đóng (X)" : "Minimize to tray when closing main window", _settings.MinimizeToTrayOnClose);
         var chkHotkeys = CreateCheckBox(vi ? "Bật phím tắt toàn cục" : "Enable global hotkeys", _settings.EnableGlobalHotkeys);
@@ -372,8 +378,16 @@ internal sealed class SettingsPanel : Panel
         chkStartup.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
+            if (!SettingsService.ApplyStartWithWindows(chkStartup.Checked,_settings.StartMinimized))
+            {
+                bool oldLoading=_loading; _loading=true;
+                chkStartup.Checked=SettingsService.IsStartWithWindowsEnabled();
+                _settings.StartWithWindows=chkStartup.Checked;
+                _loading=oldLoading;
+                MessageBox.Show(this,vi ? "Không cập nhật được khởi động cùng Windows." : "Could not change Windows startup.","SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                return;
+            }
             _settings.StartWithWindows = chkStartup.Checked;
-            SettingsService.ApplyStartWithWindows(_settings.StartWithWindows, _settings.StartMinimized);
             SaveAndNotify();
         };
         chkStartMin.CheckedChanged += (_, _) =>
@@ -387,7 +401,7 @@ internal sealed class SettingsPanel : Panel
         chkMinClose.CheckedChanged += (_, _) => { if (!_loading) { _settings.MinimizeToTrayOnClose = chkMinClose.Checked; SaveAndNotify(); } };
         chkHotkeys.CheckedChanged += (_, _) => { if (!_loading) { _settings.EnableGlobalHotkeys = chkHotkeys.Checked; SaveAndNotify(); } };
 
-        chkWrap.Controls.AddRange(new Control[] { chkStartup, chkStartMin, chkMinClose, chkHotkeys });
+        chkWrap.Controls.AddRange(new Control[] { chkStartup, chkStartMin, chkSensorAuto, chkMinClose, chkHotkeys });
         AddRow(grid, vi ? "Khởi động & Phím tắt" : "Startup & Hotkeys", chkWrap);
 
         card.Controls.Add(grid);
@@ -533,7 +547,7 @@ internal sealed class SettingsPanel : Panel
         btnInstallLocal.Click += async (_, _) =>
         {
             if (_voiceInstallCts != null) { _voiceInstallCts.Cancel(); return; }
-            if (_jarvisVoice == null) return;
+            if (_jarvisVoice == null || _jarvisVoice.BundledVoicePreparationState == "preparing") return;
             using var cts = new CancellationTokenSource();
             _voiceInstallCts = cts;
             btnInstallLocal.Text = vi ? "Dừng chuẩn bị" : "Cancel preparation";
@@ -642,6 +656,12 @@ internal sealed class SettingsPanel : Panel
         catch { }
     }
 
+    private void RefreshBundledVoiceStatus()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke((Action)(()=>UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese))); } catch { }
+    }
+
     private void UpdateJarvisVoiceStatusLabel(bool vi)
     {
         if (_lblJarvisVoiceStatus == null || _lblJarvisVoiceStatus.IsDisposed) return;
@@ -651,8 +671,21 @@ internal sealed class SettingsPanel : Panel
             _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentAmber;
             return;
         }
+        string preparation = _jarvisVoice?.BundledVoicePreparationState ?? "idle";
+        if (preparation=="preparing")
+        {
+            _lblJarvisVoiceStatus.Text = vi ? "Đang chuẩn bị giọng Việt R2 ngoại tuyến…" : "Preparing bundled Vietnamese R2 offline…";
+            _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentCyan;
+            return;
+        }
         if (_settings.JarvisVietnameseVoiceMode == "bundled")
         {
+            if (preparation=="failed")
+            {
+                _lblJarvisVoiceStatus.Text = vi ? "Không xác minh được R2; tệp cũ không bị ghi đè." : "R2 verification failed; existing files were not overwritten.";
+                _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentAmber;
+                return;
+            }
             bool present = _jarvisVoice?.BundledVoiceFilesPresent == true;
             _lblJarvisVoiceStatus.Text = present
                 ? (vi ? "Giọng Việt AI tích hợp R2. Xác minh khi phát." : "Bundled Vietnamese AI R2. Verified before playback.")
@@ -673,7 +706,7 @@ internal sealed class SettingsPanel : Panel
         string vName = _jarvisVoice?.ActiveVietnameseVoiceDisplayName ?? "";
         _lblJarvisVoiceStatus.Text = hasVi
             ? (vi ? $"Giọng Windows: {vName}" : $"Windows voice: {vName}")
-            : (vi ? "Chưa có giọng Việt Windows. Có thể chọn giọng AI cục bộ." : "Windows Vietnamese voice not installed. Local AI is available as an option.");
+            : (vi ? "Chưa có giọng Việt Windows. Có thể chọn giọng Việt AI R2." : "Windows Vietnamese voice not installed. Bundled R2 is available as an option.");
         _lblJarvisVoiceStatus.ForeColor = hasVi ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
     }
 
@@ -916,6 +949,8 @@ internal sealed class SettingsPanel : Panel
                     if (confirmed != DialogResult.Yes) return;
                     bundle.Settings.StartWithWindows = _settings.StartWithWindows;
                     bundle.Settings.StartMinimized = _settings.StartMinimized;
+                    bundle.Settings.RememberSensorAccess = _settings.RememberSensorAccess;
+                    bundle.Settings.LegacyStartupMigrationHandled = _settings.LegacyStartupMigrationHandled;
                     var previous = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(_settings))!;
                     string recovery=Path.Combine(SettingsService.SettingsDirectory,"Recovery","BeforeRestore-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".json");
                     SettingsService.ExportBackup(recovery,previous,_reminders.Items);
@@ -948,6 +983,8 @@ internal sealed class SettingsPanel : Panel
         dst.RefreshIntervalMs = src.RefreshIntervalMs;
         dst.StartWithWindows = src.StartWithWindows;
         dst.StartMinimized = src.StartMinimized;
+        dst.RememberSensorAccess = src.RememberSensorAccess;
+        dst.LegacyStartupMigrationHandled = src.LegacyStartupMigrationHandled;
         dst.MinimizeToTrayOnClose = src.MinimizeToTrayOnClose;
         dst.EnableGlobalHotkeys = src.EnableGlobalHotkeys;
         dst.TempWarningC = src.TempWarningC;

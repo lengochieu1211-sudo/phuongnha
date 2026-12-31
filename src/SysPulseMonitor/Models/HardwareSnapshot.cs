@@ -279,6 +279,9 @@ public class HardwareSnapshot
             return vi ? "Chưa thấy RPM; hãy mở quyền cảm biến" : "No RPM exposed; enable sensor access";
         if (Cpu.PawnIoInstalled == false)
             return vi ? "Chưa thấy RPM; thiếu PawnIO, xem mục CPU" : "No RPM exposed; PawnIO missing, see CPU";
+        if (Motherboard.Manufacturer.Equals("HP",StringComparison.OrdinalIgnoreCase) ||
+            Motherboard.Manufacturer.StartsWith("Hewlett-Packard",StringComparison.OrdinalIgnoreCase))
+            return vi ? "HP: nguồn hiện tại chưa công bố RPM" : "HP: current sensor provider exposes no fan RPM";
         return vi ? "Nguồn hiện tại chưa công bố RPM; tùy thiết bị" : "Current sensor provider exposes no fan RPM";
     }
 }

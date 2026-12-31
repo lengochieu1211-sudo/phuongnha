@@ -47,6 +47,7 @@ internal sealed class MainForm : Form
     private Button _btnQuickFloating = null!;
     private Button _btnQuickTaskbar = null!;
     private Label _lblStatusAdmin = null!;
+    private string _sensorAccessNotice = "";
     private Label _lblStatusInfo = null!;
     private Button _btnCsvLog = null!;
     private Button _btnExportTxt = null!;
@@ -592,7 +593,7 @@ internal sealed class MainForm : Form
         };
         _lblStatusAdmin.Click += (_, _) =>
         {
-            if (!_lastSnapshot.SensorAccessElevated)
+            if (!_lastSnapshot.SensorAccessElevated || _sensorAccessNotice is "cancelled" or "disconnected")
                 _onElevateAdmin();
         };
         _lblStatusInfo = new Label
@@ -1235,11 +1236,20 @@ internal sealed class MainForm : Form
 
         UpdateHeaderLunarPill();
 
+        if (snap.SensorWorkerActive || snap.IsAdministrator) _sensorAccessNotice="";
         _lblStatusAdmin.Text = snap.SensorWorkerActive
             ? (vi ? "● Cảm biến Admin · UI thường" : "● Elevated sensors · Standard UI")
             : snap.IsAdministrator
                 ? (vi ? "● Giao diện Admin" : "● Elevated UI")
-                : (vi ? "▲ Bấm để mở quyền cảm biến" : "▲ Click for sensor access");
+                : _sensorAccessNotice switch
+                {
+                    "cancelled" => vi ? "▲ Đã hủy · Mở quyền" : "▲ Cancelled · Retry",
+                    "disconnected" => vi ? "▲ Mất kết nối · Mở quyền" : "▲ Disconnected · Retry",
+                    "pending" => vi ? "● Đang xin quyền cảm biến…" : "● Requesting sensor access…",
+                    _ => vi ? "▲ Bấm để mở quyền cảm biến" : "▲ Click for sensor access"
+                };
+        _lblStatusAdmin.AccessibleDescription = _sensorAccessNotice=="cancelled" ? (vi ? "Đã hủy UAC; không tự xin lại trong phiên này." : "UAC cancelled; no automatic retry this session.")
+            : _sensorAccessNotice=="disconnected" ? (vi ? "Tiến trình cảm biến đã ngắt; bấm để mở lại thủ công." : "Sensor worker disconnected; click to retry manually.") : "";
         _lblStatusAdmin.ForeColor = snap.SensorAccessElevated ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
         _lblStatusAdmin.Cursor = snap.SensorAccessElevated ? Cursors.Default : Cursors.Hand;
         _lblStatusInfo.Text = (vi
@@ -1488,7 +1498,18 @@ internal sealed class MainForm : Form
 
     internal void ShowSensorBridgePending()
     {
+        _sensorAccessNotice = "pending";
         _lblStatusAdmin.Text = _settings.IsVietnamese ? "● Đang xin quyền cảm biến…" : "● Requesting sensor access…";
+    }
+
+    internal void ShowSensorBridgeFinished(string reason)
+    {
+        _sensorAccessNotice=reason=="cancelled" ? "cancelled" : "disconnected";
+        bool vi=_settings.IsVietnamese;
+        _lblStatusAdmin.Text=reason=="cancelled" ? (vi ? "▲ Đã hủy · Mở quyền" : "▲ Cancelled · Retry")
+            : (vi ? "▲ Mất kết nối · Mở quyền" : "▲ Disconnected · Retry");
+        _lblStatusAdmin.ForeColor=ThemePalette.AccentAmber;
+        _lblStatusAdmin.Cursor=Cursors.Hand;
     }
 
     private static string CpuTemperatureHelp(HardwareSnapshot snap, bool vi)

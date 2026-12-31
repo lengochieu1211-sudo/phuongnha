@@ -51,6 +51,8 @@ public class AppSettings
     public bool UseFahrenheit { get; set; } = false;
     public int RefreshIntervalMs { get; set; } = 1000;
     public bool StartWithWindows { get; set; } = false;
+    public bool RememberSensorAccess { get; set; } = false;
+    public bool LegacyStartupMigrationHandled { get; set; } = false;
     public bool StartMinimized { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool EnableGlobalHotkeys { get; set; } = true;
@@ -141,4 +143,17 @@ public class AppSettings
         || (!string.Equals(JarvisVoiceLanguage, "en", StringComparison.OrdinalIgnoreCase) && IsVietnamese);
 
     public static AppSettings CreateDefault() => new();
+}
+
+/// <summary>Process-local one-shot; does not acquire a privilege or persist permission.</summary>
+public sealed class SensorAccessLaunchGate
+{
+    private bool _attempted;
+    public void MarkManualAttempt() => _attempted = true;
+    public bool TryConsume(bool optIn,bool initialized,bool foreground,bool protectedInstall,bool alreadyElevated,bool workerActive)
+    {
+        if (_attempted || !optIn || !initialized || !foreground || !protectedInstall || alreadyElevated || workerActive) return false;
+        _attempted=true;
+        return true;
+    }
 }

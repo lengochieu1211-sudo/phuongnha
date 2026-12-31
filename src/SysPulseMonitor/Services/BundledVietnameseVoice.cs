@@ -246,8 +246,12 @@ public sealed class BundledVietnameseVoice
         try
         {
             Directory.CreateDirectory(root);
-            var voice = new BundledVietnameseVoice(Path.Combine(root,"pack"));
-            await voice.InstallAsync(null,timeout.Token).ConfigureAwait(false);
+            string pack=Path.Combine(root,"pack");
+            using var service=new JarvisVoiceService(pack);
+            await service.PrepareBundledVoice().WaitAsync(timeout.Token).ConfigureAwait(false);
+            if (service.BundledVoicePreparationState!="ready" || !service.BundledVoiceFilesPresent || service.IsSpeaking || service.IsListening)
+                return false;
+            var voice = new BundledVietnameseVoice(pack);
             await voice.VerifyOfflineGuardAsync(timeout.Token).ConfigureAwait(false);
             double seconds = await voice.SynthesizeAsync("Xin chào, đây là giọng tiếng Việt cục bộ.",Path.Combine(root,"check.wav"),0,85,timeout.Token).ConfigureAwait(false);
             return seconds > 0.5 && seconds < 45;

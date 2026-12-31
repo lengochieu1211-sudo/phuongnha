@@ -20,26 +20,40 @@ public sealed class JarvisVoiceService : IDisposable
     private CancellationTokenSource? _oneCoreCts;
     private SoundPlayer? _oneCorePlayer;
     private readonly LocalVietnameseVoice _localVoice = new();
-    private readonly BundledVietnameseVoice _bundledVoice = new();
+    private readonly BundledVietnameseVoice _bundledVoice;
     private readonly CancellationTokenSource _bundlePrepCts = new();
     private Task? _bundlePreparation;
     public bool BundledVoiceFilesPresent => _bundledVoice.FilesPresent;
-    public Task InstallBundledVoiceAsync(IProgress<string>? progress, CancellationToken ct)
-        => _bundledVoice.InstallAsync(progress, ct);
+    public string BundledVoicePreparationState { get; private set; } = "idle";
+    public event Action? BundledVoicePreparationChanged;
+    private void SetBundlePreparationState(string state)
+    {
+        BundledVoicePreparationState=state;
+        try { BundledVoicePreparationChanged?.Invoke(); } catch { }
+    }
+    public async Task InstallBundledVoiceAsync(IProgress<string>? progress, CancellationToken ct)
+    {
+        SetBundlePreparationState("preparing");
+        try { await _bundledVoice.InstallAsync(progress, ct).ConfigureAwait(false); SetBundlePreparationState("ready"); }
+        catch(OperationCanceledException) { SetBundlePreparationState("cancelled"); throw; }
+        catch { SetBundlePreparationState("failed"); throw; }
+    }
 
-    // Preparing files does not play any speech or alter the selected engine.
-    public void PrepareBundledVoice()
+    // Preparing files does not play any speech, make network requests or alter selected engine.
+    public Task PrepareBundledVoice()
     {
         lock (_lock)
         {
-            if (_disposed || _bundlePreparation != null) return;
+            if (_disposed) return Task.CompletedTask;
+            if (_bundlePreparation != null) return _bundlePreparation;
             var token = _bundlePrepCts.Token;
             _bundlePreparation = Task.Run(async () =>
             {
-                try { await _bundledVoice.InstallAsync(null,token).ConfigureAwait(false); }
+                try { await InstallBundledVoiceAsync(null,token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception ex) { if (!token.IsCancellationRequested) VoiceError?.Invoke("Voice R2: " + ex.Message); }
             });
+            return _bundlePreparation;
         }
     }
     private CancellationTokenSource? _localCts;
@@ -70,8 +84,9 @@ public sealed class JarvisVoiceService : IDisposable
     public event Action<int>? AudioLevelChanged;
     public event Action<string>? CommandRecognized;
 
-    public JarvisVoiceService()
+    public JarvisVoiceService(string? bundledVoiceRoot = null)
     {
+        _bundledVoice = new BundledVietnameseVoice(bundledVoiceRoot);
         if (!OperatingSystem.IsWindows()) return;
         InitializeSynthesizer();
         DetectOneCoreVietnameseVoice();

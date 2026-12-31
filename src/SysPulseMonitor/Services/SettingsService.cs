@@ -7,7 +7,7 @@ namespace SysPulseMonitor.Services;
 
 public static class SettingsService
 {
-    private const string TaskName = "SysPulseMonitorTestAutoStart";
+    private const string UninstallRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST";
     private const string RegistryRunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string RegistryValueName = "SysPulseMonitorTEST";
 
@@ -59,7 +59,27 @@ public static class SettingsService
         }
 
         if (OperatingSystem.IsWindows())
+        {
+            // Install migration only, current user's saved opt-in; never from imported backup.
+            bool migrated = false;
+            if (!result.LegacyStartupMigrationHandled && !_writesBlocked && IsProtectedInstalledExecutable())
+            {
+                try
+                {
+                    using var marker=Registry.LocalMachine.OpenSubKey(UninstallRegistryKey);
+                    if (marker?.GetValue("RetiredLegacyStartupTask") is int n && n==1)
+                    {
+                        if (result.StartWithWindows && !IsStartWithWindowsEnabled())
+                            ApplyStartWithWindows(true,result.StartMinimized);
+                        result.LegacyStartupMigrationHandled=true;
+                        migrated=true;
+                    }
+                }
+                catch { }
+            }
             result.StartWithWindows = IsStartWithWindowsEnabled();
+            if (migrated) Save(result);
+        }
 
         return result;
     }
@@ -149,93 +169,38 @@ public static class SettingsService
         }
         catch { }
 
+        return false;
+    }
+
+    /// <summary>Automatic request only for the installer payload under Program Files, not Portable.</summary>
+    public static bool IsProtectedInstalledExecutable()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
         try
         {
-            var psi = new ProcessStartInfo("schtasks.exe")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("/Query");
-            psi.ArgumentList.Add("/TN");
-            psi.ArgumentList.Add(TaskName);
-
-            using var proc = Process.Start(psi);
-            if (proc != null)
-            {
-                if (proc.WaitForExit(3000))
-                    return proc.ExitCode == 0;
-                try { proc.Kill(true); } catch { }
-            }
+            using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) return false;
+            string exe=Path.GetFullPath(Environment.ProcessPath ?? "");
+            string baseDir=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+            using var key=Registry.LocalMachine.OpenSubKey(UninstallRegistryKey);
+            string? location=key?.GetValue("InstallLocation") as string;
+            if (string.IsNullOrEmpty(location) || !exe.StartsWith(baseDir,StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(exe,Path.Combine(Path.GetFullPath(location),"SysPulseMonitor.TEST.exe"),StringComparison.OrdinalIgnoreCase))
+                return false;
+            for (string? path=exe; path!=null && path.StartsWith(baseDir,StringComparison.OrdinalIgnoreCase); path=Path.GetDirectoryName(path))
+                if ((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0) return false;
+            return true;
         }
-        catch { }
-
-        return false;
+        catch { return false; }
     }
 
     public static bool ApplyStartWithWindows(bool enable, bool startMinimized)
     {
         if (!OperatingSystem.IsWindows()) return false;
-
         string exePath = Environment.ProcessPath ?? Application.ExecutablePath;
         if (string.IsNullOrWhiteSpace(exePath)) return false;
-
-        string args = startMinimized ? "--minimized" : "";
-        bool taskOk = TryConfigureScheduledTask(enable, exePath, args);
-
-        if (!taskOk)
-            return TryConfigureRegistryRun(enable, exePath, args);
-
-        // Prevent duplicate startup via both Task Scheduler and HKCU Run
-        TryConfigureRegistryRun(false, exePath, args);
-        return true;
-    }
-
-    private static bool TryConfigureScheduledTask(bool enable, string exePath, string args)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo("schtasks.exe")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-
-            if (enable)
-            {
-                string taskCommand = string.IsNullOrEmpty(args) ? $"\"{exePath}\"" : $"\"{exePath}\" {args}";
-                psi.ArgumentList.Add("/Create");
-                psi.ArgumentList.Add("/TN");
-                psi.ArgumentList.Add(TaskName);
-                psi.ArgumentList.Add("/TR");
-                psi.ArgumentList.Add(taskCommand);
-                psi.ArgumentList.Add("/SC");
-                psi.ArgumentList.Add("ONLOGON");
-                psi.ArgumentList.Add("/RL");
-                psi.ArgumentList.Add("HIGHEST");
-                psi.ArgumentList.Add("/F");
-            }
-            else
-            {
-                psi.ArgumentList.Add("/Delete");
-                psi.ArgumentList.Add("/TN");
-                psi.ArgumentList.Add(TaskName);
-                psi.ArgumentList.Add("/F");
-            }
-
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            if (!proc.WaitForExit(5000))
-            {
-                try { proc.Kill(true); } catch { }
-                return false;
-            }
-            return proc.ExitCode == 0;
-        }
-        catch
-        {
-            return false;
-        }
+        // Normal-user startup only; no elevated scheduled task creation.
+        return TryConfigureRegistryRun(enable,exePath,startMinimized ? "--minimized" : "");
     }
 
     private static bool TryConfigureRegistryRun(bool enable, string exePath, string args)

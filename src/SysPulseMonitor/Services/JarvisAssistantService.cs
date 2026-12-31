@@ -603,6 +603,8 @@ public sealed class JarvisAssistantService
             sb.AppendLine($"• {d.MediaType} ({d.Name}): {FormattingHelper.FormatTemp(d.TempC, f)}");
         if (snap.PrimaryFanRpm.HasValue)
             sb.AppendLine($"• {(vi ? "Quạt tản nhiệt" : "Fan Speed")}: {snap.DescribeFanTelemetry(vi)}");
+        if (snap.PrimaryFanRpm==null && snap.SensorAccessElevated && snap.Motherboard.Manufacturer.Equals("HP",StringComparison.OrdinalIgnoreCase))
+            sb.AppendLine(vi ? "• HP PC Hardware Diagnostics có thể kiểm tra quạt nếu máy hỗ trợ; không bảo đảm cung cấp RPM." : "• HP PC Hardware Diagnostics may test the fan where supported; RPM output is not guaranteed.");
         else
             sb.AppendLine((vi ? "• Quạt: chưa đọc được RPM. " : "• Fan: RPM unavailable. ") + snap.DescribeFanTelemetry(vi));
         if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.AcpiThermalZoneTempC.HasValue)

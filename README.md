@@ -23,7 +23,7 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
   - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows tùy chọn; UI mở ở quyền thường, đọc cảm biến nâng quyền riêng khi người dùng chọn.
 
-## TEST 1.4.14
+## TEST 1.4.15
 - Pulse audit: only exact explicit commands trigger actions; question/negation never auto-executes. Fixed on/off, target theme, CSV start/stop. Driver status, missing and stale telemetry are honest; fan status distinguishes no exposed fan, exposed-but-no-RPM, and measured RPM (including zero). Recheck newly available PawnIO even if CPU temperature already reads but fan RPM is absent. Mic requires matching offline Windows recognizer; recognized text is placed in the composer for review, never automatically sent. Voice R2 included in this TEST; existing voice selections/caches remain unchanged.
 - Pulse: Unicode multiline, IME composition guard, copy menu, aligned input/mic/send, exact language commands; responsive conversation and diagnostics.
 - Recursively enumerate nested hardware sensors, preserve owner; legitimate zero RPM distinct from unavailable. Physical CPU/fan depends on driver and hardware.
@@ -43,8 +43,8 @@ Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPul
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.14-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.14-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.15-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.15-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 
@@ -58,3 +58,8 @@ Piper 1.9.3 GPL-3.0 separate process; official wheel from PyPI, source https://g
 
 ### Battery power / charge-limit guidance
 AC charging, AC not charging, on battery, unknown status are distinguished using Windows power flags (or valid battery IOCTL status). A configured SysPulse target is an advisory only; no hardware charge control, forced unplug or BIOS/EC write. If supported by the machine, enable OEM Smart Charging or battery conservation settings using official documentation. 0 W or AC not charging does not prove a configured limit.
+
+### Remembered sensor access
+Default OFF. When enabled, the next launch of this installed Program Files app may request sensor worker access once, only while its main window is foreground and initialization has completed. Windows UAC still requires a user's explicit confirmation. No automatic retry on cancellation/disconnect; click status to retry. Portable/custom install paths require manual elevation. Startup is current-user Run only; the installer retires the exact prior SysPulse elevated startup task, and only a previously saved user startup opt-in is migrated. No creation of persistent elevated tasks or services.
+
+Full Setup first normal foreground launch prepares included R2 offline in background regardless of prior voice choice; does not switch voice, enable speech, or play sound. Existing R1 remains untouched. Portable prepares only when R2 is selected. Settings exposes preparation/verification status. Installed and portable selftest runs the same preparation function without playback.

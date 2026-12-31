@@ -190,12 +190,18 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly CancellationTokenSource _wakeCts = new();
     private bool _isPolling;
+    private bool _initialHardwareDone;
+    private readonly SensorAccessLaunchGate _sensorLaunchGate = new();
+    private readonly bool _rememberSensorAtLaunch;
+    private readonly bool _protectedInstallAtLaunch;
     private bool _exiting;
     private string? _lastPersistenceNotice;
 
     public SysPulseAppContext(AppSettings settings, bool startMinimized, EventWaitHandle wakeEvent)
     {
         _settings = settings;
+        _rememberSensorAtLaunch = settings.RememberSensorAccess;
+        _protectedInstallAtLaunch = SettingsService.IsProtectedInstalledExecutable();
         _monitor = new HardwareMonitorService();
         _reminders = new ReminderService();
         _reminders.Load();
@@ -296,8 +302,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
 
         // Ensure Win32 handle exists for global hotkeys, wake-up listener & BeginInvoke
         _ = _mainForm.Handle;
-        if (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode == "bundled")
-            _jarvisVoice.PrepareBundledVoice();
+        _mainForm.Activated += (_,_) => { TryPrepareVoiceAfterUiOpened(); TryRememberedSensorAccess(); };
         if (!startMinimized)
         {
             _mainForm.Show();
@@ -333,8 +338,11 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     _mainForm.BeginInvoke(() =>
                     {
                         if (_exiting) return;
+                        _initialHardwareDone = true;
                         ApplySnapshotToUi(initial);
                         _pollTimer.Start();
+                        TryPrepareVoiceAfterUiOpened();
+                        TryRememberedSensorAccess();
                     });
                 }
             }
@@ -345,7 +353,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 {
                     _mainForm.BeginInvoke(() =>
                     {
-                        if (!_exiting) _pollTimer.Start();
+                        if (!_exiting) { _initialHardwareDone=true; _pollTimer.Start(); TryRememberedSensorAccess(); }
                     });
                 }
             }
@@ -450,9 +458,28 @@ internal sealed class SysPulseAppContext : ApplicationContext
         }
     }
 
+    private void TryPrepareVoiceAfterUiOpened()
+    {
+        if (_exiting || !_mainForm.Visible || _mainForm.WindowState==FormWindowState.Minimized || !_mainForm.IsHandleCreated || Win32Api.GetForegroundWindow()!=_mainForm.Handle) return;
+        using var id=System.Security.Principal.WindowsIdentity.GetCurrent();
+        if (new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) return;
+        if (_protectedInstallAtLaunch || (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode=="bundled"))
+            _ = _jarvisVoice.PrepareBundledVoice();
+    }
+
+    private void TryRememberedSensorAccess()
+    {
+        if (_exiting || !_rememberSensorAtLaunch || !_settings.RememberSensorAccess) return;
+        bool foreground = _mainForm.Visible && _mainForm.WindowState != FormWindowState.Minimized && _mainForm.IsHandleCreated && Win32Api.GetForegroundWindow()==_mainForm.Handle;
+        if (!_initialHardwareDone || !foreground) return;
+        if (_sensorLaunchGate.TryConsume(true,true,true,_protectedInstallAtLaunch,_monitor.LatestSnapshot.IsAdministrator,_sensorBridge.IsRunning))
+            BeginElevatedSensorAccess();
+    }
+
     private void BeginElevatedSensorAccess()
     {
         if (_exiting || _monitor.LatestSnapshot.IsAdministrator || _sensorBridge.IsRunning) return;
+        _sensorLaunchGate.MarkManualAttempt();
         _mainForm.ShowSensorBridgePending();
         // Close local sensor sessions before the elevated sensor reader opens its own.
         _monitor.SuspendLocalForWorker();
@@ -462,12 +489,14 @@ internal sealed class SysPulseAppContext : ApplicationContext
             _monitor.ResumeLocalAfterWorker();
             SafeMainInvoke(() =>
             {
+                _mainForm.ShowSensorBridgeFinished(reason);
                 if (reason == "cancelled") _trayManager.ShowBalloon("SysPulse", _settings.IsVietnamese ? "Đã hủy quyền đọc cảm biến. Giao diện vẫn chạy bình thường." : "Sensor elevation cancelled; UI remains usable.", false);
                 else if (!string.IsNullOrWhiteSpace(reason)) _trayManager.ShowBalloon("SysPulse", _settings.IsVietnamese ? "Không kết nối được tiến trình đọc cảm biến; đã trở lại chế độ thường." : "Sensor reader unavailable; standard mode restored.", true);
             });
         }))
         {
             _monitor.ResumeLocalAfterWorker();
+            _mainForm.ShowSensorBridgeFinished("start-failed");
         }
     }
 
@@ -503,6 +532,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     _trayManager.ShowBalloon(_settings.IsVietnamese?"Ghi CSV bị dừng":"CSV logging stopped",result.csvError,true);
                 }
                 ApplySnapshotToUi(snap);
+                TryRememberedSensorAccess();
 
                 var due = _reminders.EvaluateDue(DateTime.Now, snap, _settings);
                 foreach (var trig in due)
@@ -582,8 +612,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
 
     private void OnSettingsChanged()
     {
-        if (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode == "bundled")
-            _jarvisVoice.PrepareBundledVoice();
+        TryPrepareVoiceAfterUiOpened();
         _pollTimer.Interval = Math.Clamp(_settings.RefreshIntervalMs, 500, 10000);
         _mainForm.SyncGlobalHotkeys();
         _floatingForm.ApplySettings();

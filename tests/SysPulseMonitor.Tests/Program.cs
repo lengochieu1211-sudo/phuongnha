@@ -872,5 +872,17 @@ unknownPower.ApplyWindowsPowerFlags(255,255);
 Assert(!unknownPower.ConfirmedCharging && !unknownPower.ConfirmedOnBattery && unknownPower.DescribePowerState(true).Contains("Chưa rõ"),"Unknown power flags never imply discharging/charging");
 powerState.ApplyWindowsPowerFlags(1,8);
 Assert(powerState.ConfirmedCharging,"Actual AC and charging flag enables advisory");
+var sensorGate = new SensorAccessLaunchGate();
+Assert(!new AppSettings().RememberSensorAccess, "Remembered sensor request defaults off");
+Assert(!sensorGate.TryConsume(false,true,true,true,false,false) && !sensorGate.TryConsume(true,false,true,true,false,false)
+    && !sensorGate.TryConsume(true,true,false,true,false,false) && !sensorGate.TryConsume(true,true,true,false,false,false)
+    && !sensorGate.TryConsume(true,true,true,true,true,false) && !sensorGate.TryConsume(true,true,true,true,false,true),
+    "No automated sensor UAC for off/not initialized/hidden/portable/admin/running");
+Assert(sensorGate.TryConsume(true,true,true,true,false,false) && !sensorGate.TryConsume(true,true,true,true,false,false),
+    "Remembered sensor request is once per UI process; cancellation does not retry");
+var manualGate=new SensorAccessLaunchGate(); manualGate.MarkManualAttempt();
+Assert(!manualGate.TryConsume(true,true,true,true,false,false), "Manual attempt suppresses later automatic request");
+var hpNoFan=new HardwareSnapshot{SensorWorkerActive=true,Cpu=new CpuInfo{PawnIoInstalled=true},Motherboard=new MotherboardInfo{Manufacturer="HP",Product="87FE"}};
+Assert(hpNoFan.PrimaryFanRpm==null && hpNoFan.DescribeFanTelemetry(true).Contains("HP:") && hpNoFan.DescribeFanTelemetry(true).Contains("chưa công bố RPM"),"HP without exposed fan retains unavailable state; no invented RPM");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
