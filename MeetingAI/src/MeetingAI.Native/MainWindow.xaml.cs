@@ -91,7 +91,7 @@ public partial class MainWindow : Window
         _playerClock.Tick+=(_,_)=>UpdatePlayback();_playerClock.Start();
         _player.MediaFailed += (_, e) => StatusText.Text = "Không phát được âm thanh: " + e.ErrorException.Message;
         _ready = true;UpdateProviderBadges();
-        TranscriptText.TextChanged += (_,_)=>UpdateControls();
+        TranscriptText.TextChanged += (_,_)=>UpdateControls();SummaryText.TextChanged+=(_,_)=>UpdateControls();NotesText.TextChanged+=(_,_)=>UpdateControls();Question.TextChanged+=(_,_)=>UpdateControls();
         _searchDelay.Tick += async (_,_)=>{_searchDelay.Stop();if(!_busy&&!HasEdits&&!_command.HasNativeJobs) await RefreshHistoryAsync();};
         UpdateControls();
         _timer.Tick += Poll;
@@ -152,7 +152,7 @@ public partial class MainWindow : Window
         var stt=SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Name:"Tự động";
         var chosen=SpeechProvider.SelectedItem is Choice<SttProviderType?> explicitStt?explicitStt.Id:null;
         var route=chosen??LocalWebApiServer.ResolveSpeechProvider(p,_store.GetSnapshot().ActiveSttProvider);
-        ProcessingPlan.Text=$"{route} → {name} · {(route==SttProviderType.LocalWhisper?"Âm thanh giữ trên máy":"Âm thanh gửi đến STT đã chọn")} · {(p==LlmProviderType.OfflineBuiltIn?"Text giữ trên máy":"Text gửi đến AI đã chọn")}";
+        ProcessingPlan.Text=$"{ProcessingReadiness.SpeechName(route)} → {name} · {(route==SttProviderType.LocalWhisper?"Âm thanh giữ trên máy":"Âm thanh gửi đến STT đã chọn")} · {(p==LlmProviderType.OfflineBuiltIn?"Text giữ trên máy":"Text gửi đến AI đã chọn")}";
         ProcessingPlan.ToolTip=ProcessingPlan.Text;ProcessingPlan.Foreground=(Brush)Resources[route==SttProviderType.LocalWhisper&&p==LlmProviderType.OfflineBuiltIn?"Muted":"TextColor"];
         SttBadge.Text=stt.StartsWith("STT:")?stt:"STT: "+stt;
         AiBadge.Text="AI: "+name;AiBadge.ToolTip=AiBadge.Text;
@@ -288,6 +288,8 @@ public partial class MainWindow : Window
             ShowMeeting(meeting);await AttachJob();
         });
     }
+    private static string StatusLabel(MeetingStatus status,bool review)=>status switch
+    {MeetingStatus.Recorded=>"Đã ghi âm",MeetingStatus.Transcribing=>"Đang nhận diện",MeetingStatus.Transcribed=>"Đã có lời thoại",MeetingStatus.Summarizing=>"Đang tóm tắt",MeetingStatus.Completed=>review?"Cần kiểm tra":"Đã tóm tắt",_=>"Cần kiểm tra"};
     private void ShowMeeting(MeetingRecord m)
     {
         if (_selected?.Id != m.Id) { _player.Close(); _playing=null;_playerOpened=false;_pendingSeek=null; _job=null; }
@@ -298,7 +300,7 @@ public partial class MainWindow : Window
         SummarySource.MaxWidth=220;SummarySource.ToolTip=SummarySource.Text;
         TotalTime.Text=TimeSpan.FromSeconds(Math.Max(0,m.DurationSeconds)).ToString(@"hh\:mm\:ss");
         if(_playing==null){_updatingSeek=true;try{Seek.Maximum=Math.Max(1,m.DurationSeconds);Seek.Value=0;PlayTime.Text="00:00";}finally{_updatingSeek=false;}}
-        MeetingMeta.Text=$"{m.CreatedAt:dd/MM/yyyy HH:mm} · {m.DetectedApp} · {TimeSpan.FromSeconds(m.DurationSeconds):hh\\:mm\\:ss} · {m.SttEngineUsed ?? m.Status.ToString()}";
+        MeetingMeta.Text=$"{m.CreatedAt:dd/MM/yyyy HH:mm} · {m.DetectedApp} · {TimeSpan.FromSeconds(m.DurationSeconds):hh\\:mm\\:ss} · {m.SttEngineUsed ?? StatusLabel(m.Status,m.SummaryNeedsReview)}";
         TranscriptText.Text=m.FullTranscript; SummaryText.Text=m.SummaryMarkdown; NotesText.Text=m.Notes;
         EditSummary.IsChecked=false; RenderSummary();
         if(!_recording.IsRecording) SetStudio(false);
@@ -412,6 +414,7 @@ public partial class MainWindow : Window
         StartButton.IsEnabled=CheckButton.IsEnabled=!capture&&available;
         NavStudioButton.IsEnabled=!processing&&!_busy&&!_closeInProgress&&(!capture||AuxVisible);ReturnMeetingButton.IsEnabled=available&&!capture;
         ReturnRecordingButton.Visibility=capture&&AuxVisible?Visibility.Visible:Visibility.Collapsed;ReturnRecordingButton.Content="Quay lại phòng ghi âm · "+Elapsed.Text;
+        TopStopRecordingButton.Visibility=capture?Visibility.Visible:Visibility.Collapsed;TopStopRecordingButton.IsEnabled=capture&&!_busy&&!_closeInProgress;
         ReturnMeetingButton.Visibility=(StudioView.Visibility==Visibility.Visible||AuxVisible)&&hasMeeting?Visibility.Visible:Visibility.Collapsed;
         StartButton.Visibility=CheckButton.Visibility=capture?Visibility.Collapsed:Visibility.Visible;
         RecordTitle.IsEnabled=!capture&&!_busy;
@@ -429,7 +432,9 @@ public partial class MainWindow : Window
         ErrorBannerText.Text=string.IsNullOrWhiteSpace(lastError)?"":"Lỗi gần nhất: "+lastError;
         ErrorOfflineButton.IsEnabled=OfflineButton.IsEnabled;
         Segments.IsEnabled=available&&!capture&&!HasEdits;
-        SendChatButton.IsEnabled=ClearChatButton.IsEnabled=Question.IsEnabled=hasMeeting&&available&&!capture;
+        Question.IsEnabled=hasMeeting&&available&&!capture&&!HasEdits;
+        SendChatButton.IsEnabled=Question.IsEnabled&&!string.IsNullOrWhiteSpace(Question.Text);
+        ClearChatButton.IsEnabled=Question.IsEnabled&&_selected?.ChatHistory.Count>0;
         var progressMatch=processing?System.Text.RegularExpressions.Regex.Match(_job?.Message??"",@"(?:Nhận diện|đang tải âm thanh) (\d{1,3})%"):null;
         int progressValue=0;
         bool validProgress=progressMatch?.Success==true&&int.TryParse(progressMatch.Groups[1].Value,out progressValue)&&progressValue is >=0 and <=100;
@@ -439,13 +444,18 @@ public partial class MainWindow : Window
         SpeechProvider.IsEnabled=LanguagePicker.IsEnabled=SummaryProvider.IsEnabled=TemplatePicker.IsEnabled=available&&!capture;
         QuickModel.IsEnabled=available&&!capture&&SummaryProvider.SelectedValue is LlmProviderType pr&&pr!=LlmProviderType.OfflineBuiltIn;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
-        RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=SaveTranscript.IsEnabled=SaveNotes.IsEnabled=ReviewSpeaker.IsEnabled=EditTranscript.IsEnabled=hasMeeting&&available&&!capture;MeetingTitle.IsReadOnly=!hasMeeting||!available||capture;
+        RenameButton.IsEnabled=DeleteButton.IsEnabled=ReviewSpeaker.IsEnabled=EditTranscript.IsEnabled=hasMeeting&&available&&!capture;MeetingTitle.IsReadOnly=!hasMeeting||!available||capture;
+        bool canSave=hasMeeting&&available&&!capture&&HasEdits;
+        SaveButton.IsEnabled=SaveTranscript.IsEnabled=SaveNotes.IsEnabled=canSave;
+        SaveButton.Visibility=EditSummary.IsChecked==true||HasEdits?Visibility.Visible:Visibility.Collapsed;
+        SaveTranscript.Visibility=EditTranscript.IsChecked==true||HasEdits?Visibility.Visible:Visibility.Collapsed;
+        CopyButton.IsEnabled=hasMeeting&&!string.IsNullOrWhiteSpace(SummaryText.Text);
         PlayButton.IsEnabled=PauseAudioButton.IsEnabled=StopAudioButton.IsEnabled=hasAudio&&!capture&&available;
-        ExportButton.IsEnabled=PrintButton.IsEnabled=hasMeeting&&available&&!capture;
+        ExportButton.IsEnabled=PrintButton.IsEnabled=hasMeeting&&available&&!capture&&!HasEdits;
         RefreshDeviceButton.IsEnabled=!capture&&available;
         EditSummary.IsEnabled=hasMeeting&&available&&!capture;
         ConfirmSummaryButton.Visibility=_selected?.SummaryNeedsReview==true&&!string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?Visibility.Visible:Visibility.Collapsed;
-        ConfirmSummaryButton.IsEnabled=hasMeeting&&available&&!capture;
+        ConfirmSummaryButton.IsEnabled=hasMeeting&&available&&!capture&&!HasEdits;
         StopButton.IsEnabled=capture&&!_busy&&!_closeInProgress;
         CaptureActions.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
         PauseButton.Visibility=StopButton.Visibility=capture?Visibility.Visible:Visibility.Collapsed;
@@ -546,13 +556,17 @@ public partial class MainWindow : Window
         if(_command.HasNativeJobs){ProcessingBlocked("Chờ tác vụ AI hiện tại kết thúc.");return;}
         if(action=="pipeline"&&string.IsNullOrWhiteSpace(_selected.AudioFilePath)&&!string.IsNullOrWhiteSpace(TranscriptText.Text))action="summarize";
         var provider=offline?LlmProviderType.OfflineBuiltIn:SummaryProvider.SelectedValue is LlmProviderType p?p:LlmProviderType.OfflineBuiltIn;
-        SttProviderType? speech=offline?SttProviderType.LocalWhisper:SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Id:null;
-        var actual= speech??LocalWebApiServer.ResolveSpeechProvider(provider,_store.GetSnapshot().ActiveSttProvider);
-        bool willTranscribe=action=="pipeline"||action=="transcribe";
-        bool sendsAudio=willTranscribe&&actual!=SttProviderType.LocalWhisper&&!string.IsNullOrWhiteSpace(_selected.AudioFilePath);
-        bool sendsText=action!="transcribe"&&provider!=LlmProviderType.OfflineBuiltIn;
-        if((sendsAudio||sendsText)&&MessageBox.Show(this,$"Sử dụng nhà cung cấp đã chọn ({(sendsAudio?"âm thanh ":"")}{(sendsText?"văn bản":"")}). Tiếp tục?","Xác nhận xử lý",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         var s=_store.GetSnapshot();
+        SttProviderType? speech=offline?SttProviderType.LocalWhisper:SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Id:null;
+        var actual=speech??LocalWebApiServer.ResolveSpeechProvider(provider,s.ActiveSttProvider);
+        bool willTranscribe=action=="pipeline"||action=="transcribe";
+        bool willSummarize=action!="transcribe";
+        if(willTranscribe&&(_selected.AudioFilePath is not string audioPath||!File.Exists(audioPath)))
+        {ProcessingBlocked("Không tìm thấy file ghi âm. Kiểm tra thư mục Data hoặc nhập lại bản ghi.");return;}
+        if(!willTranscribe&&string.IsNullOrWhiteSpace(TranscriptText.Text))
+        {ProcessingBlocked("Chưa có lời thoại để tóm tắt. Bấm Chuyển lời thoại trước.");return;}
+        var problem=ProcessingReadiness.Check(s,actual,provider,willTranscribe,willSummarize);
+        if(problem!=null){ProcessingBlocked(problem);return;}
         if(willTranscribe&&actual==SttProviderType.LocalWhisper)
         {
             if(!string.IsNullOrWhiteSpace(s.LocalWhisperModelPath)&&!File.Exists(s.LocalWhisperModelPath))
@@ -560,11 +574,20 @@ public partial class MainWindow : Window
             if(string.IsNullOrWhiteSpace(_whisper.ResolveInstalledModel(s.LocalWhisperModelPath)))
             {ProcessingBlocked("Chưa có model Whisper Offline. Vào Cài đặt → STT & Whisper để tải/chọn model và Lưu.");return;}
         }
-        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel),sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
+        bool sendsAudio=willTranscribe&&actual!=SttProviderType.LocalWhisper;
+        bool sendsText=willSummarize&&provider!=LlmProviderType.OfflineBuiltIn;
+        var summaryModel=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel);
+        if(sendsAudio||sendsText)
+        {
+            string audio=willTranscribe?(sendsAudio?"• Âm thanh → "+ProcessingReadiness.SpeechName(actual):"• Âm thanh giữ trên máy (Whisper Offline)"):"• Không gửi file âm thanh";
+            string text=willSummarize?(sendsText?"• Lời thoại → "+ProviderConfig.GetDisplayName(provider)+" / "+summaryModel:"• Tóm tắt nội bộ trên máy"):"• Không chạy tóm tắt";
+            if(MessageBox.Show(this,audio+"\n"+text+"\n\nCó thể phát sinh phí API nếu dùng dịch vụ Cloud. Tiếp tục?","Xác nhận xử lý",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        }
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=summaryModel,sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
         _job=Read<JobStatus>(r.GetProperty("job"));
         ProcessingPlan.Text=action=="summarize"?$"Tóm tắt bằng {ProviderConfig.GetDisplayName(provider)} · Không chạy lại STT":
-            $"{actual} → {(action=="transcribe"?"Lời thoại":ProviderConfig.GetDisplayName(provider))} · {(sendsAudio?"Gửi audio đã xác nhận":"Âm thanh giữ trên máy")}"+(sendsText?" · Gửi text đã xác nhận":"");
-        ProcessingPlan.ToolTip=ProcessingPlan.Text;SttBadge.Text=action=="summarize"?"STT: Không chạy":actual==SttProviderType.LocalWhisper?"STT: Whisper Offline":"STT: "+actual;AiBadge.Text=action=="transcribe"?"AI: Không tóm tắt":"AI: "+ProviderConfig.GetDisplayName(provider);
+            $"{ProcessingReadiness.SpeechName(actual)} → {(action=="transcribe"?"Lời thoại":ProviderConfig.GetDisplayName(provider))} · {(sendsAudio?"Gửi audio đã xác nhận":"Âm thanh giữ trên máy")}"+(sendsText?" · Gửi text đã xác nhận":"");
+        ProcessingPlan.ToolTip=ProcessingPlan.Text;SttBadge.Text=action=="summarize"?"STT: Không chạy":actual==SttProviderType.LocalWhisper?"STT: Whisper Offline":"STT: "+ProcessingReadiness.SpeechName(actual);AiBadge.Text=action=="transcribe"?"AI: Không tóm tắt":"AI: "+ProviderConfig.GetDisplayName(provider);
         JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
     }
     private async void GeminiDirect(object sender,RoutedEventArgs e)=>await Run(StartGeminiDirectAsync);
@@ -608,9 +631,9 @@ public partial class MainWindow : Window
         if(string.IsNullOrWhiteSpace(MeetingTitle.Text)){StatusText.Text="Tên cuộc họp không được để trống.";return;}
         var old=_selected;
         var summaryChanged=!SameText(SummaryText.Text,old.SummaryMarkdown);
-        bool confirm=summaryChanged&&MessageBox.Show(this,"Đã kiểm tra và xác nhận bản tóm tắt mới?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes;
+        bool confirm=false; // Save edits as draft; review confirmation is a separate, explicit action.
         var r=await Cmd("PUT",$"/api/meetings/{old.Id}",new {title=MeetingTitle.Text.Trim()==old.Title?null:MeetingTitle.Text.Trim(),fullTranscript=SameText(TranscriptText.Text,old.FullTranscript)?null:TranscriptText.Text,summaryMarkdown=summaryChanged?SummaryText.Text:null,notes=NotesText.Text,expectedFullTranscript=old.FullTranscript,expectedSummaryMarkdown=old.SummaryMarkdown,confirmSummaryReview=confirm});
-        ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));await RefreshHistoryAsync(old.Id);StatusText.Text="Đã lưu.";
+        ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));await RefreshHistoryAsync(old.Id);StatusText.Text=_selected?.SummaryNeedsReview==true?"Đã lưu dự thảo. Xác nhận sau khi đối chiếu.":"Đã lưu.";
     });
     private async void ConfirmSummary(object sender,RoutedEventArgs e)=>await Run(async()=>
     {
@@ -638,7 +661,7 @@ public partial class MainWindow : Window
         menu.SetResourceReference(Control.BackgroundProperty,"Panel");menu.SetResourceReference(Control.ForegroundProperty,"TextColor");
         foreach(var item in new[]{("Microsoft Word (.docx)","docx"),("PDF · In / lưu PDF","pdf"),("Danh sách công việc (.xlsx)","xlsx"),("Word cũ (.doc)","doc"),("Markdown (.md)","md"),("Trang Web (.html)","html"),("Văn bản (.txt)","txt"),("Phụ đề (.srt)","srt"),("Sao chép biên bản","copy")})
         {
-            var entry=new MenuItem{Header=item.Item1};entry.Click+=(_,_)=>{if(item.Item2=="pdf")PrintPdf(this,new RoutedEventArgs());else if(item.Item2=="copy"){if(!string.IsNullOrWhiteSpace(SummaryText.Text))Clipboard.SetText(SummaryText.Text);}else{ExportFormat.SelectedItem=item.Item2;ExportMeeting(this,new RoutedEventArgs());}};menu.Items.Add(entry);
+            var entry=new MenuItem{Header=item.Item1};entry.Click+=(_,_)=>{if(item.Item2=="pdf")PrintPdf(this,new RoutedEventArgs());else if(item.Item2=="copy"){CopySummary(this,new RoutedEventArgs());}else{ExportFormat.SelectedItem=item.Item2;ExportMeeting(this,new RoutedEventArgs());}};menu.Items.Add(entry);
         }
         menu.IsOpen=true;
     }
@@ -656,10 +679,11 @@ public partial class MainWindow : Window
         var dialog=new PrintDialog();
         if(dialog.ShowDialog()!=true)return;
         var markdown=string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?_selected.FullTranscript:_selected.SummaryMarkdown;
+        if(!string.IsNullOrWhiteSpace(_selected.Notes))markdown+="\n\n## Ghi chú\n"+_selected.Notes;
         var doc=MinutesDocument.Build(markdown,Brushes.Black,Brushes.DarkBlue,Brushes.AliceBlue);
         doc.PagePadding=new Thickness(48);doc.FontSize=12;doc.PageWidth=dialog.PrintableAreaWidth;doc.PageHeight=dialog.PrintableAreaHeight;
         var first=doc.Blocks.FirstBlock;
-        if(first!=null){doc.Blocks.InsertBefore(first,new Paragraph(new Run(_selected.Title)){FontSize=20,FontWeight=FontWeights.Bold});if(_selected.SummaryNeedsReview)doc.Blocks.InsertBefore(first,new Paragraph(new Run("DỰ THẢO – CẦN KIỂM TRA")));}
+        if(first!=null){doc.Blocks.InsertBefore(first,new Paragraph(new Run(_selected.Title)){FontSize=20,FontWeight=FontWeights.Bold});doc.Blocks.InsertBefore(first,new Paragraph(new Run($"{_selected.CreatedAt:dd/MM/yyyy HH:mm} · {(_selected.SummaryProviderUsed??"Lời thoại")} · {_selected.SummaryModelUsed}")){FontSize=10});if(_selected.SummaryNeedsReview)doc.Blocks.InsertBefore(first,new Paragraph(new Run("DỰ THẢO – CẦN KIỂM TRA")));}
         dialog.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator,"MeetingAI – "+_selected.Title);
         StatusText.Text="Đã chuyển tài liệu đến máy in đã chọn.";
     }
@@ -688,7 +712,7 @@ public partial class MainWindow : Window
     private void TranscriptModeChanged(object sender,RoutedEventArgs e){if(TranscriptText==null||SegmentPane==null)return;bool edit=EditTranscript.IsChecked==true;bool hasSegments=_selected?.Segments.Count>0;bool dirty=_selected!=null&&!SameText(TranscriptText.Text,_selected.FullTranscript);bool showText=edit||dirty||!hasSegments;SegmentPane.Visibility=showText?Visibility.Collapsed:Visibility.Visible;TranscriptText.Visibility=showText?Visibility.Visible:Visibility.Collapsed;UpdateControls();}
     private void CopySummary(object sender,RoutedEventArgs e){if(!string.IsNullOrWhiteSpace(SummaryText.Text))Clipboard.SetText((_selected?.SummaryNeedsReview==true?"CẢNH BÁO: Biên bản cần cập nhật.\n\n":"")+SummaryText.Text);}
     private void CopyTranscript(object sender,RoutedEventArgs e){if(!string.IsNullOrWhiteSpace(TranscriptText.Text))Clipboard.SetText(TranscriptText.Text);}
-    private void MeetingTitleChanged(object sender,TextChangedEventArgs e){if(_ready&&_selected!=null&&MeetingTitle.Text!=_selected.Title)StatusText.Text="Tên cuộc họp đã sửa · Ctrl+S để lưu.";}
+    private void MeetingTitleChanged(object sender,TextChangedEventArgs e){if(_ready&&_selected!=null&&MeetingTitle.Text!=_selected.Title)StatusText.Text="Tên cuộc họp đã sửa · Ctrl+S để lưu.";if(_ready)UpdateControls();}
     private void QuestionKeyDown(object sender,System.Windows.Input.KeyEventArgs e){if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;SendQuestion(sender,new RoutedEventArgs());}}
     private void SaveShortcut(object sender,System.Windows.Input.KeyEventArgs e){if(e.Key==System.Windows.Input.Key.S&&(System.Windows.Input.Keyboard.Modifiers&System.Windows.Input.ModifierKeys.Control)!=0&&SaveButton.IsEnabled){e.Handled=true;SaveEdits(sender,new RoutedEventArgs());}}
     private void NextTranscriptMatch(object sender,RoutedEventArgs e){if(SegmentPane.Visibility==Visibility.Visible){if(Segments.Items.Count>0){Segments.SelectedIndex=(Segments.SelectedIndex+1)%Segments.Items.Count;Segments.ScrollIntoView(Segments.SelectedItem);}}else SelectTranscriptMatch(TranscriptText.SelectionStart+TranscriptText.SelectionLength);}
@@ -719,8 +743,11 @@ public partial class MainWindow : Window
     {
         if(_selected==null||HasEdits||_command.HasNativeJobs||_recording.IsRecording||string.IsNullOrWhiteSpace(Question.Text))return;
         var p=SummaryProvider.SelectedValue is LlmProviderType s?s:LlmProviderType.OfflineBuiltIn;
-        if(p!=LlmProviderType.OfflineBuiltIn&&MessageBox.Show(this,"Gửi nội dung cuộc họp đến AI đã chọn?","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/chat",new{question=Question.Text,provider=p,model=QuickModel.SelectedItem as string});ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));Question.Clear();
+        var cfg=_store.GetSnapshot();var error=ProcessingReadiness.Check(cfg,SttProviderType.LocalWhisper,p,false,true);
+        if(error!=null){StatusText.Text=error;return;}
+        var model=QuickModel.SelectedItem as string??cfg.GetProviderConfig(p).SelectedModel;
+        if(p!=LlmProviderType.OfflineBuiltIn&&MessageBox.Show(this,$"Gửi nội dung cuộc họp và câu hỏi đến {ProviderConfig.GetDisplayName(p)} ({model})? Có thể tính phí Cloud.","Xác nhận",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/chat",new{question=Question.Text,provider=p,model});ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));Question.Clear();
     });
     private async void ClearChat(object sender,RoutedEventArgs e)=>await Run(async()=>{if(_selected!=null&&!HasEdits&&!_command.HasNativeJobs&&MessageBox.Show(this,"Xóa lịch sử hỏi đáp?","Xác nhận",MessageBoxButton.YesNo)==MessageBoxResult.Yes){var r=await Cmd("DELETE",$"/api/meetings/{_selected.Id}/chat");ShowMeeting(Read<MeetingRecord>(r.GetProperty("meeting")));}});
     private void OpenSettings(object sender,RoutedEventArgs e)
@@ -855,7 +882,7 @@ public partial class MainWindow : Window
         var edit=EditSummary.IsChecked==true;
         SummaryText.Visibility=edit?Visibility.Visible:Visibility.Collapsed;
         SummaryPreview.Visibility=edit?Visibility.Collapsed:Visibility.Visible;
-        if(!edit)RenderSummary();else EmptySummaryPanel.Visibility=Visibility.Collapsed;
+        if(!edit)RenderSummary();else EmptySummaryPanel.Visibility=Visibility.Collapsed;UpdateControls();
     }
     private void RenderSummary()
     {
@@ -881,7 +908,7 @@ public partial class MainWindow : Window
     {
         History.ApplyTemplate();
         var surface=History.Template.FindName("ListSurface",History) as Border;
-        return !History.IsEnabled&&surface?.Background is SolidColorBrush brush&&brush.Color==((SolidColorBrush)Resources["Sidebar"]).Color&&SttBadge.Text.Contains("Whisper")&&ProcessingPlan.Text.Contains("LocalWhisper");
+        return !History.IsEnabled&&surface?.Background is SolidColorBrush brush&&brush.Color==((SolidColorBrush)Resources["Sidebar"]).Color&&SttBadge.Text.Contains("Whisper")&&ProcessingPlan.Text.Contains("Whisper Offline");
     }
     internal async Task<bool> SmokeCancelRunningAnalysis()
     {
@@ -943,6 +970,19 @@ public partial class MainWindow : Window
         MeetingTitle.Text=title;
         await SaveEditsCore();
         return _selected.Title==title;
+    }
+    internal async Task<bool> SmokeDraftSave()
+    {
+        if(_selected==null||string.IsNullOrWhiteSpace(_selected.SummaryMarkdown))return false;
+        var old=_selected;var changed=old.SummaryMarkdown+"\n\nCI draft revision";
+        EditSummary.IsChecked=true;SummaryText.Text=changed;UpdateControls();
+        if(!SaveButton.IsEnabled||!SaveButton.IsVisible)return false;
+        await SaveEditsCore();
+        var result=_repo.GetById(old.Id);
+        bool saved=result?.SummaryMarkdown==changed&&result.SummaryNeedsReview;
+        // Synthetic fixture only: restore initial content for the export checks.
+        _repo.Update(old.Id,m=>{m.SummaryMarkdown=old.SummaryMarkdown;m.SummaryNeedsReview=old.SummaryNeedsReview;});await RefreshHistoryAsync(old.Id);
+        return saved;
     }
     internal bool SmokeTranscriptTimeline()
     {
@@ -1010,14 +1050,16 @@ public partial class MainWindow : Window
         _store.Update(s=>s.ActiveLlmProvider=old);LoadSettings();UpdateControls();
         return shown&&switched;
     }
+    private RecordingStatusSnapshot? _smokeRecordingBefore;
     internal bool SmokeAudioCheckView()
     {
+        _smokeRecordingBefore=_recording;_timer.Stop();
         var sample=new RecordingStatusSnapshot{IsRecording=true,IsAudioCheck=true,Mode=RecordingMode.Both,ElapsedSeconds=3,SystemSourceActive=true,MicSourceActive=true,SystemLevel=.2f,SystemDeviceName="CI Loa",MicDeviceName="CI Micro"};
-        UpdateAudioCheckUi(sample);bool first=AudioCheckPanel.IsVisible&&AudioCheckInstruction.Text.Contains("Bước Loa")&&AudioCheckSystem.Text.Contains("Đã thấy tín hiệu");
+        _recording=sample;UpdateAudioCheckUi(sample);UpdateControls();bool first=TopStopRecordingButton.IsVisible&&TopStopRecordingButton.IsEnabled&&AudioCheckPanel.IsVisible&&AudioCheckInstruction.Text.Contains("Bước Loa")&&AudioCheckSystem.Text.Contains("Đã thấy tín hiệu");
         sample.ElapsedSeconds=12;sample.SystemLevel=0;sample.MicLevel=.2f;UpdateAudioCheckUi(sample);
         return first&&AudioCheckInstruction.Text.Contains("Bước Micro")&&AudioCheckMic.Text.Contains("Đã thấy tín hiệu");
     }
-    internal void SmokeResetAudioCheckView()=>UpdateAudioCheckUi(new RecordingStatusSnapshot());
+    internal void SmokeResetAudioCheckView(){_recording=_smokeRecordingBefore??new RecordingStatusSnapshot();_smokeRecordingBefore=null;UpdateAudioCheckUi(_recording);UpdateControls();_timer.Start();}
     internal async Task<bool> SmokeSegmentFlag()
     {
         ContentTabs.SelectedIndex=1;
@@ -1031,7 +1073,18 @@ public partial class MainWindow : Window
     {
         ContentTabs.SelectedIndex=2;Question.Text="Tóm tắt đầu việc";SendChatButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var deadline=DateTime.UtcNow.AddSeconds(20);while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
-        return !_busy&&ChatBubbles.Items.Count>=2&&_selected?.ChatHistory.Count>=2;
+        if(_busy||ChatBubbles.Items.Count<2||_selected?.ChatHistory.Count<2)return false;
+        ChatBubbles.ScrollIntoView(ChatBubbles.Items[ChatBubbles.Items.Count-1]);UpdateLayout();
+        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        var row=ChatBubbles.ItemContainerGenerator.ContainerFromIndex(ChatBubbles.Items.Count-1);
+        return row is DependencyObject obj&&FindVisual<ChatMarkdownView>(obj)?.Document.Blocks.OfType<Table>().Any()==true;
+    }
+    private static T? FindVisual<T>(DependencyObject root) where T:DependencyObject
+    {
+        if(root is T item)return item;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            if(FindVisual<T>(VisualTreeHelper.GetChild(root,i)) is T matched)return matched;
+        return null;
     }
     internal void SmokeLightTheme(bool light)=>ApplyTheme(light);
     internal bool SmokeRestoredRecordingControls()

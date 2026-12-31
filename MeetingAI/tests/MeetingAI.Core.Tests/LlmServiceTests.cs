@@ -27,6 +27,24 @@ public sealed class LlmServiceTests
     }
 
     [Fact]
+    public void ProcessingPreflight_RequiresOnlySelectedStepsAndNeverChangesProvider()
+    {
+        var settings=new AppSettings{ActiveLlmProvider=LlmProviderType.OpenAI,ActiveSttProvider=SttProviderType.OpenAIWhisper};
+        Assert.Null(ProcessingReadiness.Check(settings,SttProviderType.GeminiAudio,LlmProviderType.OfflineBuiltIn,false,true));
+        Assert.Contains("Google Gemini Audio",ProcessingReadiness.Check(settings,SttProviderType.GeminiAudio,LlmProviderType.OfflineBuiltIn,true,true));
+        settings.GetProviderConfig(LlmProviderType.Gemini).ApiKey="fixture";
+        Assert.Null(ProcessingReadiness.Check(settings,SttProviderType.GeminiAudio,LlmProviderType.OfflineBuiltIn,true,true));
+        Assert.Contains("OpenAI",ProcessingReadiness.Check(settings,SttProviderType.LocalWhisper,LlmProviderType.OpenAI,true,true));
+        Assert.Null(ProcessingReadiness.Check(settings,SttProviderType.LocalWhisper,LlmProviderType.OpenAI,true,false));
+        Assert.Equal(LlmProviderType.OpenAI,settings.ActiveLlmProvider);
+        Assert.Equal(SttProviderType.OpenAIWhisper,settings.ActiveSttProvider);
+        settings.CustomSttBaseUrl="file:///tmp/bad";
+        Assert.Contains("Custom STT",ProcessingReadiness.Check(settings,SttProviderType.CustomOpenAIWhisper,LlmProviderType.OfflineBuiltIn,true,false));
+        settings.CustomSttBaseUrl="http://localhost:1234/v1";
+        Assert.Null(ProcessingReadiness.Check(settings,SttProviderType.CustomOpenAIWhisper,LlmProviderType.OfflineBuiltIn,true,false));
+    }
+
+    [Fact]
     public async Task Chat_StaleSummaryAndOldAnswersAreExcludedFromPrompt()
     {
         var handler = new MockHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

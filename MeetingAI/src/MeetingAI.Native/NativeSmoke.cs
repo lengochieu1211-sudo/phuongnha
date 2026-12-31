@@ -66,7 +66,7 @@ internal static class NativeSmoke
             checks.Add("Original segmented mode, auto-process preference, audio-level display and import zone");
             Check(window.SmokeOnboardingMissingKey(),"Missing key onboarding or explicit offline switch failed");checks.Add("Original missing-cloud-key banner and explicit Offline action");
             Check(window.SmokeAudioCheckView(),"Audio source check phases missing");await Capture(window,Path.Combine(dir,"12-native-audio-check-synthetic.png"));window.SmokeResetAudioCheckView();
-            checks.Add("Original two-step source check UI uses synthetic signal status, no physical audio claim");
+            checks.Add("Original two-step source check UI and always-visible top stop use synthetic signal status, no physical audio claim");
             window.SmokeLightTheme(true);await Capture(window,Path.Combine(dir,"13-native-light-theme.png"));window.SmokeLightTheme(false);
             var input=Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
             var model=Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
@@ -180,6 +180,7 @@ internal static class NativeSmoke
             Check(await window.SmokeTitleSave("CI cuộc họp kiểm thử"),"Inline title was not saved");
             Check(repo.GetById(done.Id)?.Title=="CI cuộc họp kiểm thử","Inline title persistence mismatch");
             checks.Add("Inline title saved without rewriting transcript");
+            Check(await window.SmokeDraftSave(),"Summary edit did not preserve explicit draft review");checks.Add("Save edited summary as draft without implicit review confirmation");
             Check(window.SmokeAssistant(),"Assistant popover did not open and close");
             checks.Add("Non-modal assistant popover");
             var assistantPanel=window.SmokeOpenAssistantPanel();
@@ -215,7 +216,7 @@ internal static class NativeSmoke
             Check(await window.SmokeAwaitAnalysisIdle(),"Text analysis controls stayed busy after completion");
             await window.SmokeRefresh(tm.Id);
             await Capture(window,Path.Combine(dir,"04-native-text.png"));
-            Check(await window.SmokeChatBubbles(),"Original chat bubble/real offline question failed");await Capture(window,Path.Combine(dir,"14-native-chat.png"));checks.Add("Actual Offline chat saved and rendered in separate role bubbles");
+            Check(await window.SmokeChatBubbles(),"Original chat bubble/real offline question failed");await Capture(window,Path.Combine(dir,"14-native-chat.png"));checks.Add("Actual Offline chat saved and rendered as Markdown table in separate role bubbles");
             var pasteJob=await window.SmokePasteAndSummarize("CI Paste direct","Đội thi công gửi báo cáo vào ngày mai.",true)??throw new InvalidOperationException("Paste did not start offline summary");
             var pasteClock=Stopwatch.StartNew();
             while(pasteJob.State=="running"&&pasteClock.Elapsed<TimeSpan.FromSeconds(30)){
