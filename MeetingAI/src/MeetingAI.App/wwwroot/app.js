@@ -880,7 +880,10 @@
 
     // Toggle audio-dependent buttons cleanly when text-only meeting
     const hasAudio = !!m.audioFilePath;
-    $('runPipelineBtn').classList.toggle('hidden', !hasAudio);
+    const resumeSummary = !!m.pipelineSummaryPending && hasTranscript;
+    $('runPipelineBtn').classList.toggle('hidden', !hasAudio && !resumeSummary);
+    $('runPipelineBtn').querySelector('span').textContent = resumeSummary ? 'Tiếp tục tóm tắt' : 'Xử lý & tóm tắt';
+    $('runPipelineBtn').title = resumeSummary ? 'Lời thoại đã lưu; không nhận diện lại. Chọn Chuyển lời thoại để làm lại.' : 'Nhận diện rồi tóm tắt';
     $('runTranscribeBtn').classList.toggle('hidden', !hasAudio);
 
     // Audio player
@@ -1198,6 +1201,7 @@
       toast('Hãy lưu hoặc bỏ thay đổi đang sửa trước khi xử lý AI.', 'info');
       return;
     }
+    if (action === 'pipeline' && m.pipelineSummaryPending && (m.fullTranscript || '').trim()) action = 'summarize';
     const selectedStt = overrides?.sttProvider || $('quickSttSelect')?.value || 'auto';
     const payload = {
       provider: (overrides && overrides.provider) || $('quickProviderSelect').value || 'OfflineBuiltIn',

@@ -1317,6 +1317,12 @@ public sealed class LocalWebApiServer : IDisposable
             return (existingJob, true);
         }
 
+        // After the durable STT commit, "process again" must not resend audio or
+        // rerun expensive local recognition if the summary failed/cancelled.
+        // Explicit transcribe remains available for changing STT/model/language.
+        bool resumeSummary = action == "pipeline" && _repo.GetById(meetingId)?.CanResumePipelineSummary() == true;
+        if (resumeSummary) action = "summarize";
+
         // Prune old finished jobs so _jobs never grows unbounded in long-running sessions
         if (_jobs.Count > 100)
         {
@@ -1367,6 +1373,7 @@ public sealed class LocalWebApiServer : IDisposable
                         cfg,templateId,settings.CustomSummaryPrompt,settings.SummaryLanguage,msg=>job.Message=msg,ct,warning=>directCleanupWarning=warning);
                     ct.ThrowIfCancellationRequested();
                     RequireJobUpdate(meetingId,m=>{
+                        m.PipelineSummaryPending=false;
                         m.SummaryMarkdown="> Nguồn: Gemini Audio trực tiếp — không tạo bản gỡ băng đầy đủ.\n\n"+summary;
                         m.SummaryNeedsReview=true;
                         m.SummaryTemplateId=templateId;
@@ -1422,6 +1429,7 @@ public sealed class LocalWebApiServer : IDisposable
                         {
                             m.DurationSeconds = result.Segments.Max(s => s.EndSeconds);
                         }
+                        m.PipelineSummaryPending = action == "pipeline";
                         m.Status = MeetingStatus.Transcribed;
                     });
                     _repo.ClearSpeechCheckpoint(meetingId);
@@ -1449,7 +1457,7 @@ public sealed class LocalWebApiServer : IDisposable
                         m.LastError = null;
                     });
 
-                    job.Message = $"Đang tóm tắt bằng {ProviderConfig.GetDisplayName(provider)} ({cfg.SelectedModel})...";
+                    job.Message = (resumeSummary ? "Lời thoại đã lưu · Không nhận diện lại. " : "") + $"Đang tóm tắt bằng {ProviderConfig.GetDisplayName(provider)} ({cfg.SelectedModel})...";
 
                     var summary = await _llm.SummarizeMeetingAsync(
                         cfg,
@@ -1464,6 +1472,7 @@ public sealed class LocalWebApiServer : IDisposable
                     ct.ThrowIfCancellationRequested();
                     RequireJobUpdate(meetingId, m =>
                     {
+                        m.PipelineSummaryPending = false;
                         m.SummaryMarkdown = reviewCount == 0 ? summary :
                             $"> Biên bản tạm: {reviewCount} đoạn lời thoại cần xác minh chưa được đưa vào nội dung.\n\n" + summary;
                         m.SummaryNeedsReview = reviewCount > 0;
@@ -1503,7 +1512,8 @@ public sealed class LocalWebApiServer : IDisposable
                 TryPersistJobState(meetingId, m =>
                 {
                     m.Status = MeetingStatus.Error;
-                    m.LastError = job.Error;
+                    m.LastError = job.Error + (m.CanResumePipelineSummary() && action != "transcribe"
+                        ? " Lời thoại đã lưu. Chọn Tiếp tục tóm tắt để không nhận diện lại." : "");
                 });
             }
             finally

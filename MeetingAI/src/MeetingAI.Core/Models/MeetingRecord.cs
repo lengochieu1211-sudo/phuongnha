@@ -48,6 +48,11 @@ public sealed class MeetingRecord
     public string? SttEngineUsed { get; set; }
     public List<TranscriptSegment> Segments { get; set; } = new();
     public string FullTranscript { get; set; } = string.Empty;
+    // Durable boundary: recognition committed, but its pipeline summary has not completed.
+    // Retrying the pipeline continues from the saved (possibly edited) transcript.
+    // An explicit Transcribe always requests fresh recognition.
+    public bool PipelineSummaryPending { get; set; }
+    public bool CanResumePipelineSummary() => PipelineSummaryPending && !string.IsNullOrWhiteSpace(FullTranscript);
 
     public string? SummaryTemplateId { get; set; }
     public string? SummaryProviderUsed { get; set; }

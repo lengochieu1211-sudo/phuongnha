@@ -132,7 +132,9 @@ public sealed class MeetingRepository
                 {
                     m.Status = !string.IsNullOrWhiteSpace(m.FullTranscript) ? MeetingStatus.Transcribed : MeetingStatus.Recorded;
                     if (!string.IsNullOrWhiteSpace(m.SummaryMarkdown)) m.SummaryNeedsReview = true;
-                    m.LastError = "Lần xử lý trước bị gián đoạn. Bản ghi và kết quả đã lưu được giữ lại. Bấm xử lý lại để tiếp tục.";
+                    m.LastError = m.CanResumePipelineSummary()
+                        ? "Lần xử lý trước bị gián đoạn sau khi nhận diện. Chọn Tiếp tục tóm tắt; không nhận diện lại."
+                        : "Lần xử lý trước bị gián đoạn. Bản ghi và kết quả đã lưu được giữ lại. Bấm xử lý lại để tiếp tục.";
                 }) != null) count++;
             }
         }

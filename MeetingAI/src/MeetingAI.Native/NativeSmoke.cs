@@ -221,6 +221,22 @@ internal static class NativeSmoke
             checks.Add("Native export-save Word, Excel, SRT, Markdown");
             Check(window.SmokeExportMenu(),"Completed meeting native export menu scope/row counts incorrect");
             checks.Add("Native Word/PDF scope choices and Excel row availability on empty/completed records");
+            // Real native entry point: simulate an interrupted summary after a durable STT commit.
+            // The retry must work even without an installed STT model.
+            repo.Update(done.Id,m=>{m.PipelineSummaryPending=true;m.Status=MeetingStatus.Error;m.LastError="Kiểm thử: lập biên bản bị gián đoạn. Lời thoại đã lưu.";});
+            await window.SmokeRefresh(done.Id);
+            settings.Update(s=>s.LocalWhisperModelPath=Path.Combine(root,"missing-model.bin"));
+            Check(window.SmokeResumeSummaryVisible(),"Resume summary button not available");
+            await Capture(window,Path.Combine(dir,"17-native-resume-summary.png"));
+            var retryJob=await window.SmokeClickPipeline()??throw new InvalidOperationException("Resume button blocked by absent STT model: "+window.SmokeAnalysisMessage);
+            var retryTimer=Stopwatch.StartNew();
+            while(retryJob.State=="running"&&retryTimer.Elapsed<TimeSpan.FromSeconds(30)){
+                await Task.Delay(150);retryJob=MainWindow.Read<JobStatus>((await api.InvokeNativeAsync("GET",$"/api/jobs/{retryJob.JobId}")).GetProperty("job"));
+            }
+            Check(retryJob.State=="completed"&&retryJob.Type=="summarize"&&repo.GetById(done.Id)?.PipelineSummaryPending==false&&repo.GetById(done.Id)?.FullTranscript==done.FullTranscript,"Retry reran STT or lost committed transcript");
+            Check(await window.SmokeAwaitAnalysisIdle(),"Resume summary remained busy");
+            settings.Update(s=>s.LocalWhisperModelPath=model);
+            checks.Add("Real native resume button completes summary without STT model or repeated recognition");
             var text=await api.InvokeNativeAsync("POST","/api/meetings/create-text",new{title="Cuộc họp mẫu",transcript="Chúng ta thống nhất hoàn thành công việc vào thứ Sáu.\nAnh Nam gửi báo cáo ngày mai."});
             var tm=MainWindow.Read<MeetingRecord>(text.GetProperty("meeting"));
             await api.InvokeNativeAsync("PUT",$"/api/meetings/{tm.Id}",new{notes="Kiểm tra bản nháp",expectedFullTranscript=tm.FullTranscript});

@@ -429,7 +429,10 @@ public partial class MainWindow : Window
         OfflineButton.IsEnabled=canProcess&&(hasAudio||hasTranscript);
         ImportButton.IsEnabled=PasteButton.IsEnabled=Dropzone.IsEnabled=!capture&&available;AutoProcess.IsEnabled=!capture&&available;
         Search.IsEnabled=!_busy&&!_closeInProgress&&!processing&&!capture&&!dirty;History.IsEnabled=available&&!capture;
-        PipelineButton.IsEnabled=canProcess&&(hasAudio||string.IsNullOrWhiteSpace(_selected?.AudioFilePath)&&hasTranscript);
+        bool resumeSummary=_selected?.CanResumePipelineSummary()==true&&hasTranscript;
+        PipelineButton.Content=resumeSummary?"✦ Tiếp tục tóm tắt":"✦ Xử lý & tóm tắt";
+        PipelineButton.ToolTip=resumeSummary?"Lời thoại đã lưu. Chỉ tóm tắt, không nhận diện lại hoặc gửi âm thanh. Muốn nhận diện lại, chọn Chuyển lời thoại.":"Nhận diện file ghi âm rồi lập biên bản. Nếu đã có lời thoại, dùng Tóm tắt để không nhận diện lại.";
+        PipelineButton.IsEnabled=canProcess&&(resumeSummary||hasAudio||string.IsNullOrWhiteSpace(_selected?.AudioFilePath)&&hasTranscript);
         EmptyAiButton.IsEnabled=PipelineButton.IsEnabled;EmptyOfflineButton.IsEnabled=OfflineButton.IsEnabled;
         var lastError=_selected?.LastError;
         ErrorBanner.Visibility=!processing&&!string.IsNullOrWhiteSpace(lastError)?Visibility.Visible:Visibility.Collapsed;
@@ -561,7 +564,7 @@ public partial class MainWindow : Window
         if(HasEdits){ProcessingBlocked("Lưu nội dung trước khi xử lý.");return;}
         if(_recording.IsRecording||_recording.HasPendingSave||_recording.HasRecordingFault){ProcessingBlocked("Dừng và lưu bản ghi trước khi phân tích.");return;}
         if(_command.HasNativeJobs){ProcessingBlocked("Chờ tác vụ AI hiện tại kết thúc.");return;}
-        if(action=="pipeline"&&string.IsNullOrWhiteSpace(_selected.AudioFilePath)&&!string.IsNullOrWhiteSpace(TranscriptText.Text))action="summarize";
+        if(action=="pipeline"&&(_selected.CanResumePipelineSummary()||string.IsNullOrWhiteSpace(_selected.AudioFilePath))&&!string.IsNullOrWhiteSpace(TranscriptText.Text))action="summarize";
         var provider=offline?LlmProviderType.OfflineBuiltIn:SummaryProvider.SelectedValue is LlmProviderType p?p:LlmProviderType.OfflineBuiltIn;
         var s=_store.GetSnapshot();
         SttProviderType? speech=offline?SttProviderType.LocalWhisper:SpeechProvider.SelectedItem is Choice<SttProviderType?> st?st.Id:null;
@@ -930,6 +933,7 @@ public partial class MainWindow : Window
         if(_busy)throw new TimeoutException("Analysis button did not return.");
         return _job;
     }
+    internal bool SmokeResumeSummaryVisible()=>PipelineButton.IsEnabled&&PipelineButton.Content?.ToString()?.Contains("Tiếp tục tóm tắt")==true;
     internal bool SmokeRunningRouteAndTheme()
     {
         History.ApplyTemplate();

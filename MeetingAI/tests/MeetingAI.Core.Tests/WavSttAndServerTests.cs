@@ -1530,6 +1530,81 @@ public sealed class WavSttAndServerTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(wav));
     }
 
+    private sealed class PipelineRetryHandler(bool cancelFirst) : HttpMessageHandler
+    {
+        public int Calls;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            var call=Interlocked.Increment(ref Calls);
+            Assert.Contains(":generateContent",request.RequestUri!.AbsolutePath);
+            var json=await request.Content!.ReadAsStringAsync(ct);
+            Assert.DoesNotContain("inlineData",json);
+            Assert.DoesNotContain("fileData",json);
+            if(call==1)
+            {
+                Entered.TrySetResult();
+                if(cancelFirst) await Task.Delay(Timeout.Infinite,ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content=new StringContent("""{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"Incomplete"}]}}]}""") };
+            }
+            Assert.Contains("EDITED_EVIDENCE",json);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content=new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Verified retry minutes"}]}}]}""") };
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PipelineSummaryRetry_PreservesCommittedEditedTranscript_NoRepeatedStt(bool cancelFirst)
+    {
+        var store=new SettingsStore(_tempRoot,true);
+        var repo=new MeetingRepository(_tempRoot,true);
+        var wav=repo.CreateRecordingFilePath("retry-fixture");
+        WavUtils.Write16kMonoPcmWav(wav,Enumerable.Range(0,48000).Select(i=>(float)(.04*Math.Sin(i*.03))).ToArray());
+        byte[] original=File.ReadAllBytes(wav);
+        var model=Path.Combine(_tempRoot,"fixture.bin");File.WriteAllBytes(model,new byte[]{1,2,3});
+        store.Update(s=>{s.LocalWhisperModelPath=model;s.ActiveSttProvider=SttProviderType.LocalWhisper;s.SttLanguage="en";
+            s.GetProviderConfig(LlmProviderType.Gemini).ApiKey="fixture";});
+        var m=repo.Save(new MeetingRecord{AudioFilePath=wav,DurationSeconds=3,SummaryMarkdown="Old draft"});
+        var runner=new TemporaryHistoryLossRunner(()=>{});
+        using var handler=new PipelineRetryHandler(cancelFirst);
+        using var http=new HttpClient(handler);
+        using var recorder=new DummyRecorder();
+        using var native=new LocalWebApiServer(store,repo,recorder,new LlmService(http),new SttService(localRunner:runner),new LocalWhisperManager(_tempRoot),_=>null,inProcessOnly:true);
+        string path=$"/api/meetings/{m.Id}";
+        async Task<string> Start(string action,string sttProvider)
+        {
+            var reply=await native.InvokeNativeAsync("POST",path+"/"+action,new{provider="Gemini",model="gemini-2.5-flash",sttProvider});
+            return reply.GetProperty("job").GetProperty("jobId").GetString()!;
+        }
+        async Task<JobStatus> Wait(string id)
+        {
+            for(int i=0;i<250;i++){var j=native.GetNativeJobStatus(id)!;if(j.State!="running"&&!native.HasNativeJobs)return j;await Task.Delay(25);}
+            throw new TimeoutException("Pipeline fixture did not finish");
+        }
+        string first=await Start("pipeline","LocalWhisper");
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if(cancelFirst) await native.InvokeNativeAsync("POST",$"/api/jobs/{first}/cancel");
+        Assert.Equal(cancelFirst?"cancelled":"failed",(await Wait(first)).State);
+        var saved=repo.GetById(m.Id)!;
+        Assert.True(saved.CanResumePipelineSummary());Assert.Contains("Test transcript",saved.FullTranscript);Assert.Equal("Old draft",saved.SummaryMarkdown);
+        Assert.Equal(1,runner.Calls);Assert.Equal(1,handler.Calls);
+        // Durable recovery survives application restart; review/edits are not lost on retry.
+        repo.Update(m.Id,x=>x.Status=MeetingStatus.Summarizing);
+        Assert.Equal(1,repo.RecoverInterruptedAiJobs());
+        Assert.True(new MeetingRepository(_tempRoot,true).GetById(m.Id)!.CanResumePipelineSummary());
+        await native.InvokeNativeAsync("PUT",path,new{fullTranscript="EDITED_EVIDENCE corrected words",expectedFullTranscript=saved.FullTranscript});
+        // Explicitly changing STT selection cannot trigger a hidden second audio send during summary resume.
+        var retry=await Wait(await Start("pipeline","OpenAIWhisper"));
+        Assert.Equal("summarize",retry.Type);Assert.Equal("completed",retry.State);
+        var done=repo.GetById(m.Id)!;Assert.False(done.PipelineSummaryPending);
+        Assert.Equal("EDITED_EVIDENCE corrected words",done.FullTranscript);Assert.Contains("Verified retry minutes",done.SummaryMarkdown);
+        Assert.Equal(1,runner.Calls);Assert.Equal(2,handler.Calls);Assert.Equal(original,File.ReadAllBytes(wav));
+        var fresh=await Wait(await Start("transcribe","LocalWhisper"));
+        Assert.Equal("transcribe",fresh.Type);Assert.Equal("completed",fresh.State);
+        Assert.Equal(2,runner.Calls);Assert.Equal(2,handler.Calls);Assert.False(repo.GetById(m.Id)!.PipelineSummaryPending);
+    }
+
     private sealed class ReviewWhisperRunner : IWhisperChunkRunner
     {
         public Task<List<WhisperChunkSegment>> RunAsync(WhisperChunkRequest request, CancellationToken ct)
