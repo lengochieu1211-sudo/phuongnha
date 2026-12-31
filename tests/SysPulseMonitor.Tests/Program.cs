@@ -681,5 +681,7 @@ Assert(themeSrc.Contains("ResolveOpaqueSurface") && themeSrc.Contains("MaxBackdr
 
 Assert(themeSrc.Contains("g.Clear(ThemePalette.ResolveOpaqueSurface(Parent))")
     && setSrc.Contains("ApplyOpaqueFormSurface"), "Navigation uses opaque themed pixels; Settings interior avoids cascading transparent paints");
+Assert(setSrc.Contains("internal void ExpandSection") && setSrc.Contains("isOpen && section.Body == null")
+    && setSrc.Contains("section.Body.Visible = isOpen"), "Settings lazily constructs controls with one expanded group");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

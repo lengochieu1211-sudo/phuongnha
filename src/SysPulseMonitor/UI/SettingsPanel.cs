@@ -17,6 +17,16 @@ internal sealed class SettingsPanel : Panel
     private ComboBox? _cmbJarvisLang;
     private Label? _lblJarvisVoiceStatus;
     private bool _loading;
+    private sealed class SettingsSection
+    {
+        public required string Title { get; init; }
+        public required FlowLayoutPanel Host { get; init; }
+        public required Button Header { get; init; }
+        public required Func<Panel> Build { get; init; }
+        public Panel? Body { get; set; }
+    }
+    private readonly List<SettingsSection> _sections = new();
+    private int _expandedSection = 0;
 
     public void SyncThemeSelector()
     {
@@ -99,13 +109,18 @@ internal sealed class SettingsPanel : Panel
         if (w == _lastCardWidth) return;
         _lastCardWidth = w;
         _flow.SuspendLayout();
-        foreach (Control c in _flow.Controls)
+        foreach (var section in _sections)
         {
-            c.MinimumSize = new Size(w, 60);
-            c.MaximumSize = new Size(w, 0);
-            c.Width = w;
-            if (c.Controls["cardTitle"] is Control hdr)
-                hdr.SendToBack();
+            section.Host.MinimumSize = new Size(w, 42);
+            section.Host.MaximumSize = new Size(w, 0);
+            section.Host.Width = w;
+            section.Header.Width = w;
+            if (section.Body != null)
+            {
+                section.Body.MinimumSize = new Size(w, 0);
+                section.Body.MaximumSize = new Size(w, 0);
+                section.Body.Width = w;
+            }
         }
         _flow.ResumeLayout(true);
         PerformLayout();
@@ -119,6 +134,7 @@ internal sealed class SettingsPanel : Panel
         var oldControls = Controls.Cast<Control>().ToList();
         Controls.Clear();
         _flow = null;
+        _sections.Clear();
         _lastCardWidth = -1;
         _cmbTheme = null;
         _cmbJarvisLang = null;
@@ -140,21 +156,84 @@ internal sealed class SettingsPanel : Panel
             Padding = new Padding(0, 0, 0, 24)
         };
 
-        flow.Controls.Add(BuildGeneralCard(vi));
-        flow.Controls.Add(BuildJarvisCard(vi));
-        flow.Controls.Add(BuildFloatingCard(vi));
-        flow.Controls.Add(BuildTaskbarCard(vi));
-        flow.Controls.Add(BuildTrayCard(vi));
-        flow.Controls.Add(BuildRemindersCard(vi));
-        flow.Controls.Add(BuildBackupCard(vi));
-        foreach (Control card in flow.Controls) ApplyOpaqueFormSurface(card);
-
         _flow = flow;
         Controls.Add(flow);
+        AddSection(vi ? "Cài đặt chung, Giao diện & Phím tắt" : "General, Theme & Global Hotkeys", () => BuildGeneralCard(vi));
+        AddSection(vi ? "Trợ lý ảo J.A.R.V.I.S." : "J.A.R.V.I.S. Assistant", () => BuildJarvisCard(vi));
+        AddSection(vi ? "Cửa sổ nổi" : "Floating Overlay", () => BuildFloatingCard(vi));
+        AddSection(vi ? "Thanh Taskbar" : "Taskbar Overlay", () => BuildTaskbarCard(vi));
+        AddSection(vi ? "Biểu tượng khay hệ thống" : "System Tray Icons", () => BuildTrayCard(vi));
+        AddSection(vi ? "Âm lịch, Nhắc nhở & Cảnh báo" : "Lunar, Reminders & Alerts", () => BuildRemindersCard(vi));
+        AddSection(vi ? "Sao lưu & Khôi phục" : "Backup & Restore", () => BuildBackupCard(vi));
+        ExpandSection(Math.Clamp(_expandedSection, 0, _sections.Count - 1));
         AdjustCardWidths();
 
         ResumeLayout(true);
         _loading = false;
+    }
+
+    private void AddSection(string title, Func<Panel> build)
+    {
+        var host = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = ThemePalette.BgWindow,
+            Tag = "window",
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        var header = new Button
+        {
+            Text = "▸  " + title,
+            Height = 36,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(12, 0, 0, 0),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Margin = Padding.Empty,
+            Cursor = Cursors.Hand
+        };
+        ThemePalette.StyleNeutralButton(header);
+        int index = _sections.Count;
+        header.Click += (_, _) => ExpandSection(index);
+        host.Controls.Add(header);
+        _sections.Add(new SettingsSection { Title = title, Host = host, Header = header, Build = build });
+        _flow!.Controls.Add(host);
+    }
+
+    // Lazy initialize the controls of a group only when it is selected.
+    // Only one group is visible, with all seven destinations always reachable.
+    // Already-created groups keep their controls and entered preferences.
+    internal void ExpandSection(int index)
+    {
+        if (_flow == null || (uint)index >= (uint)_sections.Count) return;
+        bool priorLoading = _loading;
+        _loading = true;
+        _flow.SuspendLayout();
+        try
+        {
+            for (int i = 0; i < _sections.Count; i++)
+            {
+                var section = _sections[i];
+                bool isOpen = i == index;
+                section.Header.Text = (isOpen ? "▾  " : "▸  ") + section.Title;
+                if (isOpen && section.Body == null)
+                {
+                    var body = section.Build();
+                    body.Margin = Padding.Empty;
+                    if (body.Controls["cardTitle"] is Control title) title.Visible = false;
+                    ApplyOpaqueFormSurface(body);
+                    section.Body = body;
+                    section.Host.Controls.Add(body);
+                }
+                if (section.Body != null) section.Body.Visible = isOpen;
+            }
+            _expandedSection = index;
+            _lastCardWidth = -1;
+        }
+        finally { _flow.ResumeLayout(true); _loading = priorLoading; }
+        AdjustCardWidths();
     }
 
     private Panel BuildGeneralCard(bool vi)
@@ -858,8 +937,8 @@ internal sealed class SettingsPanel : Panel
     public void ApplyThemeInPlace()
     {
         if (_flow == null || _flow.IsDisposed) return;
-        foreach (Control card in _flow.Controls)
-            ApplyOpaqueFormSurface(card);
+        foreach (var section in _sections)
+            if (section.Body != null) ApplyOpaqueFormSurface(section.Body);
         SyncThemeSelector();
         SyncJarvisLanguageSelector();
     }

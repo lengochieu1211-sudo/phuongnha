@@ -89,6 +89,22 @@ internal static class Program
         using var screenshot = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(screenshot, new Rectangle(Point.Empty, form.Size));
         screenshot.Save(Path.Combine("ui-evidence", "light-overview-synthetic.png"));
+        var settingsPanel = pages[9] as SettingsPanel ?? throw new Exception("Settings tab not found");
+        switchTab.Invoke(form, new object[] { 9 });
+        Application.DoEvents();
+        for (int i = 0; i < 7; i++)
+        {
+            settingsPanel.ExpandSection(i);
+            Application.DoEvents();
+            Console.WriteLine($"Settings group {i}: reachable");
+        }
+        settingsPanel.ExpandSection(0);
+        Application.DoEvents();
+        using (var settingsScreenshot = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(settingsScreenshot, new Rectangle(Point.Empty, form.Size));
+            settingsScreenshot.Save(Path.Combine("ui-evidence", "light-settings-synthetic.png"));
+        }
         // Settings used to take 1-2 seconds even warm. Measure a separate warm
         // cycle after all native controls are instantiated, without screenshots.
         var settingsTimes = new List<double>();
