@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using SysPulseMonitor.Models;
 using SysPulseMonitor.Native;
 using SysPulseMonitor.Services;
@@ -38,10 +39,11 @@ internal sealed class JarvisHudForm : Form
     private Button _btnClose = null!;
     private FlowLayoutPanel _chatFlow = null!;
     private FlowLayoutPanel _chipsFlow = null!;
-    private TextBox _txtInput = null!;
+    private ChatInputBox _txtInput = null!;
     private Button _btnMic = null!;
     private Button _btnSend = null!;
     private Label _lblMicStatus = null!;
+    private readonly ToolTip _tips = new() { AutoPopDelay = 5000, InitialDelay = 450 };
     private readonly System.Windows.Forms.Timer _waveTimer;
 
     private bool _dragging;
@@ -184,6 +186,7 @@ internal sealed class JarvisHudForm : Form
         };
         _lblSubtitle = new Label
         {
+            AutoEllipsis = true,
             Dock = DockStyle.Top,
             Height = 18,
             Font = new Font("Segoe UI", 8.0f),
@@ -251,7 +254,7 @@ internal sealed class JarvisHudForm : Form
         _bottomArea = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 146,
+            Height = 156,
             BackColor = ThemePalette.BgSidebar,
             Tag = "sidebar",
             Padding = new Padding(12, 6, 12, 10)
@@ -281,14 +284,19 @@ internal sealed class JarvisHudForm : Form
             TextAlign = ContentAlignment.MiddleLeft
         };
 
-        var inputRow = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = Color.Transparent };
-        _txtInput = new TextBox
+        var inputRow = new Panel { Dock = DockStyle.Bottom, Height = 58, BackColor = Color.Transparent };
+        _txtInput = new ChatInputBox
         {
             Dock = DockStyle.Fill,
             BackColor = ThemePalette.BgInput,
             ForeColor = ThemePalette.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Segoe UI", 9.6f)
+            Multiline = true,
+            WordWrap = true,
+            AcceptsReturn = true,
+            ShortcutsEnabled = true,
+            ImeMode = ImeMode.NoControl,
+            Font = new Font("Segoe UI", 10f)
         };
         _txtInput.KeyDown += OnInputKeyDown;
 
@@ -298,7 +306,7 @@ internal sealed class JarvisHudForm : Form
             Width = 136,
             WrapContents = false,
             BackColor = Color.Transparent,
-            Padding = new Padding(6, 0, 0, 0)
+            Padding = new Padding(6, 12, 0, 0)
         };
         _btnMic = new Button
         {
@@ -322,6 +330,8 @@ internal sealed class JarvisHudForm : Form
         };
         ThemePalette.StylePrimaryButton(_btnSend);
         _btnSend.Click += (_, _) => SubmitCurrentInput();
+        _tips.SetToolTip(_btnMic, "Micro / Microphone");
+        _tips.SetToolTip(_btnSend, "Enter: gửi / send • Shift+Enter: xuống dòng / new line");
 
         rightInputFlow.Controls.Add(_btnMic);
         rightInputFlow.Controls.Add(_btnSend);
@@ -415,8 +425,9 @@ internal sealed class JarvisHudForm : Form
             ? "Hỏi Pulse bằng Tiếng Việt (hoặc Win+H để nói)..."
             : "Ask Pulse (or press Win+H for Voice Typing)...";
         _lblMicStatus.Text = vi
-            ? "💡 Bấm [VI] ở góc trên để đổi Tiếng Việt / English, hoặc nhấn Win+H để nói Tiếng Việt."
-            : "💡 Click [EN] in the header to switch VI / EN, or press Win+H for Windows Voice Typing.";
+            ? "Enter gửi · Shift+Enter xuống dòng · Win+H nói"
+            : "Enter send · Shift+Enter new line · Win+H speak";
+        _tips.SetToolTip(_btnLang, vi ? "Đổi ngôn ngữ / Switch language" : "Switch language / Đổi ngôn ngữ");
 
         ApplyThemeOnly();
         RebuildQuickChips();
@@ -510,8 +521,8 @@ internal sealed class JarvisHudForm : Form
             {
                 ("Tổng quan", "Tình trạng máy"),
                 ("Nhiệt độ", "Nhiệt độ máy"),
-                ("Pin & Chai", "Kiểm tra pin"),
-                ("Máy lag?", "Sao máy lag"),
+                ("Pin", "Kiểm tra pin"),
+                ("Máy chậm", "Sao máy lag"),
                 ("Âm lịch", "Âm lịch hôm nay"),
                 ("Kiểm tra", "Kiểm tra máy")
             }
@@ -538,7 +549,7 @@ internal sealed class JarvisHudForm : Form
                 Margin = new Padding(0, 2, 5, 2),
                 Cursor = Cursors.Hand
             };
-            b.Width = Math.Max(72, TextRenderer.MeasureText(label, b.Font).Width + b.Padding.Horizontal + 12);
+            b.Width = Math.Max(68, TextRenderer.MeasureText(label, b.Font).Width + b.Padding.Horizontal + 22);
             ThemePalette.StyleNeutralButton(b, accentText: true);
             string qCopy = query;
             b.Click += (_, _) => SubmitUserQuery(qCopy);
@@ -645,19 +656,22 @@ internal sealed class JarvisHudForm : Form
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.Enter)
+        // Leave composition/keyboard input to the native Unicode editor.
+        // In particular, Enter can commit an IME candidate rather than send.
+        if (_txtInput.IsComposing) return;
+        if (e.KeyCode == Keys.Enter && !e.Shift && !e.Alt)
         {
             e.SuppressKeyPress = true;
             SubmitCurrentInput();
         }
-        else if (e.KeyCode == Keys.Up && _commandHistory.Count > 0)
+        else if (e.KeyCode == Keys.Up && e.Control && _commandHistory.Count > 0)
         {
             e.SuppressKeyPress = true;
             _historyCursor = _historyCursor <= 0 ? _commandHistory.Count - 1 : _historyCursor - 1;
             _txtInput.Text = _commandHistory[_historyCursor];
             _txtInput.SelectionStart = _txtInput.Text.Length;
         }
-        else if (e.KeyCode == Keys.Down && _commandHistory.Count > 0)
+        else if (e.KeyCode == Keys.Down && e.Control && _commandHistory.Count > 0)
         {
             e.SuppressKeyPress = true;
             _historyCursor = (_historyCursor + 1) % _commandHistory.Count;
@@ -720,6 +734,8 @@ internal sealed class JarvisHudForm : Form
             Tag = "on-accent"
         };
         bubble.Controls.Add(lbl);
+        AddCopyMenu(bubble, text);
+        lbl.ContextMenuStrip = bubble.ContextMenuStrip;
         wrap.Controls.Add(bubble);
         LayoutChatCard(wrap, cardW);
         _chatFlow.Controls.Add(wrap);
@@ -778,7 +794,7 @@ internal sealed class JarvisHudForm : Form
 
         var hdr = new Label
         {
-            Text = $"Pulse  •  {DateTime.Now:HH:mm:ss}",
+            Text = $"Pulse  •  {DateTime.Now:HH:mm}",
             AutoSize = true,
             Font = new Font("Consolas", 7.6f, FontStyle.Bold),
             ForeColor = accent,
@@ -803,6 +819,8 @@ internal sealed class JarvisHudForm : Form
         };
         stack.Controls.Add(hdr);
         stack.Controls.Add(body);
+        AddCopyMenu(card, resp.Text);
+        body.ContextMenuStrip = card.ContextMenuStrip;
 
         if (resp.Actions.Count > 0)
         {
@@ -820,14 +838,16 @@ internal sealed class JarvisHudForm : Form
                 var btn = new Button
                 {
                     Text = act.Label,
-                    AutoSize = true,
-                    Height = 25,
+                    AutoSize = false,
+                    Height = 27,
                     Font = new Font("Segoe UI", 7.9f, FontStyle.Bold),
                     Padding = new Padding(6, 0, 6, 0),
                     Margin = new Padding(0, 0, 6, 4),
                     Cursor = Cursors.Hand
                 };
                 ThemePalette.StyleNeutralButton(btn, accentText: true);
+                btn.Width = Math.Min(cardW - 28, Math.Max(70, TextRenderer.MeasureText(btn.Text,btn.Font).Width + btn.Padding.Horizontal + 24));
+                _tips.SetToolTip(btn, btn.Text);
                 var captured = act;
                 btn.Click += (_, _) =>
                 {
@@ -846,6 +866,20 @@ internal sealed class JarvisHudForm : Form
         _chatFlow.Controls.Add(card);
         ReflowChatCards();
         ScrollChatToBottom();
+    }
+
+    private void AddCopyMenu(Control target, string text)
+    {
+        var menu = new ContextMenuStrip();
+        var copy = new ToolStripMenuItem(_settings.UseJarvisVietnamese ? "Sao chép nội dung" : "Copy text");
+        copy.Click += (_, _) =>
+        {
+            try { if (!string.IsNullOrWhiteSpace(text)) Clipboard.SetText(text, TextDataFormat.UnicodeText); }
+            catch (ExternalException) { _lblMicStatus.Text = _settings.UseJarvisVietnamese ? "Clipboard đang bận, thử lại." : "Clipboard busy, try again."; }
+        };
+        menu.Items.Add(copy);
+        target.ContextMenuStrip = menu;
+        target.Disposed += (_, _) => menu.Dispose();
     }
 
     private void TrimOldMessages()
@@ -875,11 +909,11 @@ internal sealed class JarvisHudForm : Form
         {
             string voiceTag = _settings.JarvisVietnameseVoiceMode == "local" ? (_voice.LocalVoiceFilesPresent ? "AI cục bộ (Piper)" : "Chưa tải giọng AI") : _voice.HasVietnameseVoice
                 ? _voice.ActiveVietnameseVoiceDisplayName.Replace("Microsoft ", "", StringComparison.OrdinalIgnoreCase)
-                : "Cài giọng vi-VN trong Cài đặt";
+                : "Chưa có giọng đọc";
             _lblSubtitle.Text = $"● Tiếng Việt • {voiceTag}";
         }
         else
-            _lblSubtitle.Text = "● English • Sentinel Telemetry & Voice";
+            _lblSubtitle.Text = "● English • Local assistant";
 
         _lblSubtitle.ForeColor = (_isListening || _isSpeaking)
             ? ThemePalette.AccentEmerald
@@ -1009,8 +1043,27 @@ internal sealed class JarvisHudForm : Form
         {
             _waveTimer.Stop();
             _waveTimer.Dispose();
+            _tips.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    // Native WinForms Unicode text entry; no substitute keyboard or forced
+    // transliteration. Respect Windows/third-party IME composition.
+    private sealed class ChatInputBox : TextBox
+    {
+        public bool IsComposing { get; private set; }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x010D) IsComposing = true; // WM_IME_STARTCOMPOSITION
+            base.WndProc(ref m);
+            if (m.Msg == 0x010E) IsComposing = false; // WM_IME_ENDCOMPOSITION
+        }
+        protected override void OnLostFocus(EventArgs e)
+        {
+            IsComposing = false;
+            base.OnLostFocus(e);
+        }
     }
 
     private sealed class BufferedPanel : Panel

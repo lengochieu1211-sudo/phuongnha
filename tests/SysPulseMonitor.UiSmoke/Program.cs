@@ -219,6 +219,18 @@ internal static class Program
                     var firstChip = chips.Controls.OfType<Button>().First();
                     firstChip.PerformClick();
                     Application.DoEvents();
+                    var input=(TextBox)typeof(JarvisHudForm).GetField("_txtInput",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+                    var send=(Button)typeof(JarvisHudForm).GetField("_btnSend",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+                    const string vietnamese="Kiểm tra nhiệt độ CPU, quạt tản nhiệt\r\nTiếng Việt có dấu: Ắ Ề Ỹ Đ";
+                    if(!input.Multiline || !input.ShortcutsEnabled) throw new Exception("Native multiline input disabled");
+                    input.Focus();input.Clear();input.SelectedText=vietnamese;
+                    if(input.Text!=vietnamese) throw new Exception("Vietnamese Unicode input not preserved");
+                    send.PerformClick();Application.DoEvents();
+                    if(input.Text.Length!=0 || !Descendants(chat).OfType<Label>().Any(l=>l.Text==vietnamese))
+                        throw new Exception("Vietnamese Send did not retain exact accented text");
+                    var sent=Descendants(chat).OfType<Label>().LastOrDefault(l=>l.Text==vietnamese);
+                    if(sent?.ContextMenuStrip?.Items.Count!=1) throw new Exception("Chat copy action missing");
+                    Console.WriteLine($"Vietnamese Unicode multiline native input + Send + copy menu {mode} width {width}: PASS");
                     if (chat.Controls.Count < 2) throw new Exception("Pulse no actual chat responses");
                     foreach(Control card in chat.Controls)
                     {
