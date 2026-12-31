@@ -445,8 +445,8 @@ internal sealed class SettingsPanel : Panel
         };
         AddRow(grid, vi ? "Ngôn ngữ Pulse" : "Pulse Language", cmbJarvisLang);
 
-        var cmbVoiceMode = CreateComboBox(vi ? new[] { "Giọng Windows", "Giọng Việt AI cũ (R1 đã cài)", "Giọng Việt AI tích hợp (R2)" }
-            : new[] { "Windows voice", "Legacy Vietnamese AI (installed R1)", "Bundled Vietnamese AI (R2)" },
+        var cmbVoiceMode = CreateComboBox(vi ? new[] { "Giọng Windows", "Giọng Việt AI cũ (R1 đã cài)", "Giọng Việt AI (R2 đã cài)" }
+            : new[] { "Windows voice", "Legacy Vietnamese AI (installed R1)", "Vietnamese AI (installed R2)" },
             _settings.JarvisVietnameseVoiceMode == "bundled" ? 2 : _settings.JarvisVietnameseVoiceMode == "local" ? 1 : 0);
         cmbVoiceMode.Width = 350;
         _cmbVietnameseVoice = cmbVoiceMode;
@@ -540,7 +540,7 @@ internal sealed class SettingsPanel : Panel
         var btnInstallLocal = new Button
         {
             AutoSize = true, Height = 30, Cursor = Cursors.Hand,
-            Text = vi ? "Chuẩn bị giọng Việt tích hợp" : "Prepare bundled Vietnamese voice",
+            Text = _jarvisVoice?.IsCompactVoiceUpdate==true ? (vi ? "Kiểm tra giọng Việt R2" : "Verify existing Vietnamese R2") : (vi ? "Chuẩn bị giọng Việt tích hợp" : "Prepare bundled Vietnamese voice"),
             Padding = new Padding(10, 0, 10, 0), Margin = new Padding(0, 0, 8, 4)
         };
         ThemePalette.StyleNeutralButton(btnInstallLocal, accentText:true);
@@ -567,8 +567,8 @@ internal sealed class SettingsPanel : Panel
                 if (IsDisposed) return;
                 _localVoiceStatus = null;
                 _jarvisVoice.StopSpeaking();
-                _settings.JarvisVietnameseVoiceMode = "bundled";
-                if (_cmbVietnameseVoice != null && !_cmbVietnameseVoice.IsDisposed)
+                if (!_jarvisVoice.IsCompactVoiceUpdate) _settings.JarvisVietnameseVoiceMode = "bundled";
+                if (!_jarvisVoice.IsCompactVoiceUpdate && _cmbVietnameseVoice != null && !_cmbVietnameseVoice.IsDisposed)
                 {
                     bool previousLoading = _loading; _loading = true;
                     _cmbVietnameseVoice.SelectedIndex = 2; _loading = previousLoading;
@@ -590,7 +590,7 @@ internal sealed class SettingsPanel : Panel
             finally
             {
                 if (_voiceInstallCts == cts) _voiceInstallCts=null;
-                if (!btnInstallLocal.IsDisposed) btnInstallLocal.Text = vi ? "Chuẩn bị giọng Việt tích hợp" : "Prepare bundled Vietnamese voice";
+                if (!btnInstallLocal.IsDisposed) btnInstallLocal.Text = _jarvisVoice.IsCompactVoiceUpdate ? (vi ? "Kiểm tra giọng Việt R2" : "Verify existing Vietnamese R2") : (vi ? "Chuẩn bị giọng Việt tích hợp" : "Prepare bundled Vietnamese voice");
             }
         };
         viBtnRow.Controls.Add(btnTestVoice);
@@ -680,6 +680,12 @@ internal sealed class SettingsPanel : Panel
         }
         if (_settings.JarvisVietnameseVoiceMode == "bundled")
         {
+            if (_jarvisVoice?.IsCompactVoiceUpdate==true && !_jarvisVoice.BundledVoiceFilesPresent)
+            {
+                _lblJarvisVoiceStatus.Text=vi ? "R2 chưa có. Bản cập nhật gọn không kèm giọng; cần Setup đầy đủ cùng phiên bản hoặc mới hơn." : "R2 missing. Compact update excludes the voice pack; use full same-or-newer Setup.";
+                _lblJarvisVoiceStatus.ForeColor=ThemePalette.AccentAmber;
+                return;
+            }
             if (preparation=="failed")
             {
                 _lblJarvisVoiceStatus.Text = vi ? "Không xác minh được R2; tệp cũ không bị ghi đè." : "R2 verification failed; existing files were not overwritten.";
@@ -688,7 +694,7 @@ internal sealed class SettingsPanel : Panel
             }
             bool present = _jarvisVoice?.BundledVoiceFilesPresent == true;
             _lblJarvisVoiceStatus.Text = present
-                ? (vi ? "Giọng Việt AI tích hợp R2. Xác minh khi phát." : "Bundled Vietnamese AI R2. Verified before playback.")
+                ? (vi ? "Giọng Việt AI R2. Xác minh khi phát." : "Vietnamese AI R2. Verified before playback.")
                 : (vi ? "Gói có sẵn. Tự chuẩn bị ngoại tuyến hoặc bấm Chuẩn bị." : "Included package. Prepared offline automatically or click Prepare.");
             _lblJarvisVoiceStatus.ForeColor = present ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
             return;
@@ -698,7 +704,7 @@ internal sealed class SettingsPanel : Panel
             bool present = _jarvisVoice?.LocalVoiceFilesPresent == true;
             _lblJarvisVoiceStatus.Text = present
                 ? (vi ? "Giọng Việt AI cục bộ: VAIS1000 / Piper. Xác minh khi phát." : "Local Vietnamese VAIS1000 / Piper. Verified before playback.")
-                : (vi ? "Giọng R1 chưa có. Chọn giọng tích hợp R2." : "Legacy R1 voice missing. Select bundled R2.");
+                : (vi ? "Giọng R1 chưa có. Dùng giọng Windows hoặc R2 đã cài." : "Legacy R1 voice missing. Use Windows or installed R2.");
             _lblJarvisVoiceStatus.ForeColor = present ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
             return;
         }

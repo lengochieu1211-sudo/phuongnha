@@ -884,5 +884,12 @@ var manualGate=new SensorAccessLaunchGate(); manualGate.MarkManualAttempt();
 Assert(!manualGate.TryConsume(true,true,true,true,false,false), "Manual attempt suppresses later automatic request");
 var hpNoFan=new HardwareSnapshot{SensorWorkerActive=true,Cpu=new CpuInfo{PawnIoInstalled=true},Motherboard=new MotherboardInfo{Manufacturer="HP",Product="87FE"}};
 Assert(hpNoFan.PrimaryFanRpm==null && hpNoFan.DescribeFanTelemetry(true).Contains("HP:") && hpNoFan.DescribeFanTelemetry(true).Contains("chưa công bố RPM"),"HP without exposed fan retains unavailable state; no invented RPM");
+foreach(var mode in new[]{"local","windows","bundled"})
+{
+    var prefs=new AppSettings{JarvisVietnameseVoiceMode=mode,JarvisVoiceEnabled=false,RememberSensorAccess=false,JarvisStartupGreeting=false};
+    var round=System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(prefs))!;
+    Assert(round.JarvisVietnameseVoiceMode==mode && !round.JarvisVoiceEnabled && !round.RememberSensorAccess && !round.JarvisStartupGreeting,
+        $"Compact update preserves selected {mode}, mute, disabled UAC and greeting preferences");
+}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

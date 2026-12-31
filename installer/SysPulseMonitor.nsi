@@ -1,15 +1,24 @@
 ﻿!include "MUI2.nsh"
 !include "x64.nsh"
+!include "WordFunc.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.15"
+!define APP_VERSION "1.4.16"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
 
+!ifdef FULL_SETUP
 Name "${APP_NAME} ${APP_VERSION}"
+!else
+Name "${APP_NAME} ${APP_VERSION} - Compact Update"
+!endif
 !ifndef OUTPUT_FILE
+!ifdef FULL_SETUP
 !define OUTPUT_FILE "../dist/SysPulseMonitor-Setup-${APP_VERSION}-win-x64.exe"
+!else
+!define OUTPUT_FILE "../dist/SysPulseMonitor-Compact-Update-${APP_VERSION}-win-x64.exe"
+!endif
 !endif
 OutFile "${OUTPUT_FILE}"
 InstallDir "$PROGRAMFILES64\${APP_NAME}"
@@ -24,7 +33,9 @@ SetCompressor /SOLID lzma
 
 ; Installer Pages
 !insertmacro MUI_PAGE_WELCOME
+!ifdef FULL_SETUP
 !insertmacro MUI_PAGE_DIRECTORY
+!endif
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "$(DriverFinishText)"
@@ -38,8 +49,13 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "Vietnamese"
 !insertmacro MUI_LANGUAGE "English"
 
+!ifdef FULL_SETUP
 LangString DriverFinishText ${LANG_VIETNAMESE} "Cài đặt SysPulse hoàn tất. Bộ cài PawnIO chính thức đã được tích hợp. Mở SysPulse bình thường, vào CPU > Driver PawnIO để tùy chọn cài driver ngoại tuyến (không tự cài)."
 LangString DriverFinishText ${LANG_ENGLISH} "SysPulse installation is complete. The official PawnIO installer is embedded. Open SysPulse normally, choose CPU > PawnIO driver to optionally install offline (not installed automatically)."
+!else
+LangString DriverFinishText ${LANG_VIETNAMESE} "Cập nhật gọn hoàn tất. Giữ nguyên giọng đã cài, dữ liệu và lựa chọn. Không tải mạng; nếu thiếu R2, cần bộ cài đầy đủ cùng phiên bản hoặc mới hơn."
+LangString DriverFinishText ${LANG_ENGLISH} "Compact update complete. Existing voice packs, data and choices are preserved. No runtime downloads; missing R2 requires full same-or-newer Setup."
+!endif
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -48,6 +64,43 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext all
+!ifdef FULL_SETUP
+  ReadRegStr $1 HKLM "${UNINSTALL_REG}" "DisplayVersion"
+  ${If} $1 != ""
+    ${VersionCompare} "$1" "${APP_VERSION}" $2
+    ${If} $2 == 1
+      MessageBox MB_OK|MB_ICONSTOP "Phiên bản đang cài mới hơn. Không hạ cấp. / A newer version is installed. No downgrade." /SD IDOK
+      SetErrorLevel 6
+      Abort
+    ${EndIf}
+  ${EndIf}
+!else
+  ReadRegStr $0 HKLM "${UNINSTALL_REG}" "InstallLocation"
+  ReadRegStr $1 HKLM "${UNINSTALL_REG}" "DisplayVersion"
+  ${If} $0 == ""
+  ${OrIf} $1 == ""
+    MessageBox MB_OK|MB_ICONSTOP "Bản cập nhật gọn cần SysPulse TEST đã cài đặt. / Compact update requires an installed SysPulse TEST." /SD IDOK
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+  IfFileExists "$0\${APP_EXE}" +4 0
+    MessageBox MB_OK|MB_ICONSTOP "Không tìm thấy chương trình đã cài. / Existing application not found." /SD IDOK
+    SetErrorLevel 5
+    Abort
+  ${VersionCompare} "$1" "${APP_VERSION}" $2
+  ${If} $2 == 1
+    MessageBox MB_OK|MB_ICONSTOP "Phiên bản đang cài mới hơn. Không hạ cấp. / A newer version is installed. No downgrade." /SD IDOK
+    SetErrorLevel 6
+    Abort
+  ${EndIf}
+  ${VersionCompare} "$1" "1.4.0" $2
+  ${If} $2 == 2
+    MessageBox MB_OK|MB_ICONSTOP "Cần SysPulse TEST 1.4.x trở lên. / SysPulse TEST 1.4.x or later is required." /SD IDOK
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+  StrCpy $INSTDIR "$0"
+!endif
 FunctionEnd
 
 ; Never force-close a running monitor: exit normally before setup to
@@ -124,9 +177,11 @@ Section "Tạo biểu tượng Desktop / Desktop Shortcut" SecDesktop
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL
 SectionEnd
 
+!ifdef FULL_SETUP
 Section /o "Khởi động cùng Windows / Start with Windows" SecStartup
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SysPulseMonitorTEST" '"$INSTDIR\${APP_EXE}" --minimized'
 SectionEnd
+!endif
 
 Section "Uninstall"
   SetRegView 64

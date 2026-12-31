@@ -23,6 +23,11 @@ internal static class Program
             Environment.ExitCode = PawnIoInstaller.VerifyEmbedded() ? 0 : 3;
             return;
         }
+        if (args.Length == 1 && args[0] == "--verify-voice-compact")
+        {
+            Environment.ExitCode = BundledVietnameseVoice.VerifyCompactManifest() ? 0 : 3;
+            return;
+        }
         if (args.Length == 1 && args[0] == "--verify-voice-package")
         {
             Environment.ExitCode = BundledVietnameseVoice.VerifyEmbedded() ? 0 : 3;
@@ -463,7 +468,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         if (_exiting || !_mainForm.Visible || _mainForm.WindowState==FormWindowState.Minimized || !_mainForm.IsHandleCreated || Win32Api.GetForegroundWindow()!=_mainForm.Handle) return;
         using var id=System.Security.Principal.WindowsIdentity.GetCurrent();
         if (new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) return;
-        if (_protectedInstallAtLaunch || (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode=="bundled"))
+        if ((!_jarvisVoice.IsCompactVoiceUpdate && _protectedInstallAtLaunch) || (_settings.UseJarvisVietnamese && _settings.JarvisVietnameseVoiceMode=="bundled"))
             _ = _jarvisVoice.PrepareBundledVoice();
     }
 

@@ -138,7 +138,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = $"SysPulse Monitor {typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "TEST"} TEST";
+        Text = $"SysPulse Monitor {typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "TEST"} TEST" + (BundledVietnameseVoice.IsCompactUpdate ? " · Compact Update" : "");
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;

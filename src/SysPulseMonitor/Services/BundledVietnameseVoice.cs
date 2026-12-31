@@ -17,6 +17,8 @@ public sealed class BundledVietnameseVoice
     private static readonly Lazy<Dictionary<string, (string Hash,long Size)>> Entries = new(ReadManifest);
     public static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SysPulseMonitor-TEST", "Voice-VI-R2");
+    public static bool HasEmbeddedPackage => typeof(BundledVietnameseVoice).Assembly.GetManifestResourceInfo(Prefix+".zip") != null;
+    public static bool IsCompactUpdate => !HasEmbeddedPackage;
     public string Root { get; }
     public BundledVietnameseVoice(string? root = null) => Root = Path.GetFullPath(root ?? DefaultRoot);
     public bool FilesPresent => File.Exists(Path.Combine(Root, "runtime", "python.exe"))
@@ -72,6 +74,19 @@ public sealed class BundledVietnameseVoice
             if (string.Equals(current, basePath, StringComparison.OrdinalIgnoreCase)) return;
         }
         throw new InvalidDataException("Voice R2 path has invalid parent");
+    }
+
+    public static bool VerifyCompactManifest()
+    {
+        if (HasEmbeddedPackage) return false;
+        try
+        {
+            _=Entries.Value;
+            using var reader=new StreamReader(Resource(".sha256"),Encoding.ASCII);
+            string pin=reader.ReadToEnd().Trim();
+            return pin.Length==64 && pin.All(Uri.IsHexDigit);
+        }
+        catch { return false; }
     }
 
     public static bool VerifyEmbedded()
@@ -136,6 +151,7 @@ public sealed class BundledVietnameseVoice
                 progress?.Report("Verified existing Voice R2; no overwrite");
                 return;
             }
+            if (!HasEmbeddedPackage) throw new FileNotFoundException("Bản cập nhật gọn không kèm gói R2. Dùng bộ cài đầy đủ cùng phiên bản hoặc mới hơn; không tự tải mạng. / Compact update has no R2 package; use a full same-or-newer Setup.");
             progress?.Report("Đang xác minh bộ giọng Việt tích hợp / Verifying bundled Vietnamese voice");
             if (!VerifyEmbedded()) throw new InvalidDataException("Embedded Voice R2 package hash mismatch");
             string parent = Path.GetDirectoryName(Root) ?? throw new InvalidDataException("Invalid Voice R2 root");
@@ -246,7 +262,8 @@ public sealed class BundledVietnameseVoice
         try
         {
             Directory.CreateDirectory(root);
-            string pack=Path.Combine(root,"pack");
+            string pack=HasEmbeddedPackage ? Path.Combine(root,"pack") : DefaultRoot;
+            if (!HasEmbeddedPackage && !VerifyCompactManifest()) return false;
             using var service=new JarvisVoiceService(pack);
             await service.PrepareBundledVoice().WaitAsync(timeout.Token).ConfigureAwait(false);
             if (service.BundledVoicePreparationState!="ready" || !service.BundledVoiceFilesPresent || service.IsSpeaking || service.IsListening)

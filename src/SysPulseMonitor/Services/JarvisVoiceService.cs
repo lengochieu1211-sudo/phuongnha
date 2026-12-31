@@ -24,6 +24,7 @@ public sealed class JarvisVoiceService : IDisposable
     private readonly CancellationTokenSource _bundlePrepCts = new();
     private Task? _bundlePreparation;
     public bool BundledVoiceFilesPresent => _bundledVoice.FilesPresent;
+    public bool IsCompactVoiceUpdate => BundledVietnameseVoice.IsCompactUpdate;
     public string BundledVoicePreparationState { get; private set; } = "idle";
     public event Action? BundledVoicePreparationChanged;
     private void SetBundlePreparationState(string state)
@@ -46,6 +47,12 @@ public sealed class JarvisVoiceService : IDisposable
         {
             if (_disposed) return Task.CompletedTask;
             if (_bundlePreparation != null) return _bundlePreparation;
+            if (BundledVietnameseVoice.IsCompactUpdate && !Directory.Exists(_bundledVoice.Root))
+            {
+                SetBundlePreparationState("missing");
+                _bundlePreparation = Task.CompletedTask;
+                return _bundlePreparation;
+            }
             var token = _bundlePrepCts.Token;
             _bundlePreparation = Task.Run(async () =>
             {

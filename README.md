@@ -1,3 +1,9 @@
+# SysPulse Monitor 1.4.16 TEST — Compact update only
+
+This update excludes the 137 MB R2 voice ZIP but includes its exact verified manifest and SHA, existing PawnIO bundle, all 1.4.15 fixes and standard-user UAC flow. It is not a fresh full installation. Use the current full setup for new installs before this update; use a full same-or-newer build if R2 is needed after update. No downgrade, no runtime download, no automatic voice selection or mute changes. Existing R1/Windows modes remain usable; existing R2 is verified before playback. If R2 is absent or corrupt, the compact update cannot reconstruct it. Existing voice files are never overwritten or deleted. The Setup requires the registered prior SysPulse TEST and updates that exact path; new-user startup/elevation remains OFF. Portable Compact is intended for existing settings/cache.
+
+Build default compact: build.sh (build-time official asset checks still run). Full same-version source build: pass MSBuild -p:CompactVoiceUpdate=false and NSIS /DFULL_SETUP explicitly; not a compact package. Do not distribute a mislabeled full build.
+
 # SysPulse Monitor (Native Windows 10 / 11 — Không dùng WebView)
 
 Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native Win32 / .NET 8 (WinForms + GDI+), **hoàn toàn không sử dụng WebView / Electron / Chromium**, tương thích Windows 10 & Windows 11 (64-bit).
@@ -23,8 +29,8 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
   - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows tùy chọn; UI mở ở quyền thường, đọc cảm biến nâng quyền riêng khi người dùng chọn.
 
-## TEST 1.4.15
-- Pulse audit: only exact explicit commands trigger actions; question/negation never auto-executes. Fixed on/off, target theme, CSV start/stop. Driver status, missing and stale telemetry are honest; fan status distinguishes no exposed fan, exposed-but-no-RPM, and measured RPM (including zero). Recheck newly available PawnIO even if CPU temperature already reads but fan RPM is absent. Mic requires matching offline Windows recognizer; recognized text is placed in the composer for review, never automatically sent. Voice R2 included in this TEST; existing voice selections/caches remain unchanged.
+## TEST 1.4.16
+- Pulse audit: only exact explicit commands trigger actions; question/negation never auto-executes. Fixed on/off, target theme, CSV start/stop. Driver status, missing and stale telemetry are honest; fan status distinguishes no exposed fan, exposed-but-no-RPM, and measured RPM (including zero). Recheck newly available PawnIO even if CPU temperature already reads but fan RPM is absent. Mic requires matching offline Windows recognizer; recognized text is placed in the composer for review, never automatically sent. Voice R2 included in the full build; compact update reuses existing packs; existing voice selections/caches remain unchanged.
 - Pulse: Unicode multiline, IME composition guard, copy menu, aligned input/mic/send, exact language commands; responsive conversation and diagnostics.
 - Recursively enumerate nested hardware sensors, preserve owner; legitimate zero RPM distinct from unavailable. Physical CPU/fan depends on driver and hardware.
 - Taskbar reads shell accessibility bounds asynchronously, places metrics only in a verified gap, otherwise temporarily hides; no shell modification, no guessed icon area. Floating bar hides over the active main window.
@@ -35,7 +41,7 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
 
 - Native rounded input outlines, expandable/collapsible Settings section headers, simpler CPU label, visible unavailable fan state.
 - On-demand driver inventory and Windows Update driver search, read-only licensing status for Windows and Office; no driver install or activation action. KMS is not proof of cracking.
-- Bundled Voice R2: offline Vietnamese Piper 1.9.3 / retrained VAIS1000, included in Setup and Portable resources. New settings default to R2; explicit existing Windows/R1 settings remain unchanged. No microphone or automatic speaking preference changes. Select Pulse → Vietnamese speech engine → Bundled R2 to use it. No runtime download; prepare local files automatically when selected. Existing R1 data not overwritten. Voice pack increases EXE size.
+- Bundled Voice R2: offline Vietnamese Piper 1.9.3 / retrained VAIS1000, included only in full Setup/Portable resources; the compact update retains manifest verification without the ZIP. New settings default to R2; explicit existing Windows/R1 settings remain unchanged. No microphone or automatic speaking preference changes. Select Pulse → Vietnamese speech engine → Bundled R2 to use it. No runtime download; prepare local files automatically when selected. Existing R1 data not overwritten. Voice pack increases EXE size.
 
 
 Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPulseMonitor-TEST. Thoát bản đang chạy trước khi mở TEST (giữ mutex phần cứng chung). CI xuất Portable và bộ cài TEST, giữ dữ liệu riêng và không thay PROD. Bộ cài chạy quyền Admin nhưng không tự mở UI nâng quyền. Mở ứng dụng bình thường từ Start Menu; bấm trạng thái để xin quyền tiến trình đọc cảm biến riêng. Khởi động cùng Windows tùy chọn mặc định tắt; giọng Việt cục bộ tải riêng. PawnIO có sẵn trong gói nhưng chỉ cài từ trang CPU sau xác nhận của người dùng.
@@ -43,8 +49,8 @@ Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPul
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.15-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.15-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.16-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.16-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 
@@ -62,4 +68,4 @@ AC charging, AC not charging, on battery, unknown status are distinguished using
 ### Remembered sensor access
 Default OFF. When enabled, the next launch of this installed Program Files app may request sensor worker access once, only while its main window is foreground and initialization has completed. Windows UAC still requires a user's explicit confirmation. No automatic retry on cancellation/disconnect; click status to retry. Portable/custom install paths require manual elevation. Startup is current-user Run only; the installer retires the exact prior SysPulse elevated startup task, and only a previously saved user startup opt-in is migrated. No creation of persistent elevated tasks or services.
 
-Full Setup first normal foreground launch prepares included R2 offline in background regardless of prior voice choice; does not switch voice, enable speech, or play sound. Existing R1 remains untouched. Portable prepares only when R2 is selected. Settings exposes preparation/verification status. Installed and portable selftest runs the same preparation function without playback.
+Full Setup variant (not this compact update) first normal foreground launch prepares included R2 offline in background regardless of prior voice choice; does not switch voice, enable speech, or play sound. Existing R1 remains untouched. Portable prepares only when R2 is selected. Settings exposes preparation/verification status. Installed and portable selftest runs the same preparation function without playback.

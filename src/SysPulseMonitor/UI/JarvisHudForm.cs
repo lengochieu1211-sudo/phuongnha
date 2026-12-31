@@ -462,14 +462,14 @@ internal sealed class JarvisHudForm : Form
         bool bundled = _settings.JarvisVietnameseVoiceMode == "bundled";
         if (nextVi && bundled) _voice.PrepareBundledVoice();
         if (nextVi && bundled && !_voice.BundledVoiceFilesPresent)
-            actions.Add(new("Giọng Việt tích hợp", JarvisActionType.OpenTab,9));
+            actions.Add(new("Kiểm tra giọng Việt R2", JarvisActionType.OpenTab,9));
         else if (nextVi && local && !_voice.LocalVoiceFilesPresent)
-            actions.Add(new("⬇ Cài giọng Việt AI cục bộ", JarvisActionType.OpenTab,9));
+            actions.Add(new("Kiểm tra giọng Việt R1", JarvisActionType.OpenTab,9));
         else if (nextVi && !local && !bundled && !_voice.HasVietnameseVoice)
             actions.Add(new("⬇ Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
         actions.Add(new(nextVi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
 
-        string voiceNoteVi = bundled ? "Giọng Việt AI R2 đã được tích hợp trong bộ cài; không cần mạng." : local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cũ (VAIS1000/Piper)." : "Gói giọng cũ chưa có; chọn giọng tích hợp R2 trong Tùy chọn.") : _voice.HasVietnameseVoice
+        string voiceNoteVi = bundled ? (_voice.IsCompactVoiceUpdate ? (_voice.BundledVoiceFilesPresent ? "Giọng Việt R2 đã cài; xác minh khi phát." : "Bản cập nhật gọn chưa có R2; cần Setup đầy đủ cùng phiên bản hoặc mới hơn.") : "Giọng Việt AI R2 đã được tích hợp trong bộ cài; không cần mạng.") : local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cũ (VAIS1000/Piper)." : "Gói giọng cũ chưa có; chọn giọng Windows hoặc R2 đã cài trong Tùy chọn.") : _voice.HasVietnameseVoice
             ? $"Đang dùng giọng Tiếng Việt bản địa: {_voice.ActiveVietnameseVoiceDisplayName}."
             : "Máy chưa cài gói giọng Microsoft An (vi-VN) — bạn có thể bấm nút bên dưới để cài nhanh trong Windows Settings.";
 
@@ -926,7 +926,7 @@ internal sealed class JarvisHudForm : Form
             _lblSubtitle.Text = vi ? "● Đang phản hồi bằng giọng nói..." : "● Speaking telemetry briefing...";
         else if (vi)
         {
-            string voiceTag = _settings.JarvisVietnameseVoiceMode == "bundled" ? (_voice.BundledVoiceFilesPresent ? "AI Việt R2 cục bộ" : "Gói Việt tích hợp (chuẩn bị)") : _settings.JarvisVietnameseVoiceMode == "local" ? (_voice.LocalVoiceFilesPresent ? "AI cục bộ (R1)" : "Gói cũ chưa có") : _voice.HasVietnameseVoice
+            string voiceTag = _settings.JarvisVietnameseVoiceMode == "bundled" ? (_voice.BundledVoiceFilesPresent ? "AI Việt R2 cục bộ" : "R2 chưa có") : _settings.JarvisVietnameseVoiceMode == "local" ? (_voice.LocalVoiceFilesPresent ? "AI cục bộ (R1)" : "Gói cũ chưa có") : _voice.HasVietnameseVoice
                 ? _voice.ActiveVietnameseVoiceDisplayName.Replace("Microsoft ", "", StringComparison.OrdinalIgnoreCase)
                 : "Chưa có giọng đọc";
             _lblSubtitle.Text = $"● Tiếng Việt • {voiceTag}";
