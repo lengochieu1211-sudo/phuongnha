@@ -27,6 +27,32 @@ public sealed class LlmServiceTests
     }
 
     [Fact]
+    public async Task GeminiProbe_UsesOnlySyntheticTextAndDoesNotRetry404()
+    {
+        int calls=0;var handler=new MockHttpHandler(req=>{
+            calls++;Assert.Equal(HttpMethod.Post,req.Method);
+            Assert.Equal("/v1beta/models/gemini-fixture:generateContent",req.RequestUri!.AbsolutePath);
+            Assert.Equal("fixture-secret",req.Headers.GetValues("x-goog-api-key").Single());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound){Content=new StringContent("fixture-secret")});
+        });
+        var cfg=new ProviderConfig{Provider=LlmProviderType.Gemini,ApiKey="fixture-secret",SelectedModel="models/gemini-fixture"};
+        var result=await new GeminiModelProbe(new HttpClient(handler)).TestAsync(cfg);
+        Assert.False(result.Ok);Assert.Contains("HTTP 404",result.Message);Assert.DoesNotContain("fixture-secret",result.Message);Assert.Equal(1,calls);
+        Assert.Contains("Reply with only OK.",handler.RequestBodies.Single());Assert.DoesNotContain("fixture-secret",handler.RequestBodies.Single());
+        cfg.BaseUrl="https://unrelated.invalid/v1beta";result=await new GeminiModelProbe(new HttpClient(handler)).TestAsync(cfg);Assert.False(result.Ok);Assert.Equal(1,calls);
+    }
+
+    [Fact]
+    public async Task GeminiProbe_ReportsActualTextButNotAudioAuthorization()
+    {
+        var handler=new MockHttpHandler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {Content=new StringContent("""{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}""")}));
+        var cfg=new ProviderConfig{Provider=LlmProviderType.Gemini,ApiKey="fixture",SelectedModel="gemini-fixture"};
+        var result=await new GeminiModelProbe(new HttpClient(handler)).TestAsync(cfg);
+        Assert.True(result.Ok);Assert.Contains("Chưa xác minh quyền Audio",result.Message);
+    }
+
+    [Fact]
     public void ProcessingPreflight_RequiresOnlySelectedStepsAndNeverChangesProvider()
     {
         var settings=new AppSettings{ActiveLlmProvider=LlmProviderType.OpenAI,ActiveSttProvider=SttProviderType.OpenAIWhisper};

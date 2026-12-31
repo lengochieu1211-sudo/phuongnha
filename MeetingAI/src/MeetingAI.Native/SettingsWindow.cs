@@ -21,6 +21,7 @@ internal sealed class SettingsPanel : UserControl
     readonly PasswordBox _key=new(),_customKey=new();
     readonly TextBox _keyReveal=new(){Visibility=Visibility.Collapsed};
     readonly Button _keyToggle=new(){Content="Hiện"};
+    private Button? _geminiProbeButton;
     readonly StackPanel _catalogRows=new();
     readonly ProgressBar _downloadProgress=new(){Minimum=0,Maximum=100,Height=7,Visibility=Visibility.Collapsed};
     bool _keyVisible, _loadingProvider;
@@ -84,7 +85,8 @@ internal sealed class SettingsPanel : UserControl
         Row(listedColumn,"Model từ API",_loadedModels);Row(manualColumn,"Hoặc nhập trực tiếp tên Model",_model);
         _providerFields.Children.Add(Columns(listedColumn,manualColumn));
         var loadButton=Button("↻ Tải model từ API",async()=>await Test(true));loadButton.SetResourceReference(Control.BackgroundProperty,"Blue");loadButton.Foreground=Brushes.White;
-        _providerFields.Children.Add(Buttons(loadButton,Button("Kiểm tra API",async()=>await Test(false))));
+        _geminiProbeButton=Button("Thử model Gemini",ProbeGemini);_geminiProbeButton.ToolTip="Gửi một câu kiểm tra ngắn, không gửi nội dung cuộc họp; có thể tính phí API.";
+        _providerFields.Children.Add(Buttons(loadButton,Button("Kiểm tra danh sách",async()=>await Test(false)),_geminiProbeButton));
         ai.Children.Add(_providerFields);
         tabs.Items.Add(Tab("AI tóm tắt",ai));
         var stt=new StackPanel{Margin=new Thickness(13)};
@@ -154,7 +156,7 @@ internal sealed class SettingsPanel : UserControl
     Button Button(string text,Func<Task> action){var b=new Button{Content=text,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,6,7,3)};b.Click+=async(_,_)=>{if(_busy)return;_busy=true;b.IsEnabled=false;_provider.IsEnabled=false;foreach(var card in _providerCards.Values)card.IsEnabled=false;try{await action();}catch(Exception ex){_status.Text=ex.Message;AppLogger.Error("Native settings error",ex);}finally{b.IsEnabled=true;_provider.IsEnabled=true;foreach(var card in _providerCards.Values)card.IsEnabled=true;_busy=false;}};return b;}
     static WrapPanel Buttons(params Button[] buttons){var p=new WrapPanel();foreach(var b in buttons)p.Children.Add(b);return p;}
     Task<JsonElement> Cmd(string method,string path,object? data=null)=>Task.Run(()=>_command.InvokeNativeAsync(method,path,data));
-    void LoadProvider(){_loadingProvider=true;try{var c=_draft.GetProviderConfig(_current);_url.Text=c.BaseUrl;_key.Password=c.ApiKey;_keyReveal.Clear();_keyReveal.Visibility=Visibility.Collapsed;_key.Visibility=Visibility.Visible;_keyVisible=false;_keyToggle.Content="Hiện";_model.Text=c.SelectedModel;_loadedModels.ItemsSource=c.CachedModels;_loadedModels.SelectedValue=c.SelectedModel;bool offline=_current==LlmProviderType.OfflineBuiltIn;_offlineInfo.Visibility=offline?Visibility.Visible:Visibility.Collapsed;_providerFields.Visibility=offline?Visibility.Collapsed:Visibility.Visible;if(_providerCards.TryGetValue(_current,out var card))card.IsChecked=true;}finally{_loadingProvider=false;}}
+    void LoadProvider(){_loadingProvider=true;try{var c=_draft.GetProviderConfig(_current);_url.Text=c.BaseUrl;_key.Password=c.ApiKey;_keyReveal.Clear();_keyReveal.Visibility=Visibility.Collapsed;_key.Visibility=Visibility.Visible;_keyVisible=false;_keyToggle.Content="Hiện";_model.Text=c.SelectedModel;_loadedModels.ItemsSource=c.CachedModels;_loadedModels.SelectedValue=c.SelectedModel;bool offline=_current==LlmProviderType.OfflineBuiltIn;_offlineInfo.Visibility=offline?Visibility.Visible:Visibility.Collapsed;_providerFields.Visibility=offline?Visibility.Collapsed:Visibility.Visible;if(_providerCards.TryGetValue(_current,out var card))card.IsChecked=true;if(_geminiProbeButton!=null)_geminiProbeButton.Visibility=_current==LlmProviderType.Gemini?Visibility.Visible:Visibility.Collapsed;}finally{_loadingProvider=false;}}
     void ToggleKey()
     {
         var wasDirty=_dirty;bool changed=_keyVisible&&_keyReveal.Text!=_key.Password;_loadingProvider=true;try{
@@ -189,6 +191,16 @@ internal sealed class SettingsPanel : UserControl
         c.CachedModels=models;_dirty=true;RefreshGeminiSpeech();
         if(_current==LlmProviderType.Gemini){_loadingProvider=true;try{_loadedModels.ItemsSource=models;_loadedModels.SelectedValue=LlmService.NormalizeGeminiModel(_model.Text);}finally{_loadingProvider=false;}}
         _status.Text=$"Đã tải {models.Count} model generateContent. Chọn model hỗ trợ audio và bấm Lưu.";
+    }
+    private async Task ProbeGemini()
+    {
+        StoreProvider();var c=_draft.GetProviderConfig(LlmProviderType.Gemini);
+        var cfg=new ProviderConfig{Provider=LlmProviderType.Gemini,ApiKey=c.ApiKey,BaseUrl=c.BaseUrl,SelectedModel=c.SelectedModel};
+        if(string.IsNullOrWhiteSpace(cfg.ApiKey)){_status.Text="Chưa nhập API Key Gemini.";return;}
+        if(MessageBox.Show(_owner,$"Thử quyền tạo văn bản model {cfg.SelectedModel} bằng một câu ngắn? Không gửi audio hay lời thoại cuộc họp. Có thể tính phí API.","Thử model",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        _status.Text="Đang thử model Gemini (chỉ một yêu cầu)...";
+        var result=await Task.Run(()=>new GeminiModelProbe().TestAsync(cfg));
+        _status.Text=result.Message;
     }
     async Task Test(bool load)
     {
