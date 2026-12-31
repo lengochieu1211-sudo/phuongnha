@@ -157,6 +157,9 @@ public static class ExportService
                 table { width: 100%; border-collapse: collapse; margin: 12px 0; }
                 th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; font-size: 14px; }
                 th { background: #eff6ff; color: #1e3a8a; }
+                .meeting-flow { margin: 12px auto 20px; max-width: 540px; text-align: center; }
+                .flow-node { padding: 12px 16px; background: #eff6ff; color: #17365e; border: 1px solid #3b82f6; border-radius: 8px; font-weight: 600; overflow-wrap: anywhere; break-inside: avoid; }
+                .flow-arrow { color: #2563eb; font-size: 24px; font-weight: bold; line-height: 1.2; }
                 .transcript { background: #f8fafc; border-left: 4px solid #64748b; padding: 14px 16px; font-size: 14px; white-space: pre-wrap; }
                 code { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 1px 5px; font-family: Consolas, monospace; font-size: 12.5px; }
                 @media print { body { margin: 0; max-width: none; } .meta, blockquote { break-inside: avoid; } .transcript, .notes { break-inside: auto; } tr { break-inside: avoid; } thead { display: table-header-group; } }
@@ -205,9 +208,22 @@ public static class ExportService
             }
         }
 
-        foreach (var rawLine in lines)
+        for (int i=0; i<lines.Length; i++)
         {
-            var trimmed = rawLine.Trim();
+            var trimmed = lines[i].Trim();
+            if (MeetingFlowDiagram.TryRead(lines,i,out var steps,out var last))
+            {
+                CloseList();
+                if (inTable) { sb.AppendLine("</tbody></table>"); inTable=false; }
+                sb.AppendLine("<div class=\"meeting-flow\" role=\"group\">");
+                for (int step=0; step<steps.Length; step++)
+                {
+                    if (step>0) sb.AppendLine("<div class=\"flow-arrow\">↓</div>");
+                    sb.AppendLine($"<div class=\"flow-node\">{HtmlEscape(steps[step])}</div>");
+                }
+                sb.AppendLine("<p style=\"font-size:12px;color:#64748b\">Sơ đồ minh họa từ biên bản · cần đối chiếu nguồn.</p></div>");
+                i=last; continue;
+            }
 
             if (trimmed.StartsWith('|') && trimmed.EndsWith('|'))
             {

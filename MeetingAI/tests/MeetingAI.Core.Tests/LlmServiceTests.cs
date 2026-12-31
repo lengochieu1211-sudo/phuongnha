@@ -43,6 +43,7 @@ public sealed class LlmServiceTests
         var prompt = payload.RootElement.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
         Assert.Contains("BIÊN BẢN CHI TIẾT", prompt);
         Assert.Contains("Sơ đồ minh họa", prompt);
+        Assert.Contains("```meeting-flow",prompt);
         Assert.Contains("không tạo mốc giả", prompt);
         Assert.Contains("Không bỏ phần cuối cuộc họp", prompt);
         Assert.Contains("Chưa ghi nhận", prompt);

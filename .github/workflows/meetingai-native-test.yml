@@ -71,7 +71,7 @@ jobs:
             if (!$p.WaitForExit(410000)) { throw 'Native smoke timed out' }
             $data=Get-Content dist/evidence/native-smoke.json -Raw|ConvertFrom-Json
             if ($p.ExitCode -ne 0 -or $data.status -ne 'PASS' -or $data.port -ne 0) { throw "Native test failed: $($data.error)" }
-            foreach($name in @('01-native-home','02-native-recording','03-native-summary','04-native-text','05-native-compact','06-native-settings')) {
+            foreach($name in @('01-native-home','02-native-recording','03-native-summary','04-native-text','05-native-compact','06-native-settings','16-native-diagram-fixture')) {
               if (!(Test-Path "dist/evidence/$name.png") -or (Get-Item "dist/evidence/$name.png").Length -lt 10000) { throw "No screenshot $name" }
             }
           } finally {

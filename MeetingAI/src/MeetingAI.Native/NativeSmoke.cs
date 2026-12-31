@@ -45,6 +45,12 @@ internal static class NativeSmoke
             var rendered=table.Blocks.OfType<System.Windows.Documents.Table>().Single();
             Check(rendered.Columns.Count==2&&rendered.RowGroups[0].Rows.Count==2&&rendered.RowGroups[0].Rows[1].Cells.Count==2,"Markdown table did not render");
             checks.Add("Native renders Markdown table and inline emphasis instead of literal pipes");
+            const string diagramFixture="## Sơ đồ minh họa (dữ liệu kiểm thử)\n```meeting-flow\nTiếp nhận hồ sơ → Kiểm tra kỹ thuật → Bàn giao\n```\nDẫn chứng: lời thoại kiểm thử.";
+            var flowDoc=MinutesDocument.Build(diagramFixture,Brushes.Black,Brushes.DarkBlue,Brushes.AliceBlue);
+            var flowTable=flowDoc.Blocks.OfType<System.Windows.Documents.Table>().Single();
+            var flowRows=flowTable.RowGroups[0].Rows;
+            Check(flowRows.Count==5&&flowRows[0].Cells[0].BorderThickness.Left>0&&flowRows[1].Cells[0].BorderThickness.Left==0,"Native meeting flow boxes/arrows missing");
+            checks.Add("Native source-based flow renders 3 shaded nodes, 2 arrows and review caption");
             Check(window.SmokePlaybackRate(),"Segmented playback rate failed");
             checks.Add("Original four playback speed selectors change native player");
             var pasteOffline=new PasteMeetingWindow(window);Check(pasteOffline.SmokeSelect(true),"Offline paste action failed");
@@ -155,6 +161,13 @@ internal static class NativeSmoke
             checks.Add("Completed UI clears busy button and prior missing-model status");
             await window.SmokeRefresh(done.Id);
             await Capture(window,Path.Combine(dir,"03-native-summary.png"));
+            // Synthetic fixture, not AI output or user audio. Restore exact real-smoke summary.
+            repo.Update(done.Id,m=>m.SummaryMarkdown=diagramFixture);
+            await window.SmokeRefresh(done.Id);
+            await Capture(window,Path.Combine(dir,"16-native-diagram-fixture.png"));
+            File.WriteAllBytes(Path.Combine(dir,"CI diagram fixture.docx"),OfficeExportService.Export(repo.GetById(done.Id)!,"docx",false,false).Bytes);
+            repo.Update(done.Id,m=>m.SummaryMarkdown=done.SummaryMarkdown);
+            await window.SmokeRefresh(done.Id);
             Check(window.SmokePreviewHeight>=120,"Summary reading area is too small: "+window.SmokePreviewHeight);
             window.SmokeSetEdit(true);
             Check(window.SmokeEditVisible&&window.SmokeSummary==done.SummaryMarkdown,"Summary editor changed original Markdown");

@@ -9,6 +9,50 @@ namespace MeetingAI.Core.Tests;
 public class MeetingWorkflowTests
 {
     [Fact]
+    public void GroundedFlow_ParsesRendersWordAndHtmlWithoutExecutingMarkup()
+    {
+        const string md="## Sơ đồ minh họa\n```meeting-flow\nTiếp nhận <b>hồ sơ</b> → Kiểm tra → Bàn giao\n```\nNguồn: [00:14]";
+        Assert.True(MeetingFlowDiagram.TryRead(md.Split('\n'),1,out var nodes,out int last));
+        Assert.Equal(new[]{"Tiếp nhận <b>hồ sơ</b>","Kiểm tra","Bàn giao"},nodes);Assert.Equal(3,last);
+        var m=new MeetingRecord{SummaryMarkdown=md};
+        var word=OfficeExportService.Export(m,"docx");
+        using var zip=new ZipArchive(new MemoryStream(word.Bytes));
+        var doc=XDocument.Load(zip.GetEntry("word/document.xml")!.Open());
+        XNamespace w="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        Assert.Equal(5,doc.Descendants(w+"tbl").Single().Elements(w+"tr").Count());
+        Assert.Equal(3,doc.Descendants(w+"shd").Count());
+        Assert.Equal(2,doc.Descendants(w+"t").Count(x=>x.Value=="↓"));
+        Assert.Contains("Tiếp nhận <b>hồ sơ</b>",doc.Root!.Value);
+        Assert.Contains("cần đối chiếu nguồn",doc.Root!.Value);
+        var html=ExportService.ToHtml(m,false);
+        Assert.Contains("class=\"flow-node\">Tiếp nhận &lt;b&gt;hồ sơ&lt;/b&gt;",html);
+        Assert.DoesNotContain("Tiếp nhận <b>hồ sơ</b>",html);
+        Assert.DoesNotContain("```meeting-flow",html);
+        Assert.Contains(md,ExportService.ToMarkdown(m));
+    }
+
+    [Theory]
+    [InlineData("```meeting-flow\nA → B")]
+    [InlineData("```meeting-flow\nA → → B\n```")]
+    [InlineData("```meeting-flow\nA → B → C → D → E → F → G → H → I\n```")]
+    [InlineData("```mermaid\nA → B\n```")]
+    public void MalformedFlow_NotInterpretedOrRemoved(string markdown)
+    {
+        Assert.False(MeetingFlowDiagram.TryRead(markdown.Split('\n'),0,out _,out _));
+        var html=ExportService.ToHtml(new MeetingRecord{SummaryMarkdown=markdown},false);
+        Assert.DoesNotContain("class=\"flow-node\"",html);
+        Assert.Contains("A",html);
+    }
+
+    [Fact]
+    public void ActionExport_PreservesAdditionalGroundedColumns()
+    {
+        var m=new MeetingRecord{SummaryMarkdown="| Đầu việc | Người phụ trách | Thời hạn | Dẫn chứng | Sản phẩm bàn giao | Phụ thuộc |\n|---|---|---|---|---|---|\n| Kiểm tra | Minh | Thứ Sáu | [00:20] | Biên bản | Hồ sơ |"};
+        var row=Assert.Single(OfficeExportService.ActionRows(m));
+        Assert.Contains("[00:20]",row[4]);Assert.Contains("Sản phẩm bàn giao: Biên bản",row[4]);Assert.Contains("Phụ thuộc: Hồ sơ",row[4]);
+    }
+
+    [Fact]
     public void OpenXmlDocumentsAreRealPackagesAndExcelUsesInlineStrings()
     {
         var m = new MeetingRecord

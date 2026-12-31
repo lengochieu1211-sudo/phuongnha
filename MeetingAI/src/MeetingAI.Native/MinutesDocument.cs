@@ -18,6 +18,30 @@ internal static class MinutesDocument
             var line=lines[i].TrimEnd();
             if(string.IsNullOrWhiteSpace(line))continue;
             var trimmed=line.Trim();
+            if(MeetingAI.Core.Services.MeetingFlowDiagram.TryRead(lines,i,out var steps,out var last))
+            {
+                // Editable, printable FlowDocument boxes. No browser, external image or generated facts.
+                var flow=new Table{CellSpacing=0,Margin=new Thickness(16,5,16,12)};
+                flow.Columns.Add(new TableColumn{Width=new GridLength(1,GridUnitType.Star)});
+                var group=new TableRowGroup();flow.RowGroups.Add(group);
+                TableRow FlowRow(string value,bool arrow)
+                {
+                    var p=new Paragraph(new Run(value)){TextAlignment=TextAlignment.Center,FontWeight=FontWeights.SemiBold,
+                        FontSize=arrow?20:14,Foreground=arrow?accent:foreground,Margin=new Thickness(0)};
+                    var cell=new TableCell(p){Padding=arrow?new Thickness(0,0,0,0):new Thickness(12,8,12,8)};
+                    if(!arrow){cell.Background=accentSoft;cell.BorderBrush=accent;cell.BorderThickness=new Thickness(1);}
+                    var row=new TableRow();row.Cells.Add(cell);return row;
+                }
+                for(int step=0;step<steps.Length;step++)
+                {
+                    if(step>0)group.Rows.Add(FlowRow("↓",true));
+                    group.Rows.Add(FlowRow(steps[step],false));
+                }
+                doc.Blocks.Add(flow);
+                doc.Blocks.Add(new Paragraph(new Run("Sơ đồ minh họa từ biên bản · cần đối chiếu nguồn.")){FontSize=12,FontStyle=FontStyles.Italic,
+                    TextAlignment=TextAlignment.Center,Margin=new Thickness(0,0,0,10)});
+                i=last;continue;
+            }
             // Match the original web client's Markdown table convention, with
             // bounded columns; malformed/overwide rows fall back to source text.
             if(IsTableRow(trimmed)&&i+1<lines.Length&&IsDivider(lines[i+1].Trim()))

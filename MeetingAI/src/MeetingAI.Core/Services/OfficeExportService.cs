@@ -72,7 +72,11 @@ public static class OfficeExportService
                 if(i+2<lines.Length&&IsDivider(ParseMarkdownCells(lines[i+2])))break;
                 if(cells.Length!=header.Length||string.IsNullOrWhiteSpace(cells[task])){skipped++;continue;}
                 rows.Add(new[]{index>=0&&!string.IsNullOrWhiteSpace(cells[index])?cells[index]:(rows.Count+1).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    cells[task],cells[owner],cells[due],source>=0?cells[source]:"","Cần đối chiếu lời thoại"});
+                    cells[task],cells[owner],cells[due],
+                    string.Join(" · ",new[]{source>=0?cells[source]:""}.Concat(
+                        Enumerable.Range(0,cells.Length).Where(k=>k!=index&&k!=task&&k!=owner&&k!=due&&k!=source&&!string.IsNullOrWhiteSpace(cells[k]))
+                            .Select(k=>$"{header[k]}: {cells[k]}")).Where(x=>!string.IsNullOrWhiteSpace(x))),
+                    "Cần đối chiếu lời thoại"});
             }
         }
         return new(rows,skipped);
@@ -96,9 +100,36 @@ public static class OfficeExportService
             Para("Biên bản có hỗ trợ AI. Đối chiếu số liệu, người phụ trách và thời hạn trước khi phát hành.", false, 20, "7A4F00"));
         if (m.SummaryNeedsReview) body.Add(Para(m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"DỰ THẢO: biên bản Gemini Audio trực tiếp cần nghe đối chiếu.":"CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.",true,22,"A30000"));
         XElement? table = null;
-        foreach(var raw in (m.SummaryMarkdown ?? "").Replace("\r","").Split('\n'))
+        var summaryLines=(m.SummaryMarkdown ?? "").Replace("\r","").Split('\n');
+        for(int lineIndex=0;lineIndex<summaryLines.Length;lineIndex++)
         {
-            var line = raw.Trim();
+            var line=summaryLines[lineIndex].Trim();
+            if(MeetingFlowDiagram.TryRead(summaryLines,lineIndex,out var steps,out var last))
+            {
+                table=null;
+                XElement FlowRow(string label,bool arrow)
+                {
+                    var para=Para(label,true,arrow?28:22,arrow?"005AA8":"17365E");
+                    para.AddFirst(new XElement(W+"pPr",new XElement(W+"jc",new XAttribute(W+"val","center"))));
+                    var cellProps=new XElement(W+"tcPr",new XElement(W+"tcW",new XAttribute(W+"w",6500),new XAttribute(W+"type","dxa")));
+                    if(!arrow)cellProps.Add(new XElement(W+"tcBorders",new[]{"top","left","bottom","right"}.Select(edge=>new XElement(W+edge,new XAttribute(W+"val","single"),new XAttribute(W+"sz",9),new XAttribute(W+"color","3B82F6")))),
+                        new XElement(W+"shd",new XAttribute(W+"fill","E8F1F9")));
+                    return new XElement(W+"tr",new XElement(W+"trPr",new XElement(W+"cantSplit")),new XElement(W+"tc",cellProps,para));
+                }
+                var flow=new XElement(W+"tbl",new XElement(W+"tblPr",
+                    new XElement(W+"tblW",new XAttribute(W+"w",6500),new XAttribute(W+"type","dxa")),
+                    new XElement(W+"jc",new XAttribute(W+"val","center")),
+                    new XElement(W+"tblCellMar",
+                        new XElement(W+"top",new XAttribute(W+"w",120),new XAttribute(W+"type","dxa")),
+                        new XElement(W+"bottom",new XAttribute(W+"w",120),new XAttribute(W+"type","dxa")))),
+                    new XElement(W+"tblGrid",new XElement(W+"gridCol",new XAttribute(W+"w",6500))));
+                for(int step=0;step<steps.Length;step++)
+                {
+                    if(step>0) flow.Add(FlowRow("↓",true));
+                    flow.Add(FlowRow(steps[step],false));
+                }
+                body.Add(flow);body.Add(Para("Sơ đồ minh họa từ biên bản · cần đối chiếu nguồn.",false,18,"64748B"));lineIndex=last;continue;
+            }
             if (line.StartsWith('|') && line.EndsWith('|'))
             {
                 var cells = ParseMarkdownCells(line);
