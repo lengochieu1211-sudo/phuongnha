@@ -26,6 +26,50 @@ public sealed class LlmServiceTests
         }
     }
 
+    [Theory]
+    [InlineData("standard")]
+    [InlineData("phanvu")]
+    [InlineData("construction")]
+    public async Task DetailedGeminiTranscriptRequest_RequiresEvidenceAndGroundedDiagrams(string template)
+    {
+        var handler = new MockHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Biên bản mẫu"}]}}]}""")
+        }));
+        var svc = new LlmService(new HttpClient(handler));
+        var cfg = new ProviderConfig { Provider = LlmProviderType.Gemini, ApiKey = "fixture", SelectedModel = "gemini-2.5-flash" };
+        Assert.Equal("Biên bản mẫu", await svc.SummarizeMeetingAsync(cfg, "Đề xuất kiểm tra mẫu rồi gửi bản vẽ.", template, null));
+        using var payload = System.Text.Json.JsonDocument.Parse(Assert.Single(handler.RequestBodies));
+        var prompt = payload.RootElement.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Assert.Contains("BIÊN BẢN CHI TIẾT", prompt);
+        Assert.Contains("Sơ đồ minh họa", prompt);
+        Assert.Contains("không tạo mốc giả", prompt);
+        Assert.Contains("Không bỏ phần cuối cuộc họp", prompt);
+        Assert.Contains("Chưa ghi nhận", prompt);
+    }
+
+    [Fact]
+    public void SummaryDepth_QuickAndCustomStayIndependent()
+    {
+        Assert.DoesNotContain("CHẾ ĐỘ BIÊN BẢN CHI TIẾT", SummaryTemplates.BuildSummaryPrompt("executive", null));
+        Assert.Contains("Tối đa 4", SummaryTemplates.BuildSummaryPrompt("executive", null));
+        Assert.StartsWith("Only two bullets", SummaryTemplates.BuildSummaryPrompt("custom", "Only two bullets"));
+        Assert.DoesNotContain("CHẾ ĐỘ BIÊN BẢN CHI TIẾT", SummaryTemplates.BuildSummaryPrompt("custom", "Only two bullets"));
+        Assert.Contains("CHẾ ĐỘ BIÊN BẢN CHI TIẾT", SummaryTemplates.BuildSummaryPrompt(null, null));
+    }
+
+    [Fact]
+    public void OfflineDetailed_CoversLateSegmentsWithoutInventedTimecodes()
+    {
+        var transcript = string.Join("\n", Enumerable.Range(1, 72).Select(i => $"Hạng mục {i} có báo cáo tiến độ và số liệu thực hiện.")) + "\nVấn đề cuối: Nghiệm thu cần xác minh độ võng.";
+        var detailed = LocalExtractiveSummarizer.Summarize(transcript, "standard", "vi");
+        Assert.Contains("Trích nội dung theo thứ tự", detailed);
+        Assert.Contains("Nghiệm thu cần xác minh độ võng", detailed);
+        Assert.DoesNotContain("[00:00]", detailed);
+        var quick = LocalExtractiveSummarizer.Summarize(transcript, "executive", "vi");
+        Assert.True(quick.Length < detailed.Length);
+    }
+
     [Fact]
     public async Task GeminiProbe_UsesOnlySyntheticTextAndDoesNotRetry404()
     {

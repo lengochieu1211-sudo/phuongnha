@@ -1756,6 +1756,11 @@ public sealed class WavSttAndServerTests : IDisposable
             }
             calls.Add("generate");var payload=req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             Assert.Contains("fileData",payload);Assert.DoesNotContain("inlineData",payload);
+            using var parsed=System.Text.Json.JsonDocument.Parse(payload);
+            var prompt=parsed.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+            Assert.Contains("BIÊN BẢN CHI TIẾT",prompt);Assert.Contains("Sơ đồ minh họa",prompt);
+            Assert.Contains("không tạo mốc giả",prompt);Assert.Contains("ước tính",prompt);
+
             return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"37m minutes"}]}}]}""")};
         }));
         var progress=new List<string>();

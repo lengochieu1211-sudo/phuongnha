@@ -122,10 +122,14 @@ public static class LocalExtractiveSummarizer
             throw new InvalidOperationException("Nội dung văn bản quá ngắn hoặc không hợp lệ để tóm tắt.");
 
         var topKeywords = ExtractTopKeywords(sentences, 8);
-        var decisions = ExtractMatchingSentences(sentences, DecisionSignals, maxCount: 6);
-        var actions = ExtractActionItems(sentences, maxCount: 10);
-        var risks = ExtractMatchingSentences(sentences, RiskSignals, maxCount: 6);
-        var topHighlights = SelectDiverseTopSentences(sentences, maxCount: Math.Clamp(sentences.Count / 3, 4, 8));
+        bool quick = string.Equals(templateId, "executive", StringComparison.OrdinalIgnoreCase);
+        var decisions = ExtractMatchingSentences(sentences, DecisionSignals, maxCount: quick ? 6 : Math.Max(1, sentences.Count));
+        var actions = ExtractActionItems(sentences, maxCount: quick ? 10 : Math.Max(1, sentences.Count));
+        var risks = ExtractMatchingSentences(sentences, RiskSignals, maxCount: quick ? 6 : Math.Max(1, sentences.Count));
+        // Sample across chronological windows so late topics are not displaced by frequent early words.
+        var topHighlights = quick
+            ? SelectDiverseTopSentences(sentences, Math.Clamp(sentences.Count / 3, 4, 8))
+            : sentences.Chunk(12).SelectMany(window => SelectDiverseTopSentences(window.ToList(), Math.Max(1, (window.Length + 1) / 2))).ToList();
         var execOverview = SelectDiverseTopSentences(sentences, maxCount: Math.Min(3, sentences.Count));
 
         var speakers = sentences
@@ -336,6 +340,9 @@ public static class LocalExtractiveSummarizer
         sb.AppendLine();
 
         sb.AppendLine(phanvu ? "### Nội dung chi tiết" : isEnglish ? "## 2. Key Discussion Points" : "## 2. Các nội dung thảo luận chính");
+        sb.AppendLine(isEnglish
+            ? "> Extractive coverage in source order; not a semantic analysis. Verify against the original transcript."
+            : "> Trích nội dung theo thứ tự lời thoại; chưa phải phân tích ngữ nghĩa. Đối chiếu lời thoại gốc khi cần.");
         foreach (var s in highlights)
             sb.AppendLine($"- {FormatSentenceCitation(s)}");
         sb.AppendLine();
