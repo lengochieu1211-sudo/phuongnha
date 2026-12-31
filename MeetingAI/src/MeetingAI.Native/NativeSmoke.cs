@@ -16,7 +16,7 @@ internal static class NativeSmoke
     internal static string? EvidenceDirectory => Environment.GetEnvironmentVariable("MEETINGAI_NATIVE_CAPTURE_DIR");
     internal static bool Enabled => !string.IsNullOrWhiteSpace(EvidenceDirectory);
     private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
-    private static async Task Capture(Window window,string path)
+    private static async Task Capture(FrameworkElement window,string path)
     {
         await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
         window.UpdateLayout();
@@ -157,6 +157,10 @@ internal static class NativeSmoke
             checks.Add("Inline title saved without rewriting transcript");
             Check(window.SmokeAssistant(),"Assistant popover did not open and close");
             checks.Add("Non-modal assistant popover");
+            var assistantPanel=window.SmokeOpenAssistantPanel();
+            await Capture(assistantPanel,Path.Combine(dir,"11-native-assistant-expanded.png"));
+            window.SmokeCloseAssistantPanel();
+            checks.Add("Original-style assistant robot, expanded status/history rendered");
             Check(window.SmokeDesktopExtras(),"Desktop voice guard/tray restoration failed");
             checks.Add("Voice guard prevents recording/pending/busy speech; tray restore or safe visible fallback");
             var guide=window.SmokeOpenGuide();

@@ -42,6 +42,8 @@ public partial class MainWindow : Window
     private string? _lastNotice,_dismissedNotice;
     private DateTime _noticeTime;
     private readonly List<string> _assistantHistory=new();
+    private readonly AssistantSignalMonitor _assistantSignal=new();
+    private string? _signalNotice;
     private readonly DispatcherTimer _assistantNoticeTimer=new(){Interval=TimeSpan.FromSeconds(9)};
     private readonly DispatcherTimer _searchDelay = new() { Interval=TimeSpan.FromMilliseconds(300) };
     private CancellationTokenSource? _historyScan;
@@ -277,6 +279,8 @@ public partial class MainWindow : Window
         else if(_levels.Any(x=>x.System>2||x.Mic>2)){_levels.Clear();for(int i=0;i<48;i++)_levels.Enqueue(new LevelBar(2,2));LevelsHistory.ItemsSource=_levels.ToArray();}
         CaptionText.Text=_recording.WarningMessage??(_recording.LiveCaption==null?"":(_recording.LiveCaption.Text+" "+_recording.LiveCaption.Message).Trim());
         if(_tray!=null)try{_tray.Update(_recording.IsRecording,Elapsed.Text);}catch(Exception ex){AppLogger.Error("Tray status failed",ex);}
+        _signalNotice=_assistantEnabled&&_assistantAlerts?_assistantSignal.Observe(_recording):null;
+        if(!_assistantEnabled||!_assistantAlerts)_assistantSignal.Reset();
         ObserveAssistant();
         UpdateControls();
     }
@@ -671,6 +675,7 @@ public partial class MainWindow : Window
     private string? AssistantContextNotice()
     {
         if(!string.IsNullOrWhiteSpace(_recording.WarningMessage))return _recording.WarningMessage;
+        if(!string.IsNullOrWhiteSpace(_signalNotice))return _signalNotice;
         // Do not warn about an old failure while a new processing job is active.
         if(_command.HasNativeJobs)return null;
         if(MeetingView.Visibility==Visibility.Visible&&!string.IsNullOrWhiteSpace(_selected?.LastError))
@@ -688,7 +693,8 @@ public partial class MainWindow : Window
     private string AssistantCurrentContext()
     {
         if(_command.HasNativeJobs)return "Đang phân tích. "+JobState.Text+" Bạn có thể bấm Dừng phân tích để giữ phần đã lưu.";
-        if(_recording.IsRecording)return $"Đang ghi âm · {Elapsed.Text}. Có thể xem lại mức tín hiệu loa/micro.";
+        if(_recording.IsRecording)return (_recording.IsPaused?"Đang tạm dừng ghi âm.":$"Đang ghi âm · {Elapsed.Text}.") + (_signalNotice==null?" Em theo dõi tín hiệu và lỗi thiết bị.":" "+_signalNotice);
+        if(AuxVisible)return "Anh đang cấu hình hoặc xem hướng dẫn. Kiểm tra đúng nhà cung cấp, model và quyền truy cập.";
         return AssistantContextNotice()??"Sẵn sàng. Kiểm tra âm thanh trước cuộc họp; dữ liệu offline giữ tại máy.";
     }
     private void ObserveAssistant()
@@ -869,6 +875,12 @@ public partial class MainWindow : Window
         CloseAssistant(AssistantButton,new RoutedEventArgs());
         return open&&!AssistantPopup.IsOpen;
     }
+    internal FrameworkElement SmokeOpenAssistantPanel()
+    {
+        if(!AssistantPopup.IsOpen)ShowAssistant(AssistantButton,new RoutedEventArgs());
+        return AssistantPopup.Child as FrameworkElement??throw new InvalidOperationException("Assistant panel not rendered");
+    }
+    internal void SmokeCloseAssistantPanel()=>CloseAssistant(AssistantButton,new RoutedEventArgs());
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="GetWindowLongPtrW",SetLastError=true)]
     private static extern IntPtr GetWindowStyle(IntPtr window,int index);
     internal bool SmokeNativeChrome()

@@ -1808,6 +1808,23 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void AssistantMonitor_DoesNotTreatBriefSilenceAsFailure_TracksBothSourcesAndPause()
+    {
+        var monitor=new AssistantSignalMonitor();
+        var sample=new MeetingAI.Core.Interfaces.RecordingStatusSnapshot{IsRecording=true,Mode=RecordingMode.Both,SystemSourceActive=true,MicSourceActive=true};
+        Assert.Null(monitor.Observe(sample));
+        sample.ElapsedSeconds=19;Assert.Null(monitor.Observe(sample));
+        sample.ElapsedSeconds=21;Assert.Contains("Có thể",monitor.Observe(sample));
+        sample.MicLevel=.2f;sample.ElapsedSeconds=22;Assert.Null(monitor.Observe(sample));
+        sample.ElapsedSeconds=23;Assert.Null(monitor.Observe(sample));
+        sample.ElapsedSeconds=24;Assert.Null(monitor.Observe(sample));
+        sample.ElapsedSeconds=68;Assert.Contains("loa chưa có",monitor.Observe(sample));
+        sample.IsPaused=true;Assert.Null(monitor.Observe(sample));
+        sample.IsPaused=false;sample.ElapsedSeconds=90;Assert.Null(monitor.Observe(sample));
+        sample.HasRecordingFault=true;Assert.Contains("Dừng & Lưu",monitor.Observe(sample));
+    }
+
+    [Fact]
     public void RecognitionEta_UsesOnlyMeasuredNewWorkAndHandlesUnknown()
     {
         Assert.Contains("đang đo tốc độ",RecognitionEta.Describe(2241,0,3,1));

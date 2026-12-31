@@ -16,12 +16,17 @@ public sealed class RecognitionEta
 {
     private readonly System.Diagnostics.Stopwatch _clock=System.Diagnostics.Stopwatch.StartNew();
     private readonly double _total,_resumed;
+    private double _maxPosition;
     public RecognitionEta(IReadOnlyList<AudioChunkInfo> chunks,int completed)
     {
         _total=chunks.Sum(c=>c.DurationSeconds);
-        _resumed=chunks.Take(completed).Sum(c=>c.DurationSeconds);
+        _resumed=chunks.Take(completed).Sum(c=>c.DurationSeconds);_maxPosition=_resumed;
     }
-    public string At(double position) => Describe(_total,_resumed,position,_clock.Elapsed.TotalSeconds);
+    public string At(double position)
+    {
+        if(double.IsFinite(position))_maxPosition=Math.Max(_maxPosition,Math.Min(position,_total));
+        return Describe(_total,_resumed,_maxPosition,_clock.Elapsed.TotalSeconds);
+    }
     public static string Describe(double total,double resumed,double position,double elapsed)
     {
         if(!double.IsFinite(total)||!double.IsFinite(resumed)||!double.IsFinite(position)||!double.IsFinite(elapsed)||
