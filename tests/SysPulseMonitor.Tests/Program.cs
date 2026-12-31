@@ -654,5 +654,15 @@ foreach (string invalid in new[] { "{}", "[]",
     Assert(rejected, "Malformed or incompatible backup rejected: " + invalid);
 }
 
+// Source-wiring checks (Windows runtime/winget side effects are not executed).
+var wingetUi = File.ReadAllText(Path.Combine(uiDir, "SoftwareInstallerPanel.cs"));
+var wingetCore = File.ReadAllText(Path.Combine(uiDir, "..", "Services", "SoftwareCatalogService.cs"));
+Assert(wingetUi.Contains("MessageBoxDefaultButton.Button2") 
+    && wingetUi.Contains("Upgrade every eligible app detected by winget?")
+    && wingetUi.Contains("Install apps listed in"), "Bulk upgrade/import require an explicit confirmation");
+Assert(wingetUi.Contains("result.Success ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber")
+    && wingetUi.Contains("catch (Exception ex)") && !wingetCore.Contains("--ignore-unavailable"),
+    "Winget UI marks failure/partial results and does not silently skip unavailable apps");
+
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

@@ -263,7 +263,7 @@ public static class SoftwareCatalogService
         RunWingetCommandAsync(new[] { "export", "-o", filePath, "--accept-source-agreements" }, log, ct);
 
     public static Task<int> ImportInstalledJsonAsync(string filePath, IProgress<string>? log, CancellationToken ct) =>
-        RunWingetCommandAsync(new[] { "import", "-i", filePath, "--accept-package-agreements", "--accept-source-agreements", "--ignore-unavailable" }, log, ct);
+        RunWingetCommandAsync(new[] { "import", "-i", filePath, "--accept-package-agreements", "--accept-source-agreements" }, log, ct);
 
     /// <summary>
     /// Parses fixed-width or whitespace-delimited tabular output from `winget search / upgrade / list`.

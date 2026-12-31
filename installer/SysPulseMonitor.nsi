@@ -2,7 +2,7 @@
 !include "x64.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.3.5"
+!define APP_VERSION "1.3.6"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"

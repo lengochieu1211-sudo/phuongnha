@@ -517,6 +517,12 @@ internal sealed class SoftwareInstallerPanel : Panel
             .Select(p => (p.Id, p.Name))
             .ToList();
 
+        if (MessageBox.Show(this,
+                vi ? $"Cài {list.Count} phần mềm đã chọn? Có thể yêu cầu quyền Administrator."
+                   : $"Install {list.Count} selected apps? Administrator approval may be needed.",
+                "SysPulse Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
         await RunWingetOperationAsync(vi ? $"Đang cài {list.Count} phần mềm..." : $"Installing {list.Count} apps...", async (log, ct) =>
         {
             var prog = new Progress<(int Done, int Total, string Current)>(st =>
@@ -527,7 +533,7 @@ internal sealed class SoftwareInstallerPanel : Panel
                     _lblOpStatus.Text = vi ? $"Đang cài ({st.Done + 1}/{st.Total}): {st.Current}..." : $"Installing ({st.Done + 1}/{st.Total}): {st.Current}...";
             });
             var (ok, fail) = await SoftwareCatalogService.InstallPackagesAsync(list, log, prog, ct);
-            return vi ? $"✓ Hoàn tất: {ok} thành công, {fail} lỗi." : $"✓ Done: {ok} succeeded, {fail} failed.";
+            return (fail == 0, vi ? $"Hoàn tất: {ok} thành công, {fail} lỗi." : $"Done: {ok} succeeded, {fail} failed.");
         });
     }
 
@@ -583,7 +589,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         await RunWingetOperationAsync(vi ? $"Đang cài {name}..." : $"Installing {name}...", async (log, ct) =>
         {
             var (ok, _) = await SoftwareCatalogService.InstallPackagesAsync(new[] { (id, name ?? id) }, log, null, ct);
-            return ok > 0 ? (vi ? $"✓ Đã cài xong {name}." : $"✓ Installed {name}.") : (vi ? $"✕ Cài {name} thất bại." : $"✕ Failed to install {name}.");
+            return (ok > 0, ok > 0 ? (vi ? $"Đã cài xong {name}." : $"Installed {name}.") : (vi ? $"Cài {name} thất bại." : $"Failed to install {name}."));
         });
     }
 
@@ -661,10 +667,15 @@ internal sealed class SoftwareInstallerPanel : Panel
     private async Task RunUpgradeAllAsync()
     {
         bool vi = _settings.IsVietnamese;
+        if (MessageBox.Show(this,
+                vi ? "Cập nhật tất cả phần mềm mà winget tìm thấy? Có thể làm thay đổi ứng dụng đang sử dụng."
+                   : "Upgrade every eligible app detected by winget? This may change apps in use.",
+                "SysPulse Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         await RunWingetOperationAsync(vi ? "Đang cập nhật tất cả phần mềm..." : "Upgrading all packages...", async (log, ct) =>
         {
             int code = await SoftwareCatalogService.UpgradeAllAsync(log, ct);
-            return code == 0 ? (vi ? "✓ Đã cập nhật xong tất cả phần mềm." : "✓ All upgrades finished.") : $"winget exit code {code}";
+            return (code == 0, code == 0 ? (vi ? "✓ Đã cập nhật xong tất cả phần mềm." : "✓ All upgrades finished.") : $"winget exit code {code}");
         });
     }
 
@@ -681,7 +692,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             await RunWingetOperationAsync(vi ? $"Đang cập nhật {name}..." : $"Upgrading {name}...", async (log, ct) =>
             {
                 int code = await SoftwareCatalogService.UpgradePackageAsync(id, log, ct);
-                return code == 0 ? (vi ? $"✓ Đã cập nhật {name}." : $"✓ Upgraded {name}.") : $"Exit code {code}";
+                return (code == 0, code == 0 ? (vi ? $"✓ Đã cập nhật {name}." : $"✓ Upgraded {name}.") : $"Exit code {code}");
             });
         }
         else
@@ -694,7 +705,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             await RunWingetOperationAsync(vi ? $"Đang gỡ cài đặt {name}..." : $"Uninstalling {name}...", async (log, ct) =>
             {
                 int code = await SoftwareCatalogService.UninstallPackageAsync(id, log, ct);
-                return code == 0 ? (vi ? $"✓ Đã gỡ {name}." : $"✓ Uninstalled {name}.") : $"Exit code {code}";
+                return (code == 0, code == 0 ? (vi ? $"✓ Đã gỡ {name}." : $"✓ Uninstalled {name}.") : $"Exit code {code}");
             });
         }
     }
@@ -713,7 +724,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         await RunWingetOperationAsync(vi ? "Đang xuất danh sách phần mềm..." : "Exporting installed apps...", async (log, ct) =>
         {
             int code = await SoftwareCatalogService.ExportInstalledJsonAsync(sfd.FileName, log, ct);
-            return code == 0 ? (vi ? $"✓ Đã xuất danh sách ra {Path.GetFileName(sfd.FileName)}" : $"✓ Exported to {Path.GetFileName(sfd.FileName)}") : $"Exit code {code}";
+            return (code == 0, code == 0 ? (vi ? $"✓ Đã xuất danh sách ra {Path.GetFileName(sfd.FileName)}" : $"✓ Exported to {Path.GetFileName(sfd.FileName)}") : $"Exit code {code}");
         });
     }
 
@@ -727,10 +738,15 @@ internal sealed class SoftwareInstallerPanel : Panel
         };
         if (ofd.ShowDialog() != DialogResult.OK) return;
 
+        if (MessageBox.Show(this,
+                vi ? $"Cài phần mềm theo danh sách '{Path.GetFileName(ofd.FileName)}'?"
+                   : $"Install apps listed in '{Path.GetFileName(ofd.FileName)}'?",
+                "SysPulse Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         await RunWingetOperationAsync(vi ? "Đang khôi phục hàng loạt phần mềm..." : "Restoring apps from backup...", async (log, ct) =>
         {
             int code = await SoftwareCatalogService.ImportInstalledJsonAsync(ofd.FileName, log, ct);
-            return code == 0 ? (vi ? "✓ Đã khôi phục danh sách phần mềm." : "✓ Restored apps from backup.") : $"Exit code {code}";
+            return (code == 0, code == 0 ? (vi ? "✓ Đã khôi phục danh sách phần mềm." : "✓ Restored apps from backup.") : $"Exit code {code}");
         });
     }
 
@@ -773,7 +789,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         _txtLog.AppendText(line + "\r\n");
     }
 
-    private async Task RunWingetOperationAsync(string startText, Func<IProgress<string>, CancellationToken, Task<string>> work)
+    private async Task RunWingetOperationAsync(string startText, Func<IProgress<string>, CancellationToken, Task<(bool Success, string Text)>> work)
     {
         bool vi = _settings.IsVietnamese;
         if (_isBusy)
@@ -785,31 +801,31 @@ internal sealed class SoftwareInstallerPanel : Panel
             return;
         }
 
-        if (!await EnsureWingetReadyWithPromptAsync()) return;
-
+        // Reserve before awaiting the winget probe, so double clicks or
+        // concurrent entry points cannot launch a second operation.
         _isBusy = true;
-        _opCts?.Cancel();
-        _opCts?.Dispose();
-        _opCts = new CancellationTokenSource();
-
-        _btnCancelOp.Enabled = true;
         SetActionButtonsEnabled(false);
-        _pbInstall.Value = 15;
-        _lblOpStatus.ForeColor = ThemePalette.AccentCyan;
-        _lblOpStatus.Text = startText;
-        AppendLogSafe($"[{DateTime.Now:HH:mm:ss}] {startText}");
-
-        var log = new Progress<string>(AppendLogSafe);
-
         try
         {
-            string summary = await work(log, _opCts.Token);
+            if (!await EnsureWingetReadyWithPromptAsync() || _disposed) return;
+            _opCts?.Cancel();
+            _opCts?.Dispose();
+            _opCts = new CancellationTokenSource();
+
+            _btnCancelOp.Enabled = true;
+            _pbInstall.Value = 15;
+            _lblOpStatus.ForeColor = ThemePalette.AccentCyan;
+            _lblOpStatus.Text = startText;
+            AppendLogSafe($"[{DateTime.Now:HH:mm:ss}] {startText}");
+
+            var log = new Progress<string>(AppendLogSafe);
+            var result = await work(log, _opCts.Token);
             if (!_disposed && !_lblOpStatus.IsDisposed)
             {
                 _pbInstall.Value = 100;
-                _lblOpStatus.ForeColor = ThemePalette.AccentEmerald;
-                _lblOpStatus.Text = summary;
-                AppendLogSafe($"[{DateTime.Now:HH:mm:ss}] {summary}");
+                _lblOpStatus.ForeColor = result.Success ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
+                _lblOpStatus.Text = result.Text;
+                AppendLogSafe($"[{DateTime.Now:HH:mm:ss}] {result.Text}");
             }
         }
         catch (OperationCanceledException)
@@ -817,7 +833,16 @@ internal sealed class SoftwareInstallerPanel : Panel
             if (!_disposed && !_lblOpStatus.IsDisposed)
             {
                 _lblOpStatus.ForeColor = ThemePalette.AccentAmber;
-                _lblOpStatus.Text = vi ? "Đã hủy tác vụ." : "Operation cancelled.";
+                _lblOpStatus.Text = vi ? "Đã hủy tác vụ. Kiểm tra các thay đổi đã hoàn tất." : "Cancelled. Check any changes already completed.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_lblOpStatus.IsDisposed)
+            {
+                _lblOpStatus.ForeColor = ThemePalette.AccentAmber;
+                _lblOpStatus.Text = (vi ? "Tác vụ lỗi: " : "Operation failed: ") + ex.Message;
+                AppendLogSafe(_lblOpStatus.Text);
             }
         }
         finally
