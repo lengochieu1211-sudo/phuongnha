@@ -746,7 +746,7 @@ internal sealed class SettingsPanel : Panel
         AddRow(grid, vi ? "Màn hình hiển thị" : "Target Monitor", cmbMonitor);
 
         var cmbAnchor = CreateComboBox(
-            vi ? new[] { "Phải - Cạnh khay hệ thống (Khuyên dùng)", "Trái Taskbar (Đẹp trên Win 11 căn giữa)", "Tùy chỉnh khoảng cách X" }
+            vi ? new[] { "Ưu tiên cạnh khay hệ thống", "Ưu tiên bên trái", "Ưu tiên vị trí tùy chỉnh" }
                : new[] { "Right - Near System Tray (Recommended)", "Left Side (Ideal for Win 11 centered)", "Custom X Offset" },
             (int)_settings.TaskbarAnchor);
         cmbAnchor.SelectedIndexChanged += (_, _) =>
@@ -755,7 +755,7 @@ internal sealed class SettingsPanel : Panel
             _settings.TaskbarAnchor = (TaskbarAnchorMode)cmbAnchor.SelectedIndex;
             SaveAndNotify();
         };
-        AddRow(grid, vi ? "Vị trí trên Taskbar" : "Taskbar Position", cmbAnchor);
+        AddRow(grid, vi ? "Vị trí ưu tiên (tự tránh ứng dụng)" : "Preferred Taskbar Position", cmbAnchor);
 
         var numFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.Transparent };
         var numOffset = CreateNumeric(0, 2000, _settings.TaskbarOffsetX);

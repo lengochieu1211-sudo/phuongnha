@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using SysPulseMonitor.Models;
+using SysPulseMonitor.Native;
 using SysPulseMonitor.Services;
 using SysPulseMonitor.UI;
 
@@ -458,7 +459,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     {
         if (_mainForm.Visible)
             _mainForm.UpdateSnapshot(snap);
-        _floatingForm.UpdateSnapshot(snap);
+        _floatingForm.UpdateSnapshot(snap, _mainForm.Visible && _mainForm.IsHandleCreated && Win32Api.GetForegroundWindow() == _mainForm.Handle);
         _taskbarForm.UpdateSnapshot(snap);
         _jarvisOrb.UpdateTelemetry(snap, _jarvisBrain.ComputeOrbSeverity(snap, _settings));
         if (_jarvisHud.Visible)

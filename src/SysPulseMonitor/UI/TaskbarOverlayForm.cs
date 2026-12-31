@@ -17,6 +17,11 @@ internal sealed class TaskbarOverlayForm : Form
     private readonly Action _onSettingsChanged;
     private HardwareSnapshot _snapshot = new();
     private bool _isLightTaskbar;
+    private readonly System.Windows.Forms.Timer _layoutTimer = new() { Interval = 600 };
+    private Task<Rectangle[]?>? _occupancyTask;
+    private Rectangle _requestedBar, _observedBar;
+    private Rectangle[]? _occupied;
+    private DateTime _observedUtc = DateTime.MinValue, _requestedUtc;
     private RectangleF _lunarHitRect = RectangleF.Empty;
 
     public TaskbarOverlayForm(AppSettings settings, Action onOpenMain, Action onOpenMiniLunar, Action onSettingsChanged)
@@ -34,7 +39,8 @@ internal sealed class TaskbarOverlayForm : Form
         AutoScaleMode = AutoScaleMode.None;
         Cursor = Cursors.Hand;
         ContextMenuStrip = BuildContextMenu();
-
+        _layoutTimer.Tick += (_, _) => { if (_settings.ShowTaskbarOverlay) RepositionOnTaskbar(true); else if (Visible) Hide(); };
+        _layoutTimer.Start();
         MouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
@@ -115,63 +121,48 @@ internal sealed class TaskbarOverlayForm : Form
 
     private bool RepositionOnTaskbar(bool allowShow = false)
     {
-        if (!OperatingSystem.IsWindows()) return false;
+        bool HideUnsafe() { if (Visible) Hide(); return false; }
+        if (!OperatingSystem.IsWindows() || !_settings.ShowTaskbarOverlay) return HideUnsafe();
         if (!Win32Api.TryGetTaskbarRects(_settings.TaskbarMonitorIndex, out var tb, out var trayNotify, out var screen))
-            return false;
-
-        // Detect Windows auto-hidden taskbar (slid off-screen or collapsed to <= 20px) BEFORE calling Show()
+            return HideUnsafe();
+        if (_settings.TaskbarHideInFullscreen && Win32Api.IsForegroundFullscreen(screen)) return HideUnsafe();
         bool isHorizontal = tb.Width >= tb.Height;
-        bool isAutoHidden = isHorizontal
-            ? (tb.Height < 20 || tb.Top >= screen.Bounds.Bottom - 6 || tb.Bottom <= screen.Bounds.Top + 6)
-            : (tb.Width < 20 || tb.Left >= screen.Bounds.Right - 6 || tb.Right <= screen.Bounds.Left + 6);
-
-        if (isAutoHidden)
+        // Vertical/auto-hidden taskbars and missing tray bounds are not provably safe.
+        if (!isHorizontal || tb.Height < 20 || tb.Top >= screen.Bounds.Bottom - 6 || tb.Bottom <= screen.Bounds.Top + 6)
+            return HideUnsafe();
+        var bar = tb.ToRectangle();
+        if (_occupancyTask is { IsCompleted: true })
         {
-            if (Visible) Hide();
-            return false;
+            _occupied = _occupancyTask.Status == TaskStatus.RanToCompletion ? _occupancyTask.Result : null;
+            _observedBar = _requestedBar;
+            _observedUtc = _requestedUtc;
+            _occupancyTask = null;
         }
-
-        if (allowShow && !Visible) Show();
-
-        int barHeight = isHorizontal
-            ? Math.Clamp(tb.Height - 4, 24, 54)
-            : Math.Clamp(44, 28, Math.Max(28, tb.Height - 8));
-
-        int maxAllowedWidth = isHorizontal
-            ? Math.Max(120, tb.Width / 2)
-            : Math.Max(60, tb.Width - 4);
-        int barWidth = Math.Min(MeasureNeededWidth(barHeight), maxAllowedWidth);
-
-        int x;
-        int y = isHorizontal
-            ? tb.Top + (tb.Height - barHeight) / 2
-            : tb.Bottom - barHeight - 8;
-
-        if (!isHorizontal)
+        if (_occupancyTask == null)
         {
-            x = tb.Left + Math.Max(2, (tb.Width - barWidth) / 2);
+            _requestedBar = bar;
+            _requestedUtc = DateTime.UtcNow;
+            _occupancyTask = Task.Run(() => TaskbarOccupancyReader.Read(bar));
         }
-        else
+        if (_occupied == null || _observedBar != bar || DateTime.UtcNow - _observedUtc > TimeSpan.FromMilliseconds(1400))
+            return HideUnsafe();
+        int barHeight = Math.Clamp(tb.Height - 4, 24, 54);
+        int barWidth = MeasureNeededWidth(barHeight);
+        var blocked = _occupied.ToList();
+        var tray = trayNotify.ToRectangle();
+        if (tray.Width > 0 && tray.IntersectsWith(bar)) blocked.Add(tray);
+        else return HideUnsafe();
+        int rightBound = tray.Left;
+        int requestedX = _settings.TaskbarAnchor switch
         {
-            switch (_settings.TaskbarAnchor)
-            {
-                case TaskbarAnchorMode.LeftSide:
-                    x = tb.Left + Math.Max(8, _settings.TaskbarOffsetX);
-                    break;
-
-                case TaskbarAnchorMode.CustomOffset:
-                    x = tb.Left + Math.Clamp(_settings.TaskbarOffsetX, 0, Math.Max(0, tb.Width - barWidth));
-                    break;
-
-                case TaskbarAnchorMode.NearTrayRight:
-                default:
-                    int rightBound = trayNotify.Width > 0 ? trayNotify.Left : tb.Right - 140;
-                    x = rightBound - barWidth - Math.Max(4, _settings.TaskbarOffsetX);
-                    break;
-            }
-            x = Math.Clamp(x, tb.Left + 4, Math.Max(tb.Left + 4, tb.Right - barWidth - 4));
-        }
-
+            TaskbarAnchorMode.LeftSide => tb.Left + Math.Max(8,_settings.TaskbarOffsetX),
+            TaskbarAnchorMode.CustomOffset => tb.Left + Math.Max(0,_settings.TaskbarOffsetX),
+            _ => rightBound - barWidth - Math.Max(4,_settings.TaskbarOffsetX)
+        };
+        var placement = TaskbarGapSelector.Find(bar,blocked,barWidth,barHeight,requestedX,8);
+        if (placement is not Rectangle position) return HideUnsafe();
+        int x=position.X, y=position.Y;
+        if (allowShow && !Visible) { Bounds=position; Show(); }
         if (Left != x || Top != y || Width != barWidth || Height != barHeight)
             Bounds = new Rectangle(x, y, barWidth, barHeight);
 
@@ -357,6 +348,8 @@ internal sealed class TaskbarOverlayForm : Form
     {
         if (disposing)
         {
+            _layoutTimer.Stop();
+            _layoutTimer.Dispose();
             ContextMenuStrip?.Dispose();
             ContextMenuStrip = null;
         }

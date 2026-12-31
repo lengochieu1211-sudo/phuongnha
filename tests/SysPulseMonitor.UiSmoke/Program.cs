@@ -68,6 +68,24 @@ internal static class Program
                             throw new Exception($"Dark tagged panel on light tab {i}: {role}");
                     }
                 }
+                foreach (var grid in Descendants(pages[i]).OfType<DataGridView>().Where(g=>g.Visible))
+                {
+                    foreach(DataGridViewRow row in grid.Rows)
+                    {
+                        if(row.IsNewRow||row.Cells.Count==0)continue;
+                        var style=row.Cells[0].InheritedStyle;
+                        var expected=row.Index%2==0?ThemePalette.BgCard:ThemePalette.BgAltRow;
+                        if(style.BackColor!=expected||style.ForeColor!=ThemePalette.TextPrimary)
+                            throw new Exception($"Stale rendered cell style: {mode} tab {i} row {row.Index} expected {expected} got {style.BackColor}");
+                    }
+                }
+                if(i==2 && (mode==AppThemeMode.LiquidGlass || mode==AppThemeMode.LiquidGlassDark))
+                {
+                    Directory.CreateDirectory("ui-evidence");
+                    using var glass=new Bitmap(form.Width,form.Height);
+                    form.DrawToBitmap(glass,new Rectangle(Point.Empty,form.Size));
+                    glass.Save(Path.Combine("ui-evidence",mode+"-board.png"));
+                }
                 Console.WriteLine($"{mode} tab {i}: {sw.Elapsed.TotalMilliseconds:F1} ms");
             }
         }

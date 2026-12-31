@@ -693,5 +693,14 @@ Assert(inventorySource.Contains("\"28\" =>") && inventorySource.Contains("KMS ma
 Assert(roundedSrc.Contains("InputChromeWindow") && roundedSrc.Contains("GetWindowDC") && setSrc.Contains("index == _expandedSection ? -1 : index"), "Native input outline and collapsible section header wired");
 Assert(!mainFormSrc.Contains("CPU (CPU-Z)") && mainFormSrc.Contains("Quạt: chưa đọc được"), "CPU labels simplified and unavailable fan readings explicit");
 Assert(JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { JarvisVietnameseVoiceMode = "local" }))!.JarvisVietnameseVoiceMode == "local", "Local Vietnamese choice survives settings serialization");
+var barRect = new System.Drawing.Rectangle(0,720,1365,48);
+var used = new[] { new System.Drawing.Rectangle(380,720,610,48),new System.Drawing.Rectangle(1090,720,275,48),new System.Drawing.Rectangle(0,720,90,48) };
+var place=TaskbarGapSelector.Find(barRect,used,252,42,828,8);
+Assert(place.HasValue && place.Value.Right<=372 && !used.Any(r=>r.IntersectsWith(place.Value)), "Taskbar automatically moves from crowded right to confirmed left gap");
+Assert(TaskbarGapSelector.Find(barRect,used,400,42,828,8)==null,"Taskbar hides when no gap fits complete metrics");
+Assert(TaskbarGapSelector.Find(barRect,Array.Empty<System.Drawing.Rectangle>(),100,40,10)==null,"Taskbar hides when occupied layout unknown");
+var leftMonitor=new System.Drawing.Rectangle(-1920,1040,1920,40);
+var leftOccupied=new[]{new System.Drawing.Rectangle(-1920,1040,900,40),new System.Drawing.Rectangle(-350,1040,350,40)};
+Assert(TaskbarGapSelector.Find(leftMonitor,leftOccupied,240,34,-500) is { X: <0 },"Negative-coordinate secondary monitor supports gap geometry");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

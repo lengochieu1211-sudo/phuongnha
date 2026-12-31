@@ -12,9 +12,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>SysPulseMonitor.TEST</AssemblyName>
     <RootNamespace>SysPulseMonitor</RootNamespace>
-    <Version>1.4.2</Version>
-    <AssemblyVersion>1.4.2.0</AssemblyVersion>
-    <FileVersion>1.4.2.0</FileVersion>
+    <Version>1.4.3</Version>
+    <AssemblyVersion>1.4.3.0</AssemblyVersion>
+    <FileVersion>1.4.3.0</FileVersion>
     <Product>SysPulse Monitor</Product>
     <Company>SysPulse</Company>
     <Description>Native Windows 10/11 Hardware &amp; Sensor Monitor (CPU-Z + HWMonitor + Taskbar &amp; Floating Overlay, No WebView)</Description>
@@ -27,6 +27,7 @@
     <InternalsVisibleTo Include="SysPulseMonitor.UiSmoke" />
   </ItemGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="System.Management" Version="10.0.2" />
     <PackageReference Include="System.Speech" Version="8.0.0" />

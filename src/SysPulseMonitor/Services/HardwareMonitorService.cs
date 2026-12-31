@@ -42,6 +42,7 @@ public sealed class HardwareMonitorService : IDisposable
     private bool _staticLoaded;
     private bool _isAdmin;
     private bool? _pawnIoInstalled;
+    private DateTime _lastPawnIoCheckUtc = DateTime.MinValue;
     private bool _disposed;
 
     // Rolling history (60 samples, guarded by _syncLock)
@@ -109,6 +110,18 @@ public sealed class HardwareMonitorService : IDisposable
         lock (_syncLock)
         {
             if (_disposed) return LatestSnapshot;
+            if (!LatestSnapshot.Cpu.PackageTempC.HasValue && DateTime.UtcNow-_lastPawnIoCheckUtc>TimeSpan.FromSeconds(15))
+            {
+                _lastPawnIoCheckUtc=DateTime.UtcNow;
+                try
+                {
+                    bool installed=LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled;
+                    bool newlyAvailable=installed && _pawnIoInstalled!=true;
+                    _pawnIoInstalled=installed;
+                    if(newlyAvailable){_computer.Close();_computer.Open();}
+                }
+                catch(Exception ex){Program.WriteStartupLog("Hardware recheck: "+ex.GetType().Name);}
+            }
             var snap = new HardwareSnapshot
             {
                 Timestamp = DateTime.Now,
@@ -275,7 +288,7 @@ public sealed class HardwareMonitorService : IDisposable
             if (hw.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO or HardwareType.Cooler or HardwareType.EmbeddedController)
             {
                 snap.Motherboard.BoardSensors.Add(entry);
-                if (s.SensorType == SensorType.Fan && val is > 0)
+                if (s.SensorType == SensorType.Fan && val is > 0 && float.IsFinite(val.Value))
                 {
                     snap.Fans.Add(new FanInfo { Source = hw.Name, Name = s.Name, Rpm = val.Value });
                 }
@@ -377,8 +390,9 @@ public sealed class HardwareMonitorService : IDisposable
                     switch (s.SensorType)
                     {
                         case SensorType.Temperature:
+                            if (!float.IsFinite(v) || v <= 0 || v > 150) break;
                             if (n.Contains("Hot Spot", StringComparison.OrdinalIgnoreCase)) gpu.HotSpotTempC = v;
-                            else if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || !gpu.CoreTempC.HasValue) gpu.CoreTempC = v;
+                            else if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || n.Contains("GPU Temperature", StringComparison.OrdinalIgnoreCase) || n.Equals("GPU", StringComparison.OrdinalIgnoreCase) || n.Contains("Package", StringComparison.OrdinalIgnoreCase)) gpu.CoreTempC = v;
                             break;
                         case SensorType.Load:
                             if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || n.Contains("D3D 3D", StringComparison.OrdinalIgnoreCase))
@@ -398,7 +412,7 @@ public sealed class HardwareMonitorService : IDisposable
                             if (!gpu.PowerW.HasValue || n.Contains("Package", StringComparison.OrdinalIgnoreCase)) gpu.PowerW = v;
                             break;
                         case SensorType.Fan:
-                            if (v > 0)
+                            if (v > 0 && float.IsFinite(v))
                             {
                                 gpu.FanRpm = v;
                                 snap.Fans.Add(new FanInfo { Source = hw.Name, Name = n, Rpm = v });

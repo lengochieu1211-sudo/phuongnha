@@ -93,11 +93,11 @@ internal sealed class FloatingOverlayForm : Form
         if (Visible) Invalidate();
     }
 
-    public void UpdateSnapshot(HardwareSnapshot snap)
+    public void UpdateSnapshot(HardwareSnapshot snap, bool suppressForMain = false)
     {
         _snapshot = snap;
 
-        if (!_settings.ShowFloatingOverlay)
+        if (!_settings.ShowFloatingOverlay || suppressForMain)
         {
             if (Visible) Hide();
             return;

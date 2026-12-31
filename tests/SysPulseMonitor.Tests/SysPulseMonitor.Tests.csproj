@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\SysPulseMonitor\Services\JarvisAssistantService.cs" Link="Services\JarvisAssistantService.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/SettingsPersistence.cs" Link="Services/SettingsPersistence.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/CpuTemperatureSelector.cs" Link="Services/CpuTemperatureSelector.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/TaskbarGapSelector.cs" Link="Services/TaskbarGapSelector.cs" />
   </ItemGroup>
 
 </Project>

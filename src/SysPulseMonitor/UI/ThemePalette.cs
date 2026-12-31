@@ -429,6 +429,23 @@ internal static class ThemePalette
         cell.SelectionBackColor = BgCardHover;
         cell.SelectionForeColor = TextPrimary;
 
+        static void ClearColors(DataGridViewCellStyle style)
+        {
+            style.BackColor=Color.Empty; style.ForeColor=Color.Empty;
+            style.SelectionBackColor=Color.Empty; style.SelectionForeColor=Color.Empty;
+        }
+        // WinForms resolves row/cell styles above grid defaults; clear inherited theme snapshots.
+        var normal=dgv.RowsDefaultCellStyle;
+        normal.BackColor=BgCard; normal.ForeColor=TextPrimary;
+        normal.SelectionBackColor=BgCardHover; normal.SelectionForeColor=TextPrimary;
+        ClearColors(dgv.RowTemplate.DefaultCellStyle);
+        foreach(DataGridViewColumn col in dgv.Columns)
+            if(col.HasDefaultCellStyle)ClearColors(col.DefaultCellStyle);
+        foreach(DataGridViewRow row in dgv.Rows)
+        {
+            if(row.HasDefaultCellStyle)ClearColors(row.DefaultCellStyle);
+            foreach(DataGridViewCell c in row.Cells)if(c.HasStyle)ClearColors(c.Style);
+        }
         var alt = dgv.AlternatingRowsDefaultCellStyle;
         alt.BackColor = BgAltRow;
         alt.ForeColor = TextPrimary;
@@ -569,6 +586,7 @@ internal static class ThemePalette
         }
         else if (root is Label lbl)
         {
+            lbl.UseMnemonic = false;
             string? ltag = lbl.Tag as string;
             if (ltag == "on-accent") lbl.ForeColor = Color.White;
             else if (ltag == "accent") lbl.ForeColor = AccentCyan;
@@ -836,7 +854,7 @@ internal sealed class NavItemControl : Control
 
         if (IsActive || _hovered)
         {
-            int radius = ThemePalette.IsLiquidGlass ? 15 : 8;
+            int radius = 6;
             var bgRect = new Rectangle(1, 1, Width - 3, Height - 3);
             using var path = ThemePalette.CreateRoundedRect(bgRect, radius);
 

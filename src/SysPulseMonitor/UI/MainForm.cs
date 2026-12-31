@@ -135,7 +135,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.4.2 TEST";
+        Text = "SysPulse Monitor 1.4.3 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -1041,12 +1041,12 @@ internal sealed class MainForm : Form
         {
             bool vi = _settings.IsVietnamese;
             if (MessageBox.Show(this,
-                vi ? "Một số CPU cần driver PawnIO chính thức và quyền Admin. Không tắt bảo mật Windows. Mở trang PawnIO để xem hướng dẫn? Sau khi cài, khởi động lại SysPulse."
-                   : "Some CPUs require official PawnIO and Administrator access. Do not disable Windows security. Open the PawnIO documentation? Restart SysPulse after installation.",
+                vi ? "Một số CPU cần driver PawnIO chính thức và quyền Admin. Không tắt bảo mật Windows. Mở trang PawnIO để xem hướng dẫn? Sau khi cài chính thức, SysPulse tự kiểm tra lại; nếu vẫn thiếu thì mở lại ứng dụng."
+                   : "Some CPUs require official PawnIO and Administrator access. Do not disable Windows security. Open the PawnIO documentation? SysPulse rechecks after installation; restart if still unavailable.",
                 "CPU / PawnIO", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes)
             {
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/namazso/PawnIO") { UseShellExecute = true }); }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://pawnio.eu/") { UseShellExecute = true }); }
                 catch { }
             }
         };
