@@ -180,6 +180,26 @@ internal static class Program
         Console.WriteLine("Header alignment: all 4 controls share top/bottom in all theme/tab passes and English/compact width.");
         durations.Sort();
         Console.WriteLine($"UI PASS: {durations.Count} real tab transitions, p95={durations[(int)Math.Ceiling(durations.Count * .95) - 1]:F1}ms (CI synthetic, includes event pump).");
+        foreach(var lang in new[]{"en","vi"})
+        {
+            settings.Language=lang;
+            form.RefreshLanguage();
+            foreach(var width in new[]{1200,1050})
+            {
+                form.Width=width;
+                switchTab.Invoke(form,new object[]{6});
+                Application.DoEvents();
+                var card=Descendants(form).OfType<Panel>().Single(c=>c.Name=="hardwareTestCard");
+                var buttons=(FlowLayoutPanel)card.Controls["hardwareTestButtons"]!;
+                if(buttons.Controls.Count!=8 || buttons.Controls.Cast<Control>().Any(c=>c.Bottom>buttons.ClientSize.Height || c.Right>buttons.ClientSize.Width)
+                    || buttons.Bottom>card.ClientSize.Height-card.Padding.Bottom+1)
+                    throw new Exception($"Diagnostic hardware test row clipped: {lang} {width}, card {card.Bounds}, buttons {buttons.Bounds}");
+                using var shot = new Bitmap(card.Width,card.Height);
+                card.DrawToBitmap(shot,new Rectangle(Point.Empty,card.Size));
+                shot.Save(Path.Combine("ui-evidence",$"diagnostic-hardware-{lang}-{width}.png"));
+                Console.WriteLine($"All eight diagnostic hardware controls visible: {lang} {width} PASS");
+            }
+        }
         using (var hud = new JarvisHudForm(settings, new JarvisAssistantService(), voice,
             () => snap, reminders, (_, _) => {}, () => {}))
         {
@@ -196,8 +216,8 @@ internal static class Program
                     hud.Width=width;
                     hud.PerformLayout();
                     Application.DoEvents();
-                    var first = chips.Controls.OfType<Button>().First();
-                    first.PerformClick();
+                    var firstChip = chips.Controls.OfType<Button>().First();
+                    firstChip.PerformClick();
                     Application.DoEvents();
                     if (chat.Controls.Count < 2) throw new Exception("Pulse no actual chat responses");
                     foreach(Control card in chat.Controls)

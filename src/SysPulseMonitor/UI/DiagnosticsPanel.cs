@@ -93,6 +93,8 @@ internal sealed class DiagnosticsPanel : Panel
             c.Width = w;
             if (c.Controls["cardTitle"] is Control hdr)
                 hdr.SendToBack();
+            if (c is Panel card && card.Name == "hardwareTestCard")
+                LayoutHardwareButtons(card);
         }
         _flow.ResumeLayout(true);
         PerformLayout();
@@ -214,10 +216,13 @@ internal sealed class DiagnosticsPanel : Panel
     {
         var card = CreateCard(vi ? "2. Bộ Test Phần cứng Laptop / PC (Màn hình, Bàn phím, Chuột, Loa)" : "2. Interactive PC & Laptop Hardware Tests (Display, Keyboard, Mouse, Audio)");
 
+        card.Name = "hardwareTestCard";
+        card.AutoSize = false;
         var flow = new FlowLayoutPanel
         {
+            Name = "hardwareTestButtons",
             Dock = DockStyle.Top,
-            AutoSize = true,
+            AutoSize = false,
             WrapContents = true,
             BackColor = Color.Transparent
         };
@@ -317,7 +322,35 @@ internal sealed class DiagnosticsPanel : Panel
 
         flow.Controls.AddRange(new Control[] { btnPixel, btnKb, btnMouse, btnLeft, btnRight, btnSweep, btnBatReport, btnSmartDeep });
         card.Controls.Add(flow);
+        card.Resize += (_, _) => LayoutHardwareButtons(card);
+        LayoutHardwareButtons(card);
         return card;
+    }
+
+    // A wrapping button group must grow the host, not rely on the preferred
+    // size of a docked AutoSize panel measured before its final width.
+    private static void LayoutHardwareButtons(Panel card)
+    {
+        if (card.Controls["hardwareTestButtons"] is not FlowLayoutPanel buttons ||
+            card.Controls["cardTitle"] is not Label title || card.Width < 100) return;
+        int available = Math.Max(1, card.ClientSize.Width - card.Padding.Horizontal - buttons.Padding.Horizontal);
+        int used = 0, row = 0, required = buttons.Padding.Vertical;
+        foreach (Control button in buttons.Controls)
+        {
+            int width = button.Width + button.Margin.Horizontal;
+            int height = button.Height + button.Margin.Vertical;
+            if (used > 0 && used + width > available)
+            {
+                required += row;
+                used = 0; row = 0;
+            }
+            used += width;
+            row = Math.Max(row, height);
+        }
+        required += row;
+        if (buttons.Height != required) buttons.Height = required;
+        int total = card.Padding.Vertical + title.Height + required;
+        if (card.Height != total) card.Height = total;
     }
 
     private Panel BuildCpuStressCard(bool vi)
