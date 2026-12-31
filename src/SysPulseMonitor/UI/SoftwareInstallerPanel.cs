@@ -22,6 +22,8 @@ internal sealed class SoftwareInstallerPanel : Panel
     private Button _btnModeCatalog = null!;
     private Button _btnModeSearch = null!;
     private Button _btnModeManage = null!;
+    private Button _btnModeInventory = null!;
+    private SystemInventoryPanel _pnlInventory = null!;
 
     // Catalog Controls
     private Panel _pnlCatalog = null!;
@@ -99,9 +101,9 @@ internal sealed class SoftwareInstallerPanel : Panel
         bool vi = _settings.IsVietnamese;
 
         // 1. Top Status + Mode Switch Bar
-        var topBar = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = ThemePalette.BgCard, Tag = "card", Padding = new Padding(12, 7, 12, 7) };
+        var topBar = new Panel { Dock = DockStyle.Top, Height = 78, BackColor = ThemePalette.BgCard, Tag = "card", Padding = new Padding(12, 7, 12, 7) };
 
-        var modeFlow = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, BackColor = Color.Transparent };
+        var modeFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, BackColor = Color.Transparent };
         _btnModeCatalog = MakeButton(vi ? $"Kho Phần mềm ({SoftwareCatalogService.Catalog.Count})" : $"Curated Catalog ({SoftwareCatalogService.Catalog.Count})", 164, _activeSubMode == 0);
         _btnModeCatalog.Click += (_, _) => SwitchSubMode(0);
 
@@ -111,7 +113,9 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnModeManage = MakeButton(vi ? "Cập nhật & Gỡ / Sao lưu" : "Updates, Uninstall & Backup", 178, _activeSubMode == 2);
         _btnModeManage.Click += (_, _) => SwitchSubMode(2);
 
-        modeFlow.Controls.AddRange(new Control[] { _btnModeCatalog, _btnModeSearch, _btnModeManage });
+        _btnModeInventory = MakeButton(vi ? "Driver & Bản quyền" : "Drivers & Licensing", 145, _activeSubMode == 3);
+        _btnModeInventory.Click += (_, _) => SwitchSubMode(3);
+        modeFlow.Controls.AddRange(new Control[] { _btnModeCatalog, _btnModeSearch, _btnModeManage, _btnModeInventory });
 
         _btnGetWinget = MakeButton(vi ? "Cài App Installer" : "Get App Installer", 126, accent: false);
         _btnGetWinget.Dock = DockStyle.Right;
@@ -187,10 +191,12 @@ internal sealed class SoftwareInstallerPanel : Panel
         _pnlCatalog = BuildCatalogPanel(vi);
         _pnlSearch = BuildOnlineSearchPanel(vi);
         _pnlManage = BuildManagePanel(vi);
+        _pnlInventory = new SystemInventoryPanel(vi);
 
         centerHost.Controls.Add(_pnlCatalog);
         centerHost.Controls.Add(_pnlSearch);
         centerHost.Controls.Add(_pnlManage);
+        centerHost.Controls.Add(_pnlInventory);
 
         Controls.Add(centerHost);
         Controls.Add(logCard);
@@ -425,10 +431,12 @@ internal sealed class SoftwareInstallerPanel : Panel
         _pnlCatalog.Visible = mode == 0;
         _pnlSearch.Visible = mode == 1;
         _pnlManage.Visible = mode == 2;
+        _pnlInventory.Visible = mode == 3;
 
         StyleModeBtn(_btnModeCatalog, mode == 0);
         StyleModeBtn(_btnModeSearch, mode == 1);
         StyleModeBtn(_btnModeManage, mode == 2);
+        StyleModeBtn(_btnModeInventory, mode == 3);
     }
 
     private static void StyleModeBtn(Button b, bool active)

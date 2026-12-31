@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace SysPulseMonitor.UI;
 
@@ -15,6 +16,7 @@ internal static class RoundedChrome
         public Size LastSize;
         public int LastDpi;
         public bool Applied;
+        public InputChromeWindow? NativeBorder;
     }
 
     private static readonly ConditionalWeakTable<Control, State> Tracked = new();
@@ -35,6 +37,15 @@ internal static class RoundedChrome
                 control.DpiChangedAfterParent += (_, _) => Apply(control, state);
                 if (control is Button button)
                     button.Paint += (_, e) => DrawButtonCornerBorder(button, e.Graphics);
+                else
+                {
+                    state.NativeBorder = new InputChromeWindow(control);
+                    control.HandleCreated += (_, _) => state.NativeBorder.Attach();
+                    control.HandleDestroyed += (_, _) => state.NativeBorder.Detach();
+                    control.GotFocus += (_, _) => control.Invalidate();
+                    control.LostFocus += (_, _) => control.Invalidate();
+                    if (control.IsHandleCreated) state.NativeBorder.Attach();
+                }
             }
             else
             {
@@ -75,6 +86,42 @@ internal static class RoundedChrome
         state.LastSize = control.Size;
         state.LastDpi = control.DeviceDpi;
         state.Applied = true;
+    }
+
+    // Paint the native border itself, not merely the clipped window region.
+    private sealed class InputChromeWindow : NativeWindow
+    {
+        private readonly Control _control;
+        public InputChromeWindow(Control control) => _control = control;
+        public void Attach() { if (Handle == IntPtr.Zero && _control.IsHandleCreated) AssignHandle(_control.Handle); }
+        public void Detach() { if (Handle != IntPtr.Zero) ReleaseHandle(); }
+        [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (_control.IsDisposed || Handle == IntPtr.Zero || _control.Width < 12 || _control.Height < 12) return;
+            if (m.Msg != 0x000F && m.Msg != 0x0085 && m.Msg != 0x0317) return;
+            bool print = m.Msg == 0x0317;
+            IntPtr dc = print ? m.WParam : GetWindowDC(Handle);
+            if (dc == IntPtr.Zero) return;
+            try
+            {
+                using var g = Graphics.FromHdc(dc);
+                var r = new Rectangle(0,0,_control.Width-1,_control.Height-1);
+                using var curve = ThemePalette.CreateRoundedRect(r, Radius(_control));
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using var outside = new GraphicsPath(FillMode.Alternate);
+                outside.AddRectangle(new Rectangle(0,0,_control.Width,_control.Height));
+                outside.AddPath(curve,false);
+                using var brush = new SolidBrush(ThemePalette.ResolveOpaqueSurface(_control.Parent));
+                g.FillPath(brush,outside);
+                using var pen = new Pen(_control.ContainsFocus ? ThemePalette.AccentCyan : ThemePalette.BorderSubtle);
+                g.DrawPath(pen,curve);
+            }
+            catch (Exception) { /* native control remains usable if custom paint fails */ }
+            finally { if (!print) ReleaseDC(Handle,dc); }
+        }
     }
 
     private static void DrawButtonCornerBorder(Button button, Graphics graphics)

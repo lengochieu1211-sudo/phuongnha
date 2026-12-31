@@ -23,15 +23,19 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
   - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows qua Task Scheduler (quyền Admin không hiện hộp thoại UAC).
 
-## TEST 1.4.1
+## TEST 1.4.2
+- Native rounded input outlines, expandable/collapsible Settings section headers, simpler CPU label, visible unavailable fan state.
+- On-demand driver inventory and Windows Update driver search, read-only licensing status for Windows and Office; no driver install or activation action. KMS is not proof of cracking.
+- Optional local Vietnamese Piper/VAIS1000 voice pack: explicit one-time download; asset hashes verified, no text goes online. This does not bundle the voice model or engine. Windows voice remains available.
+
 
 Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPulseMonitor-TEST. Thoát bản đang chạy trước khi mở TEST (giữ mutex phần cứng chung). Chỉ xuất Portable qua CI, chưa phát hành cài đặt.
 
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.1-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.1-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.2-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.2-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 

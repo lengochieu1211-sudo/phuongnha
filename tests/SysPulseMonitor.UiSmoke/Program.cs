@@ -101,6 +101,9 @@ internal static class Program
             CheckRoundedControls(form);
             Console.WriteLine($"Settings group {i}: reachable; rounded controls PASS");
         }
+        settingsPanel.ExpandSection(-1);
+        Application.DoEvents();
+        Console.WriteLine("Settings collapse all: PASS");
         settingsPanel.ExpandSection(0);
         Application.DoEvents();
         using (var settingsScreenshot = new Bitmap(form.Width, form.Height))

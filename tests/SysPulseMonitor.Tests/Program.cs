@@ -687,5 +687,11 @@ var roundedSrc = File.ReadAllText(Path.Combine(uiDir, "RoundedChrome.cs"));
 Assert(roundedSrc.Contains("ConditionalWeakTable") && roundedSrc.Contains("ControlAdded")
     && roundedSrc.Contains("control.Region = new Region(path)")
     && mainFormSrc.Contains("LayoutHeaderActions"), "Shared rounded chrome and responsive header alignment are wired");
+var inventorySource = File.ReadAllText(Path.Combine(uiDir,"..","Services","SystemInventoryService.cs"));
+Assert(inventorySource.Contains("IsInstalled=0 and IsHidden=0 and Type='Driver'") && inventorySource.Contains("status!=2") && !inventorySource.Contains("CreateUpdateInstaller"), "Driver update search is read-only and incomplete status is not success");
+Assert(inventorySource.Contains("\"28\" =>") && inventorySource.Contains("KMS may be legitimate") && !inventorySource.Contains("ProductKey FROM"), "Missing driver and licensing uncertainty are distinguished");
+Assert(roundedSrc.Contains("InputChromeWindow") && roundedSrc.Contains("GetWindowDC") && setSrc.Contains("index == _expandedSection ? -1 : index"), "Native input outline and collapsible section header wired");
+Assert(!mainFormSrc.Contains("CPU (CPU-Z)") && mainFormSrc.Contains("Quạt: chưa đọc được"), "CPU labels simplified and unavailable fan readings explicit");
+Assert(JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { JarvisVietnameseVoiceMode = "local" }))!.JarvisVietnameseVoiceMode == "local", "Local Vietnamese choice survives settings serialization");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

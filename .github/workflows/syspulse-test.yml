@@ -8,7 +8,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -26,6 +26,11 @@ jobs:
         run: |
           dotnet run --project tests/SysPulseMonitor.UiSmoke -c Release | Tee-Object -FilePath ui-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual local Vietnamese voice pack and inference
+        shell: pwsh
+        run: |
+          dotnet run --project tests/SysPulseMonitor.VoiceSmoke -c Release | Tee-Object -FilePath voice-smoke.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish portable TEST
         run: dotnet publish src/SysPulseMonitor/SysPulseMonitor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o portable
       - name: Hash portable TEST
@@ -33,12 +38,13 @@ jobs:
         run: Get-FileHash portable/SysPulseMonitor.TEST.exe -Algorithm SHA256 | Format-List | Out-File portable/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.1-TEST-portable
+          name: SysPulseMonitor-1.4.2-TEST-portable
           path: |
             portable/SysPulseMonitor.TEST.exe
             portable/SHA256.txt
             regression.log
             ui-smoke.log
+            voice-smoke.log
             ui-evidence/
       - name: Split portable into transferable chunks
         shell: pwsh
@@ -57,29 +63,30 @@ jobs:
           } finally { $inputFile.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.1-part-0
+          name: SysPulseMonitor-1.4.2-part-0
           path: parts/part-0.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.1-part-1
+          name: SysPulseMonitor-1.4.2-part-1
           path: parts/part-1.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.1-part-2
+          name: SysPulseMonitor-1.4.2-part-2
           path: parts/part-2.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.1-part-3
+          name: SysPulseMonitor-1.4.2-part-3
           path: parts/part-3.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.1-evidence
+          name: SysPulseMonitor-1.4.2-evidence
           path: |
             portable/SHA256.txt
             regression.log
             ui-smoke.log
+            voice-smoke.log
             ui-evidence/

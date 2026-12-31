@@ -15,6 +15,9 @@ internal sealed class SettingsPanel : Panel
     private FlowLayoutPanel? _flow;
     private ComboBox? _cmbTheme;
     private ComboBox? _cmbJarvisLang;
+    private ComboBox? _cmbVietnameseVoice;
+    private CancellationTokenSource? _voiceInstallCts;
+    private string? _localVoiceStatus;
     private Label? _lblJarvisVoiceStatus;
     private bool _loading;
     private readonly ToolTip _tips = new();
@@ -81,7 +84,13 @@ internal sealed class SettingsPanel : Panel
         _onLanguageChanged = onLanguageChanged;
         _onThemeChanged = onThemeChanged;
         _onBackupRestored = onBackupRestored;
-        Disposed += (_, _) => _tips.Dispose();
+        Disposed += (_, _) =>
+        {
+            _tips.Dispose();
+            try { _voiceInstallCts?.Cancel(); } catch { }
+            if (_jarvisVoice != null) _jarvisVoice.VoiceError -= ShowVoiceError;
+        };
+        if (_jarvisVoice != null) _jarvisVoice.VoiceError += ShowVoiceError;
 
         Dock = DockStyle.Fill;
         AutoScroll = true;
@@ -140,6 +149,7 @@ internal sealed class SettingsPanel : Panel
         _lastCardWidth = -1;
         _cmbTheme = null;
         _cmbJarvisLang = null;
+        _cmbVietnameseVoice = null;
         _lblJarvisVoiceStatus = null;
         foreach (var c in oldControls)
             c.Dispose();
@@ -198,7 +208,7 @@ internal sealed class SettingsPanel : Panel
         };
         ThemePalette.StyleNeutralButton(header);
         int index = _sections.Count;
-        header.Click += (_, _) => ExpandSection(index);
+        header.Click += (_, _) => ExpandSection(index == _expandedSection ? -1 : index);
         host.Controls.Add(header);
         _sections.Add(new SettingsSection { Title = title, Host = host, Header = header, Build = build });
         _flow!.Controls.Add(host);
@@ -209,7 +219,7 @@ internal sealed class SettingsPanel : Panel
     // Already-created groups keep their controls and entered preferences.
     internal void ExpandSection(int index)
     {
-        if (_flow == null || (uint)index >= (uint)_sections.Count) return;
+        if (_flow == null || index < -1 || index >= _sections.Count) return;
         bool priorLoading = _loading;
         _loading = true;
         _flow.SuspendLayout();
@@ -421,6 +431,23 @@ internal sealed class SettingsPanel : Panel
         };
         AddRow(grid, vi ? "Ngôn ngữ J.A.R.V.I.S." : "J.A.R.V.I.S. Language", cmbJarvisLang);
 
+        var cmbVoiceMode = CreateComboBox(vi ? new[] { "Giọng Windows", "Giọng Việt AI cục bộ (Piper / VAIS1000)" }
+            : new[] { "Windows voice", "Local Vietnamese AI voice (Piper / VAIS1000)" },
+            _settings.JarvisVietnameseVoiceMode == "local" ? 1 : 0);
+        cmbVoiceMode.Width = 350;
+        _cmbVietnameseVoice = cmbVoiceMode;
+        cmbVoiceMode.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _jarvisVoice?.StopSpeaking();
+            _settings.JarvisVietnameseVoiceMode = cmbVoiceMode.SelectedIndex == 1 ? "local" : "windows";
+            _localVoiceStatus = null;
+            SettingsService.SaveAsync(_settings);
+            UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
+            _onChanged();
+        };
+        AddRow(grid, vi ? "Bộ đọc tiếng Việt" : "Vietnamese speech engine", cmbVoiceMode);
+
         // Vietnamese Voice Status + Test Voice + Install Windows OneCore Vietnamese Voice Pack
         var viVoiceCol = new FlowLayoutPanel
         {
@@ -460,15 +487,17 @@ internal sealed class SettingsPanel : Panel
         ThemePalette.StylePrimaryButton(btnTestVoice);
         btnTestVoice.Click += (_, _) =>
         {
-            _jarvisVoice?.RefreshInstalledVoices();
+            bool local = _settings.JarvisVietnameseVoiceMode == "local";
+            if (!local) _jarvisVoice?.RefreshInstalledVoices();
+            _localVoiceStatus = null;
             UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
-            bool speakVi = _settings.UseJarvisVietnamese;
+            bool speakVi = true;
             _jarvisVoice?.Speak(
                 "Xin chào, tôi là trợ lý ảo J.A.R.V.I.S. của SysPulse Monitor. Hệ thống giọng nói Tiếng Việt đang hoạt động sẵn sàng hỗ trợ bạn.",
                 "Hello, sir. SysPulse J.A.R.V.I.S. voice synthesis is online and ready to assist.",
                 speakVi,
                 _settings.JarvisVoiceRate,
-                _settings.JarvisVoiceVolume);
+                _settings.JarvisVoiceVolume, local);
         };
 
         var btnInstallViVoice = new Button
@@ -493,7 +522,69 @@ internal sealed class SettingsPanel : Panel
                 MessageBoxIcon.Information);
         };
 
+        var btnInstallLocal = new Button
+        {
+            AutoSize = true, Height = 30, Cursor = Cursors.Hand,
+            Text = vi ? "Tải giọng AI (~86 MB)" : "Download local AI (~86 MB)",
+            Padding = new Padding(10, 0, 10, 0), Margin = new Padding(0, 0, 8, 4)
+        };
+        ThemePalette.StyleNeutralButton(btnInstallLocal, accentText:true);
+        btnInstallLocal.Click += async (_, _) =>
+        {
+            if (_voiceInstallCts != null) { _voiceInstallCts.Cancel(); return; }
+            if (_jarvisVoice == null) return;
+            if (MessageBox.Show(this,
+                    vi ? "Tải Piper và mẫu giọng Việt VAIS1000 (~86 MB) từ GitHub/Hugging Face? Tải một lần; từ đó phát giọng cục bộ, không gửi nội dung ra mạng. Tệp đã cài không bị ghi đè. Chọn Có để tải và bật giọng AI."
+                       : "Download Piper and VAIS1000 voice (~86 MB) from GitHub/Hugging Face? One-time download; speech text stays local. Existing packs are not overwritten. Yes downloads and selects local voice.",
+                    "SysPulse Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            using var cts = new CancellationTokenSource();
+            _voiceInstallCts = cts;
+            btnInstallLocal.Text = vi ? "Dừng tải" : "Cancel download";
+            try
+            {
+                var progress = new Progress<string>(status =>
+                {
+                    if (IsDisposed) return;
+                    _localVoiceStatus = status;
+                    if (_lblJarvisVoiceStatus != null && !_lblJarvisVoiceStatus.IsDisposed)
+                    {
+                        _lblJarvisVoiceStatus.Text = status;
+                        _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentCyan;
+                    }
+                });
+                await _jarvisVoice.InstallLocalVoiceAsync(progress,cts.Token);
+                if (IsDisposed) return;
+                _localVoiceStatus = null;
+                _jarvisVoice.StopSpeaking();
+                _settings.JarvisVietnameseVoiceMode = "local";
+                if (_cmbVietnameseVoice != null && !_cmbVietnameseVoice.IsDisposed)
+                {
+                    bool previousLoading = _loading; _loading = true;
+                    _cmbVietnameseVoice.SelectedIndex = 1; _loading = previousLoading;
+                }
+                SettingsService.Save(_settings);
+                UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
+                _onChanged();
+            }
+            catch(OperationCanceledException)
+            {
+                _localVoiceStatus = vi ? "Đã dừng tải giọng AI." : "Voice download cancelled.";
+                UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
+            }
+            catch(Exception ex)
+            {
+                _localVoiceStatus = (vi ? "Tải giọng AI lỗi: " : "Voice download failed: ") + ex.Message;
+                UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
+            }
+            finally
+            {
+                if (_voiceInstallCts == cts) _voiceInstallCts=null;
+                if (!btnInstallLocal.IsDisposed) btnInstallLocal.Text = vi ? "Tải giọng AI (~86 MB)" : "Download local AI (~86 MB)";
+            }
+        };
         viBtnRow.Controls.Add(btnTestVoice);
+        viBtnRow.Controls.Add(btnInstallLocal);
         viBtnRow.Controls.Add(btnInstallViVoice);
         viVoiceCol.Controls.Add(_lblJarvisVoiceStatus);
         viVoiceCol.Controls.Add(viBtnRow);
@@ -504,7 +595,7 @@ internal sealed class SettingsPanel : Panel
         AddRow(grid, vi ? "Quả cầu nổi" : "Floating Orb", chkOrb);
 
         var voiceWrap = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
-        var chkVoice = CreateCheckBox(vi ? "Bật giọng nói phản hồi & đọc cảnh báo tự động (Windows Speech / OneCore vi-VN)" : "Enable J.A.R.V.I.S. spoken voice briefings & alerts", _settings.JarvisVoiceEnabled);
+        var chkVoice = CreateCheckBox(vi ? "Bật giọng nói phản hồi & đọc cảnh báo tự động" : "Enable J.A.R.V.I.S. spoken voice briefings & alerts", _settings.JarvisVoiceEnabled);
         var chkProactive = CreateCheckBox(vi ? "Chủ động cảnh báo & hướng dẫn xử lý khi quá nhiệt, đầy RAM/ổ C:, pin yếu hoặc đầy" : "Proactive Sentinel alerts with step-by-step guidance (overheat, RAM/disk/battery)", _settings.JarvisProactiveAlerts);
         var chkGreet = CreateCheckBox(vi ? "Tự động chào & tóm tắt sức khỏe máy khi mở bảng HUD" : "Auto-greet with live system health summary when opening HUD", _settings.JarvisStartupGreeting);
         chkVoice.CheckedChanged += (_, _) => { if (!_loading) { _settings.JarvisVoiceEnabled = chkVoice.Checked; SaveAndNotify(); } };
@@ -540,25 +631,45 @@ internal sealed class SettingsPanel : Panel
         return card;
     }
 
+    private void ShowVoiceError(string message)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke((Action)(() =>
+            {
+                if (IsDisposed) return;
+                _localVoiceStatus = message;
+                UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
+            }));
+        }
+        catch { }
+    }
+
     private void UpdateJarvisVoiceStatusLabel(bool vi)
     {
         if (_lblJarvisVoiceStatus == null || _lblJarvisVoiceStatus.IsDisposed) return;
+        if (!string.IsNullOrWhiteSpace(_localVoiceStatus))
+        {
+            _lblJarvisVoiceStatus.Text = _localVoiceStatus;
+            _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentAmber;
+            return;
+        }
+        if (_settings.JarvisVietnameseVoiceMode == "local")
+        {
+            bool present = _jarvisVoice?.LocalVoiceFilesPresent == true;
+            _lblJarvisVoiceStatus.Text = present
+                ? (vi ? "Giọng Việt AI cục bộ: VAIS1000 / Piper. Xác minh khi phát." : "Local Vietnamese VAIS1000 / Piper. Verified before playback.")
+                : (vi ? "Chưa tải giọng AI. Bấm Tải giọng AI (~86 MB). Không chuyển sang Windows." : "Local AI voice missing. Download it; no Windows fallback.");
+            _lblJarvisVoiceStatus.ForeColor = present ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
+            return;
+        }
         bool hasVi = _jarvisVoice?.HasVietnameseVoice == true;
         string vName = _jarvisVoice?.ActiveVietnameseVoiceDisplayName ?? "";
-        if (hasVi)
-        {
-            _lblJarvisVoiceStatus.Text = vi
-                ? $"✅ Đã sẵn sàng giọng Tiếng Việt bản địa: {vName}"
-                : $"✅ Native Vietnamese voice ready: {vName}";
-            _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentEmerald;
-        }
-        else
-        {
-            _lblJarvisVoiceStatus.Text = vi
-                ? "⚠ Máy chưa cài gói giọng Tiếng Việt (Microsoft An) — bấm nút bên dưới để cài từ Windows Settings."
-                : "⚠ Windows Vietnamese voice (Microsoft An) not installed yet — click below to install via Windows Settings.";
-            _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentAmber;
-        }
+        _lblJarvisVoiceStatus.Text = hasVi
+            ? (vi ? $"Giọng Windows: {vName}" : $"Windows voice: {vName}")
+            : (vi ? "Chưa có giọng Việt Windows. Có thể chọn giọng AI cục bộ." : "Windows Vietnamese voice not installed. Local AI is available as an option.");
+        _lblJarvisVoiceStatus.ForeColor = hasVi ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
     }
 
     private Panel BuildFloatingCard(bool vi)
@@ -869,6 +980,7 @@ internal sealed class SettingsPanel : Panel
         dst.ShowTrayDiskTemp = src.ShowTrayDiskTemp;
         dst.ShowTrayBatteryWear = src.ShowTrayBatteryWear;
         dst.ShowJarvisOrb = src.ShowJarvisOrb;
+        dst.JarvisVietnameseVoiceMode = src.JarvisVietnameseVoiceMode;
         dst.JarvisVoiceLanguage = src.JarvisVoiceLanguage;
         dst.JarvisVoiceEnabled = src.JarvisVoiceEnabled;
         dst.JarvisProactiveAlerts = src.JarvisProactiveAlerts;

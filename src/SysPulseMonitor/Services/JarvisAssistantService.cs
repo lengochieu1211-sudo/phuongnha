@@ -446,6 +446,12 @@ public sealed class JarvisAssistantService
 
         if (ContainsAny(q, "cai giong", "goi giong", "install voice", "vietnamese voice", "speech settings"))
         {
+            if (settings.JarvisVietnameseVoiceMode == "local")
+                return new JarvisResponse(
+                    vi ? "Mở Tùy chọn hiển thị → J.A.R.V.I.S. → Tải giọng AI cục bộ." : "Open Settings → J.A.R.V.I.S. → Download local AI voice.",
+                    "Mở cài đặt giọng Việt cục bộ.", "Open localized voice settings.", JarvisSeverity.Info,
+                    new List<JarvisQuickAction> { new(vi ? "Mở cài đặt" : "Open settings", JarvisActionType.OpenTab, 9) });
+
             return new JarvisResponse(
                 vi ? "Đang mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech). Bạn hãy bấm 'Add voices' → chọn 'Vietnamese (Microsoft An)' để J.A.R.V.I.S. đọc giọng Tiếng Việt bản địa!"
                    : "Opening Windows Speech Settings. Click 'Add voices' → select 'Vietnamese (Microsoft An)' to enable native offline Vietnamese TTS for J.A.R.V.I.S.!",

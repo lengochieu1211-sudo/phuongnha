@@ -76,7 +76,7 @@ internal sealed class MainForm : Form
     private SparklineChart _chartDiskTemp = null!;
     private DataGridView _dgvTopProcs = null!;
 
-    // Page 1: CPU (CPU-Z)
+    // Page 1: CPU
     private DataGridView _dgvCpuSpecs = null!;
     private DataGridView _dgvCpuCores = null!;
 
@@ -135,7 +135,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.4.1 TEST";
+        Text = "SysPulse Monitor 1.4.2 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -389,8 +389,8 @@ internal sealed class MainForm : Form
     }
 
     private string[] GetTabTitles(bool vi) => vi
-        ? new[] { "Tổng quan", "CPU (CPU-Z)", "Main & RAM", "GPU & Ổ cứng", "Pin & Độ chai", "Tất cả cảm biến", "Kiểm tra máy", "Cài phần mềm", "Âm lịch & Nhắc nhở", "Tùy chọn hiển thị" }
-        : new[] { "Overview", "CPU (CPU-Z)", "Board & RAM", "GPU & Storage", "Battery & Wear", "All Sensors", "PC Diagnostics", "App Manager", "Lunar & Reminders", "Settings" };
+        ? new[] { "Tổng quan", "CPU", "Main & RAM", "GPU & Ổ cứng", "Pin & Độ chai", "Tất cả cảm biến", "Kiểm tra máy", "Cài phần mềm", "Âm lịch & Nhắc nhở", "Tùy chọn hiển thị" }
+        : new[] { "Overview", "CPU", "Board & RAM", "GPU & Storage", "Battery & Wear", "All Sensors", "PC Diagnostics", "App Manager", "Lunar & Reminders", "Settings" };
 
     private void ApplyLocalizedText()
     {
@@ -410,7 +410,7 @@ internal sealed class MainForm : Form
         _secTopProcs.Text = vi ? "Top 5 Tiến trình (CPU / RAM)" : "Top 5 Processes (CPU / RAM)";
         SetHeaders(_dgvTopProcs, vi ? new[] { "Ứng dụng", "CPU", "RAM" } : new[] { "Process", "CPU", "RAM" });
 
-        _secCpuSpec.Text = vi ? "Thông số CPU (CPU-Z)" : "CPU Specifications (CPU-Z)";
+        _secCpuSpec.Text = vi ? "Thông số CPU" : "CPU Specifications";
         _secCpuCores.Text = vi ? "Nhiệt độ, Xung nhịp & Tải từng nhân" : "Per-Core Live Telemetry";
         SetHeaders(_dgvCpuSpecs, vi ? new[] { "Thông số", "Giá trị" } : new[] { "Property", "Value" });
         SetHeaders(_dgvCpuCores, vi ? new[] { "Nhân CPU", "Nhiệt độ", "Xung nhịp", "Tải (%)" } : new[] { "Core", "Temperature", "Clock", "Load" });
@@ -1248,7 +1248,7 @@ internal sealed class MainForm : Form
                 vi ? "MẠNG & QUẠT" : "NETWORK & FANS",
                 $"↓ {FormattingHelper.FormatNetSpeed(snap.Network.DownloadBytesPerSec)}",
                 $"↑ {FormattingHelper.FormatNetSpeed(snap.Network.UploadBytesPerSec)}" +
-                (snap.PrimaryFanRpm.HasValue ? $"  •  Fan {snap.PrimaryFanRpm:0} RPM" : ""),
+                (snap.PrimaryFanRpm.HasValue ? $"  •  {(vi ? "Quạt" : "Fan")} {snap.PrimaryFanRpm:0} RPM" : (vi ? "  •  Quạt: chưa đọc được" : "  •  Fan: unavailable")),
                 string.IsNullOrWhiteSpace(snap.Network.ActiveAdapter) ? "--" : snap.Network.ActiveAdapter,
                 null,
                 ThemePalette.AccentCyan);

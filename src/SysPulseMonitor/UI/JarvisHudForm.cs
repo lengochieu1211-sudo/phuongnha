@@ -137,6 +137,7 @@ internal sealed class JarvisHudForm : Form
             _audioLevel = level;
             if (_isListening) _wavePanel.Invalidate();
         });
+        _voice.VoiceError += error => SafeUi(() => { _lblMicStatus.Text = error; });
         _voice.CommandRecognized += cmd => SafeUi(() =>
         {
             _lblMicStatus.Text = _settings.UseJarvisVietnamese ? $"🎙 Nhận diện: \"{cmd}\"" : $"🎙 Heard: \"{cmd}\"";
@@ -377,11 +378,14 @@ internal sealed class JarvisHudForm : Form
         _onSettingsChanged();
 
         var actions = new List<JarvisQuickAction>();
-        if (nextVi && !_voice.HasVietnameseVoice)
+        bool local = _settings.JarvisVietnameseVoiceMode == "local";
+        if (nextVi && local && !_voice.LocalVoiceFilesPresent)
+            actions.Add(new("⬇ Cài giọng Việt AI cục bộ", JarvisActionType.OpenTab,9));
+        else if (nextVi && !local && !_voice.HasVietnameseVoice)
             actions.Add(new("⬇ Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
         actions.Add(new(nextVi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
 
-        string voiceNoteVi = _voice.HasVietnameseVoice
+        string voiceNoteVi = local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cục bộ (VAIS1000/Piper)." : "Chưa tải giọng Việt AI cục bộ; mở Tùy chọn → J.A.R.V.I.S.") : _voice.HasVietnameseVoice
             ? $"Đang dùng giọng Tiếng Việt bản địa: {_voice.ActiveVietnameseVoiceDisplayName}."
             : "Máy chưa cài gói giọng Microsoft An (vi-VN) — bạn có thể bấm nút bên dưới để cài nhanh trong Windows Settings.";
 
@@ -396,7 +400,7 @@ internal sealed class JarvisHudForm : Form
         AppendJarvisMessage(msg);
 
         if (_settings.JarvisVoiceEnabled)
-            _voice.Speak(msg.SpokenTextVi, msg.SpokenTextEn, nextVi, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+            _voice.Speak(msg.SpokenTextVi, msg.SpokenTextEn, nextVi, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume, _settings.JarvisVietnameseVoiceMode == "local");
     }
 
     private void UpdateLangButton()
@@ -511,7 +515,7 @@ internal sealed class JarvisHudForm : Form
             var greeting = _brain.BuildStartupGreeting(_getSnapshot(), _settings);
             AppendJarvisMessage(greeting);
             if (_settings.JarvisVoiceEnabled && _settings.JarvisStartupGreeting)
-                _voice.Speak(greeting.SpokenTextVi, greeting.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+                _voice.Speak(greeting.SpokenTextVi, greeting.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume, _settings.JarvisVietnameseVoiceMode == "local");
         }
 
         var wa = Screen.FromPoint(orbLocation).WorkingArea;
@@ -558,7 +562,7 @@ internal sealed class JarvisHudForm : Form
         AppendJarvisMessage(resp);
 
         if (speakNow && _settings.JarvisVoiceEnabled)
-            _voice.Speak(alert.SpokenTextVi, alert.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+            _voice.Speak(alert.SpokenTextVi, alert.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume, _settings.JarvisVietnameseVoiceMode == "local");
     }
 
     public void SpeakQuickBriefing()
@@ -567,7 +571,7 @@ internal sealed class JarvisHudForm : Form
         _hasGreeted = true;
         AppendJarvisMessage(brief);
         if (_settings.JarvisVoiceEnabled)
-            _voice.Speak(brief.SpokenTextVi, brief.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+            _voice.Speak(brief.SpokenTextVi, brief.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume, _settings.JarvisVietnameseVoiceMode == "local");
     }
 
     private void ToggleMicListening()
@@ -626,7 +630,7 @@ internal sealed class JarvisHudForm : Form
             _executeAction(resp.DirectAction, resp.DirectTabIndex);
 
         if (_settings.JarvisVoiceEnabled && (!string.IsNullOrWhiteSpace(resp.SpokenTextVi) || !string.IsNullOrWhiteSpace(resp.SpokenTextEn)))
-            _voice.Speak(resp.SpokenTextVi, resp.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+            _voice.Speak(resp.SpokenTextVi, resp.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume, _settings.JarvisVietnameseVoiceMode == "local");
     }
 
     private void AppendUserMessage(string text)
@@ -805,7 +809,7 @@ internal sealed class JarvisHudForm : Form
             _lblSubtitle.Text = vi ? "● Đang phản hồi bằng giọng nói..." : "● Speaking telemetry briefing...";
         else if (vi)
         {
-            string voiceTag = _voice.HasVietnameseVoice
+            string voiceTag = _settings.JarvisVietnameseVoiceMode == "local" ? (_voice.LocalVoiceFilesPresent ? "AI cục bộ (Piper)" : "Chưa tải giọng AI") : _voice.HasVietnameseVoice
                 ? _voice.ActiveVietnameseVoiceDisplayName.Replace("Microsoft ", "", StringComparison.OrdinalIgnoreCase)
                 : "Cài giọng vi-VN trong Cài đặt";
             _lblSubtitle.Text = $"● Tiếng Việt • {voiceTag}";
