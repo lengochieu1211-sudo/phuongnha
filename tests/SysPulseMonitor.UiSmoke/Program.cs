@@ -24,7 +24,8 @@ internal static class Program
         form.Show();
         Application.DoEvents();
         form.Size = new Size(1200, 750);
-        var pulseButton=Descendants(form).OfType<Button>().First(b=>b.Text.Contains("Pulse"));
+        var pulseButton=(Button)typeof(MainForm).GetField("_btnHeaderJarvis",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        if(!pulseButton.Visible || !pulseButton.Enabled || !pulseButton.Text.Contains("Pulse"))throw new Exception("Pulse header button is not usable");
         pulseButton.PerformClick();Application.DoEvents();
         if(pulseOpens!=1)throw new Exception("Pulse button click did not invoke its action");
         Console.WriteLine("Pulse header button click PASS");
