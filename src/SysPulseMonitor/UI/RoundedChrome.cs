@@ -22,6 +22,8 @@ internal static class RoundedChrome
 
     private static readonly ConditionalWeakTable<Control, State> Tracked = new();
 
+    internal static bool IsFullButtonPainted(Control control) => control is Button b && b.FlatStyle == FlatStyle.Flat && b.Image == null && Tracked.TryGetValue(control, out _);
+
     internal static bool IsInteractive(Control control) =>
         control is Button or TextBoxBase or ComboBox or NumericUpDown or DateTimePicker;
 
@@ -88,6 +90,15 @@ internal static class RoundedChrome
     private static void Apply(Control control, State state)
     {
         if (control.IsDisposed || control.Width < 12 || control.Height < 12) return;
+        // A clipped HWND cannot paint its corner pixels when DrawToBitmap calls WM_PRINT.
+        // Flat buttons paint their entire parent-colored surface instead; native inputs retain the region.
+        if (IsFullButtonPainted(control))
+        {
+            var previous=control.Region;
+            if(previous!=null){control.Region=null;previous.Dispose();}
+            state.Applied=true;state.LastSize=control.Size;state.LastDpi=control.DeviceDpi;
+            return;
+        }
         if (state.Applied && state.LastSize == control.Size && state.LastDpi == control.DeviceDpi
             && control.Region != null) return;
 
@@ -144,9 +155,10 @@ internal static class RoundedChrome
         var saved=graphics.Save();
         try
         {
-            graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            graphics.SmoothingMode=SmoothingMode.None;
             using(var background=new SolidBrush(ThemePalette.ResolveOpaqueSurface(button.Parent)))
                 graphics.FillRectangle(background,button.ClientRectangle);
+            graphics.SmoothingMode=SmoothingMode.AntiAlias;
             int radius=Radius(button);
             using var curve=ThemePalette.CreateRoundedRect(new Rectangle(0,0,button.Width-1,button.Height-1),radius);
             Color fill=button.BackColor;

@@ -19,6 +19,8 @@ public sealed class CpuStressProgress
     public float? PeakPowerW { get; init; }
     public bool ThermalThrottlingDetected { get; init; }
     public bool OverheatStopped { get; init; }
+    public bool SensorUnavailable { get; init; }
+    public bool Cancelled { get; init; }
     public bool Completed { get; init; }
 }
 
@@ -87,6 +89,8 @@ public sealed class HealthCheckItem
 public sealed class SystemHealthReport
 {
     public int Score { get; init; }
+    public bool IsComplete => Items.All(i=>i.Status!="Unknown");
+    public string DisplayScore => IsComplete ? $"{Score}/100 ({Grade})" : "—";
     public string Grade { get; init; } = "A";
     public string Summary { get; init; } = "";
     public List<HealthCheckItem> Items { get; init; } = new();
@@ -107,7 +111,15 @@ public static class DiagnosticsService
     {
         threadCount = Math.Clamp(threadCount, 1, Math.Max(1, Environment.ProcessorCount));
         durationSec = Math.Clamp(durationSec, 5, 600);
-        overheatCutoffC = Math.Clamp(overheatCutoffC, 75f, 105f);
+        overheatCutoffC = Math.Clamp(overheatCutoffC, 75f, 95f);
+        static bool ValidTemperature(float? t) => t is > 0 and <= 150 && float.IsFinite(t.Value);
+        var initial = getCpuTelemetry();
+        if(ct.IsCancellationRequested || !ValidTemperature(initial.TempC) || initial.TempC>=overheatCutoffC)
+        {
+            var blocked=new CpuStressProgress {TargetSeconds=durationSec,CurrentTempC=initial.TempC,PeakTempC=initial.TempC,
+                SensorUnavailable=!ValidTemperature(initial.TempC),OverheatStopped=initial.TempC>=overheatCutoffC,Cancelled=ct.IsCancellationRequested,Completed=false};
+            progress?.Report(blocked); return blocked;
+        }
 
         long totalOps = 0;
         using var localCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -117,7 +129,7 @@ public static class DiagnosticsService
         for (int i = 0; i < threadCount; i++)
         {
             int seed = i + 1;
-            workers[i] = Task.Run(() =>
+            workers[i] = Task.Factory.StartNew(() =>
             {
                 double acc = seed * 1.000123;
                 long x = 0x123456789ABCDEFL ^ seed;
@@ -133,16 +145,18 @@ public static class DiagnosticsService
                     Interlocked.Add(ref totalOps, 4096);
                 }
                 if (acc == -999999 && x == 0) Interlocked.Increment(ref totalOps);
-            }, CancellationToken.None);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         var sw = Stopwatch.StartNew();
-        float? peakTemp = null;
-        float? peakClock = null;
-        float? minClock = null;
-        float? peakPower = null;
+        float? peakTemp = initial.TempC;
+        float? peakClock = initial.ClockMhz;
+        float? minClock = initial.ClockMhz;
+        float? peakPower = initial.PowerW;
         bool throttling = false;
         bool overheat = false;
+        bool sensorUnavailable=false;
+        float? lastTemp=initial.TempC;
 
         try
         {
@@ -150,6 +164,8 @@ public static class DiagnosticsService
             {
                 await Task.Delay(500, token).ConfigureAwait(false);
                 var (curTemp, curClock, curPower) = getCpuTelemetry();
+                lastTemp=curTemp;
+                if(!ValidTemperature(curTemp)){sensorUnavailable=true;localCts.Cancel();break;}
                 if (curTemp.HasValue)
                     peakTemp = peakTemp.HasValue ? Math.Max(peakTemp.Value, curTemp.Value) : curTemp.Value;
                 if (curClock.HasValue && curClock.Value > 200f)
@@ -203,7 +219,7 @@ public static class DiagnosticsService
 
         double totalSec = Math.Max(0.25, sw.Elapsed.TotalSeconds);
         double finalOps = Interlocked.Read(ref totalOps) / totalSec;
-        var (endTemp, _, _) = getCpuTelemetry();
+        var endTemp = lastTemp;
         var finalResult = new CpuStressProgress
         {
             ElapsedSeconds = (int)Math.Round(totalSec),
@@ -217,7 +233,9 @@ public static class DiagnosticsService
             PeakPowerW = peakPower,
             ThermalThrottlingDetected = throttling,
             OverheatStopped = overheat,
-            Completed = true
+            SensorUnavailable = sensorUnavailable,
+            Cancelled = ct.IsCancellationRequested,
+            Completed = !overheat && !sensorUnavailable && !ct.IsCancellationRequested && sw.Elapsed.TotalSeconds>=durationSec
         };
         progress?.Report(finalResult);
         return finalResult;
@@ -597,7 +615,7 @@ public static class DiagnosticsService
     public static async Task<List<SystemErrorEntry>> ScanWindowsHardwareErrorsAsync(CancellationToken ct)
     {
         var list = new List<SystemErrorEntry>();
-        if (!OperatingSystem.IsWindows()) return list;
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows event logs required");
 
         const string xpath =
             "*[System[TimeCreated[timediff(@SystemTime) <= 2592000000] and (" +
@@ -626,7 +644,7 @@ public static class DiagnosticsService
             psi.ArgumentList.Add($"/q:{xpath}");
 
             using var proc = Process.Start(psi);
-            if (proc == null) return list;
+            if (proc == null) throw new IOException("Unable to start Windows event log query");
             using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
 
             var outTask = proc.StandardOutput.ReadToEndAsync(ct);
@@ -634,9 +652,12 @@ public static class DiagnosticsService
             await Task.WhenAll(outTask, errTask).ConfigureAwait(false);
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
 
+            if(proc.ExitCode!=0)throw new IOException("Windows event log query failed: "+proc.ExitCode);
             list.AddRange(ParseWevtutilXml(outTask.Result));
+            if(!string.IsNullOrWhiteSpace(outTask.Result) && list.Count==0 && outTask.Result.Contains("<Event",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Windows event log response could not be parsed");
         }
-        catch { }
+        catch { throw; }
 
         return list;
     }
@@ -650,9 +671,9 @@ public static class DiagnosticsService
         foreach (Match em in eventMatches)
         {
             string block = em.Value;
-            string provider = Regex.Match(block, @"Provider\s+Name='([^']+)'").Groups[1].Value;
+            string provider = Regex.Match(block, @"Provider\s+Name=['"" ]([^'"" ]+)['""]").Groups[1].Value;
             string eventId = Regex.Match(block, @"<EventID[^>]*>(\d+)</EventID>").Groups[1].Value;
-            string timeRaw = Regex.Match(block, @"SystemTime='([^']+)'").Groups[1].Value;
+            string timeRaw = Regex.Match(block, @"SystemTime=['""]([^'""]+)['""]").Groups[1].Value;
 
             string timeText = timeRaw;
             if (DateTime.TryParse(timeRaw, out var dt))
@@ -741,13 +762,13 @@ public static class DiagnosticsService
     /// <summary>
     /// Computes an overall 0..100 PC/Laptop health score from live telemetry and recent Windows hardware errors.
     /// </summary>
-    public static SystemHealthReport EvaluateSystemHealth(HardwareSnapshot snap, IReadOnlyList<SystemErrorEntry> recentErrors, bool vi, bool useFahrenheit = false)
+    public static SystemHealthReport EvaluateSystemHealth(HardwareSnapshot snap, IReadOnlyList<SystemErrorEntry> recentErrors, bool vi, bool useFahrenheit = false, bool errorsVerified = true)
     {
         int score = 100;
         var items = new List<HealthCheckItem>();
 
         // 1. CPU Thermal
-        if (snap.Cpu.PackageTempC is float ct)
+        if (snap.Cpu.PackageTempC is float ct && float.IsFinite(ct) && ct>0 && ct<=150)
         {
             string ctStr = FormattingHelper.FormatTemp(ct, useFahrenheit);
             if (ct >= 88f)
@@ -767,11 +788,13 @@ public static class DiagnosticsService
         }
         else
         {
-            items.Add(new HealthCheckItem { Component = "CPU", Status = "OK", Detail = vi ? $"CPU hoạt động bình thường (tải {snap.Cpu.TotalLoadPercent ?? 0:0.#}%)." : $"CPU load normal ({snap.Cpu.TotalLoadPercent ?? 0:0.#}%)." });
+            items.Add(new HealthCheckItem { Component = "CPU", Status = "Unknown", Detail = vi ? "Chưa đọc được nhiệt độ CPU." : "CPU temperature unavailable." });
         }
 
         // 2. RAM Pressure
-        if (snap.Memory.LoadPercent >= 90f)
+        if(snap.Memory.TotalGb<=0 || !float.IsFinite(snap.Memory.LoadPercent))
+            items.Add(new HealthCheckItem {Component="RAM",Status="Unknown",Detail=vi?"Chưa đọc được thông số RAM.":"RAM data unavailable."});
+        else if (snap.Memory.LoadPercent >= 90f)
         {
             score -= 12;
             items.Add(new HealthCheckItem { Component = "RAM", Status = "Warn", Detail = vi ? $"RAM đang đầy ({snap.Memory.LoadPercent:0.#}% — {snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.0} GB)." : $"RAM pressure high ({snap.Memory.LoadPercent:0.#}% — {snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.0} GB)." });
@@ -797,6 +820,8 @@ public static class DiagnosticsService
             string dtStr = FormattingHelper.FormatTemp(hotDisk.TempC, useFahrenheit);
             items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "Warn", Detail = vi ? $"{hotDisk.Name} hơi nóng ({dtStr})." : $"{hotDisk.Name} running warm ({dtStr})." });
         }
+        else if(snap.Drives.Count==0 || snap.Drives.Any(d=>!d.TempC.HasValue || !d.RemainingLifePercent.HasValue || string.IsNullOrWhiteSpace(d.HealthStatus) || d.HealthStatus.Contains("Unknown",StringComparison.OrdinalIgnoreCase)))
+            items.Add(new HealthCheckItem {Component=vi?"Ổ cứng":"Storage",Status="Unknown",Detail=vi?"Thiếu dữ liệu nhiệt độ hoặc SMART.":"Storage thermal or SMART data incomplete."});
         else
         {
             items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "OK", Detail = vi ? $"Tất cả {snap.Drives.Count} ổ cứng ổn định (SMART tốt)." : $"All {snap.Drives.Count} storage drives healthy." });
@@ -821,6 +846,11 @@ public static class DiagnosticsService
             }
         }
 
+        if(snap.Battery.Present && !snap.Battery.WearLevelPercent.HasValue)
+            items.Add(new HealthCheckItem {Component=vi?"Pin":"Battery",Status="Unknown",Detail=vi?"Chưa đọc được độ chai pin.":"Battery wear unavailable."});
+        if(snap.PrimaryGpu!=null && !snap.PrimaryGpu.CoreTempC.HasValue)
+            items.Add(new HealthCheckItem {Component="GPU",Status="Unknown",Detail=vi?"Chưa đọc được nhiệt độ GPU.":"GPU temperature unavailable."});
+
         // 5. Recent Windows Crash / Hardware Event Errors
         int bsodCount = recentErrors.Count(e => e.Category.Contains("BSOD", StringComparison.OrdinalIgnoreCase));
         int wheaCount = recentErrors.Count(e => e.Source.Contains("WHEA", StringComparison.OrdinalIgnoreCase));
@@ -837,6 +867,8 @@ public static class DiagnosticsService
                     : $"Last 30d: {bsodCount} BSOD, {wheaCount} WHEA hardware, {diskErrCount} disk errors."
             });
         }
+        else if(!errorsVerified)
+            items.Add(new HealthCheckItem {Component=vi?"Nhật ký lỗi Windows":"Windows Stability",Status="Unknown",Detail=vi?"Chưa quét nhật ký Windows.":"Windows logs not scanned."});
         else
         {
             items.Add(new HealthCheckItem
@@ -855,6 +887,11 @@ public static class DiagnosticsService
                 ? (vi ? "Máy hoạt động ổn, có một vài điểm cần lưu ý bảo dưỡng." : "System is healthy with minor maintenance items.")
                 : (vi ? "Phát hiện cảnh báo phần cứng/nhiệt độ cần kiểm tra sớm." : "Hardware or thermal warnings detected — attention recommended.");
 
+        if(items.Any(i=>i.Status=="Unknown"))
+        {
+            grade="—";
+            summary=vi?"Chưa đủ dữ liệu để kết luận sức khỏe tổng thể.":"Incomplete data; overall health is unverified.";
+        }
         return new SystemHealthReport { Score = score, Grade = grade, Summary = summary, Items = items };
     }
 }

@@ -321,7 +321,7 @@ var throtRes = await DiagnosticsService.RunCpuStressAsync(
     overheatCutoffC: 90f,
     progress: null,
     CancellationToken.None);
-Assert(throtRes.ThermalThrottlingDetected && throtRes.OverheatStopped && throtRes.PeakClockMhz == 4400f && throtRes.PeakTempC == 94f,
+Assert(!throtRes.Completed && throtRes.ThermalThrottlingDetected && throtRes.OverheatStopped && throtRes.PeakClockMhz == 4400f && throtRes.PeakTempC == 94f,
     $"CPU Stress Test detects Thermal Throttling & triggers Overheat Safety Cutoff ({throtRes.PeakTempC}°C, Max {throtRes.PeakClockMhz} MHz)");
 
 // 9. SoftwareCatalogService (85 curated apps & hardened winget parser)
@@ -704,5 +704,14 @@ var leftOccupied=new[]{new System.Drawing.Rectangle(-1920,1040,900,40),new Syste
 Assert(TaskbarGapSelector.Find(leftMonitor,leftOccupied,240,34,-500) is { X: <0 },"Negative-coordinate secondary monitor supports gap geometry");
 Assert(jGreeting.Text.Contains("Pulse") && jGreeting.SpokenTextVi.Contains("Pulse") && jGreeting.SpokenTextEn.Contains("Pulse"), "Pulse branding used in displayed and spoken greetings");
 Assert(jarvis.ProcessQuery("Pulse", coolSnap, jSettingsVi, Array.Empty<ReminderItem>()).Text.Contains("Pulse"),"Pulse name accepted by local assistant");
+var unknownHealth=DiagnosticsService.EvaluateSystemHealth(new HardwareSnapshot(),Array.Empty<SystemErrorEntry>(),true,errorsVerified:false);
+Assert(!unknownHealth.IsComplete && unknownHealth.DisplayScore=="—" && unknownHealth.Items.Any(i=>i.Status=="Unknown"),"Missing CPU, RAM, SMART and event log data cannot certify healthy PC");
+Assert(!DiagnosticsService.EvaluateSystemHealth(healthySnap,Array.Empty<SystemErrorEntry>(),true,errorsVerified:false).IsComplete,"Pulse live briefing cannot claim Windows logs scanned");
+var noThermal=await DiagnosticsService.RunCpuStressAsync(1,5,()=> (null,null,null),90,null,CancellationToken.None);
+Assert(noThermal.SensorUnavailable && !noThermal.Completed && noThermal.EstimatedScore==0,"CPU stress refuses to start without thermal reading");
+int calls=0;
+var lost=await DiagnosticsService.RunCpuStressAsync(1,5,()=> ++calls==1?(55f,3000f,20f):(null,null,null),90,null,CancellationToken.None);
+Assert(lost.SensorUnavailable && !lost.Completed,"CPU test stops when sensor disappears");
+using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();var result=await DiagnosticsService.RunCpuStressAsync(1,5,()=> (55f,3000f,20f),90,null,cancelled.Token);Assert(result.Cancelled&&!result.Completed,"CPU test cancelled before start not marked complete");}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

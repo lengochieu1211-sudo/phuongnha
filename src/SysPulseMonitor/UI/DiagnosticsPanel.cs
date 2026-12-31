@@ -327,7 +327,7 @@ internal sealed class DiagnosticsPanel : Panel
         _numCutoffTemp = new NumericUpDown
         {
             Minimum = 75,
-            Maximum = 105,
+            Maximum = 95,
             Value = 92,
             Width = 62,
             BackColor = ThemePalette.BgInput,
@@ -533,8 +533,8 @@ internal sealed class DiagnosticsPanel : Panel
         _lastHealthReport = report;
         bool vi = _settings.IsVietnamese;
         _lblHealthGrade.Text = report.Grade;
-        _lblHealthGrade.ForeColor = report.Score >= 85 ? ThemePalette.AccentEmerald : report.Score >= 70 ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
-        _lblHealthSummary.Text = $"{report.Score}/100  —  {report.Summary}";
+        _lblHealthGrade.ForeColor = !report.IsComplete ? ThemePalette.AccentAmber : report.Score >= 85 ? ThemePalette.AccentEmerald : report.Score >= 70 ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
+        _lblHealthSummary.Text = $"{report.DisplayScore}  —  {report.Summary}";
 
         _dgvHealth.Rows.Clear();
         foreach (var item in report.Items)
@@ -543,11 +543,12 @@ internal sealed class DiagnosticsPanel : Panel
             {
                 "OK" => vi ? "✓ Tốt" : "✓ OK",
                 "Warn" => vi ? "⚠ Lưu ý" : "⚠ Warning",
+                "Unknown" => vi ? "Chưa xác minh" : "Unverified",
                 _ => vi ? "✕ Cảnh báo" : "✕ Critical"
             };
             int idx = _dgvHealth.Rows.Add(item.Component, st, item.Detail);
             _dgvHealth.Rows[idx].Cells[1].Style.ForeColor = item.Status == "OK" ? ThemePalette.AccentEmerald
-                : item.Status == "Warn" ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
+                : item.Status is "Warn" or "Unknown" ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
         }
     }
 
@@ -578,6 +579,12 @@ internal sealed class DiagnosticsPanel : Panel
             string throtStr = p.ThermalThrottlingDetected
                 ? (vi ? " • ⚠ TỤT XUNG NHIỆT" : " • ⚠ THROTTLING")
                 : "";
+            if(p.SensorUnavailable || p.Cancelled)
+            {
+                _lblCpuResult.ForeColor=ThemePalette.AccentAmber;
+                _lblCpuResult.Text=p.SensorUnavailable?(vi?"Đã dừng an toàn: thiếu dữ liệu nhiệt độ CPU.":"Safety stop: CPU temperature unavailable."):(vi?"Đã hủy kiểm tra CPU.":"CPU test cancelled.");
+                return;
+            }
             _lblCpuResult.ForeColor = (p.OverheatStopped || p.ThermalThrottlingDetected) ? ThemePalette.AccentRose : ThemePalette.AccentCyan;
             _lblCpuResult.Text = p.OverheatStopped
                 ? (vi ? $"⚠ ĐÃ TỰ NGẮT AN TOÀN! CPU chạm ngưỡng {tempStr} (Đỉnh: {peakStr}) • Điểm: {p.EstimatedScore:N0}"
@@ -593,12 +600,18 @@ internal sealed class DiagnosticsPanel : Panel
                 duration,
                 () =>
                 {
-                    var cpu = _getSnapshot().Cpu;
-                    return (cpu.PackageTempC, cpu.CurrentClockMhz, cpu.PackagePowerW);
+                    var snap=_getSnapshot();var cpu=snap.Cpu;
+                    var age=DateTime.Now-snap.Timestamp;
+                    // If telemetry has stopped updating, never run a blind stress test.
+                    return (age.TotalMilliseconds > Math.Max(3000,_settings.RefreshIntervalMs*2.5) || age.TotalMilliseconds< -1000 ? null : cpu.PackageTempC, cpu.CurrentClockMhz, cpu.PackagePowerW);
                 },
                 cutoff,
                 prog,
                 _cpuCts.Token);
+        }
+        catch(Exception ex)
+        {
+            if(!_disposed && !_lblCpuResult.IsDisposed)_lblCpuResult.Text=(vi?"Lỗi kiểm tra CPU: ":"CPU test error: ")+ex.Message;
         }
         finally
         {

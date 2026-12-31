@@ -211,7 +211,7 @@ internal static class Program
                     internalChild = true;
                     break;
                 }
-            if (internalChild) continue;
+            if (internalChild || RoundedChrome.IsFullButtonPainted(control)) continue;
             if (control.Region == null || control.Region.IsVisible(0, 0)
                 || !control.Region.IsVisible(control.Width / 2, control.Height / 2))
                 throw new Exception("Missing rounded geometry: " + control.GetType().Name + " " + control.Text);

@@ -74,7 +74,7 @@ public sealed class JarvisAssistantService
     {
         bool vi = settings.UseJarvisVietnamese;
         bool f = settings.UseFahrenheit;
-        var health = DiagnosticsService.EvaluateSystemHealth(snap, Array.Empty<SystemErrorEntry>(), vi, f);
+        var health = DiagnosticsService.EvaluateSystemHealth(snap, Array.Empty<SystemErrorEntry>(), vi, f, errorsVerified:false);
         var lunar = VietnameseLunarCalendar.FromSolar(DateTime.Now);
         string cpuTemp = FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f);
         string batPart = snap.Battery.Present
@@ -95,13 +95,13 @@ public sealed class JarvisAssistantService
             _ => "Good evening"
         };
 
-        string statusLineVi = health.Score >= 85
+        string statusLineVi = !health.IsComplete ? "Chưa đủ dữ liệu để kết luận sức khỏe máy; hãy mở Kiểm tra máy." : health.Score >= 85
             ? "Mọi hệ thống phần cứng đều đang vận hành ổn định."
             : health.Score >= 70
                 ? "Hệ thống có vài chỉ số cần lưu ý — bạn có thể bấm Kiểm tra máy."
                 : "Phát hiện cảnh báo phần cứng quan trọng — hãy kiểm tra ngay.";
 
-        string statusLineEn = health.Score >= 85
+        string statusLineEn = !health.IsComplete ? "Overall health is unverified; open PC Diagnostics." : health.Score >= 85
             ? "All hardware systems are operating within nominal parameters."
             : health.Score >= 70
                 ? "A few metrics warrant attention — consider running PC Diagnostics."
@@ -110,19 +110,19 @@ public sealed class JarvisAssistantService
         string text = vi
             ? $"{greetingTimeVi}, tôi là Pulse.\n" +
               $"{statusLineVi}\n" +
-              $"• Sức khỏe máy: {health.Score}/100 ({health.Grade}) • CPU {cpuTemp} • RAM {snap.Memory.LoadPercent:0}%{batPart}\n" +
+              $"• Sức khỏe máy: {health.DisplayScore} • CPU {cpuTemp} • RAM {snap.Memory.LoadPercent:0}%{batPart}\n" +
               $"• Hôm nay: {DateTime.Now:dd/MM/yyyy} • {lunar.FullLabel(true)}" +
               (!string.IsNullOrEmpty(lunar.HolidayVi) ? $"\n★ {lunar.HolidayVi}" : "") +
               "\n\nBạn có thể gõ hoặc bấm nút Micro để hỏi về nhiệt độ, độ chai pin, máy lag, lịch Âm hoặc ra lệnh trực tiếp."
             : $"{greetingTimeEn}, I am Pulse.\n" +
               $"{statusLineEn}\n" +
-              $"• System Health: {health.Score}/100 ({health.Grade}) • CPU {cpuTemp} • RAM {snap.Memory.LoadPercent:0}%{batPart}\n" +
+              $"• System Health: {health.DisplayScore} • CPU {cpuTemp} • RAM {snap.Memory.LoadPercent:0}%{batPart}\n" +
               $"• Today: {DateTime.Now:yyyy-MM-dd} • {lunar.FullLabel(false)}" +
               (!string.IsNullOrEmpty(lunar.HolidayEn) ? $"\n★ {lunar.HolidayEn}" : "") +
               "\n\nType or press the Mic button to ask about temperatures, battery wear, lag, lunar calendar, or issue commands.";
 
-        string spokenVi = $"{greetingTimeVi}. Tôi là Pulse Sức khỏe hệ thống đạt {health.Score} trên 100 điểm. {statusLineVi}";
-        string spokenEn = $"{greetingTimeEn}, sir. Pulse is ready. System health is {health.Score} out of 100. {statusLineEn}";
+        string spokenVi = $"{greetingTimeVi}. Tôi là Pulse. {statusLineVi}";
+        string spokenEn = $"{greetingTimeEn}, sir. Pulse is ready. {statusLineEn}";
 
         return new JarvisResponse(
             text,
@@ -589,19 +589,19 @@ public sealed class JarvisAssistantService
 
         if (ContainsAny(q, "kiem tra may", "chan doan", "stress test", "benchmark", "diagnostic", "health check", "kiem tra phan cung"))
         {
-            var health = DiagnosticsService.EvaluateSystemHealth(snap, Array.Empty<SystemErrorEntry>(), vi, f);
+            var health = DiagnosticsService.EvaluateSystemHealth(snap, Array.Empty<SystemErrorEntry>(), vi, f, errorsVerified:false);
             var issues = health.Items.Where(i => i.Status != "OK").Select(i => $"• {i.Component}: {i.Detail}").ToList();
             string issueText = issues.Count > 0
                 ? "\n" + string.Join("\n", issues)
                 : (vi ? "\n• Tất cả hạng mục đều đạt chuẩn tốt." : "\n• All monitored components are healthy.");
 
             return new JarvisResponse(
-                vi ? $"Điểm sức khỏe hệ thống hiện tại: {health.Score}/100 (Hạng {health.Grade}).{issueText}\n\nĐang mở Tab Kiểm tra máy chuyên sâu (CPU Stress, Disk/RAM Benchmark, Màn hình, Phím, Chuột, Loa, S.M.A.R.T., Lỗi BSOD)."
-                   : $"Current System Health Score: {health.Score}/100 (Grade {health.Grade}).{issueText}\n\nOpening PC Diagnostics (CPU Stress, Disk/RAM Benchmarks, Display/Keyboard/Mouse/Audio Testers, Deep S.M.A.R.T., BSOD Scanner).",
-                vi ? $"Sức khỏe máy đạt {health.Score} trên 100 điểm, hạng {health.Grade}. Đang mở trung tâm kiểm tra chuyên sâu."
-                   : $"System health is {health.Score} out of 100, grade {health.Grade}. Opening deep diagnostics.",
-                $"System health score is {health.Score} out of 100, grade {health.Grade}. Opening deep diagnostics, sir.",
-                health.Score >= 85 ? JarvisSeverity.Nominal : health.Score >= 65 ? JarvisSeverity.Warning : JarvisSeverity.Critical,
+                vi ? $"Điểm sức khỏe hệ thống hiện tại: {health.DisplayScore}.{issueText}\n\nĐang mở Tab Kiểm tra máy chuyên sâu (CPU Stress, Disk/RAM Benchmark, Màn hình, Phím, Chuột, Loa, S.M.A.R.T., Lỗi BSOD)."
+                   : $"Current System Health Score: {health.DisplayScore}.{issueText}\n\nOpening PC Diagnostics (CPU Stress, Disk/RAM Benchmarks, Display/Keyboard/Mouse/Audio Testers, Deep S.M.A.R.T., BSOD Scanner).",
+                vi ? $"Đang mở trung tâm kiểm tra chuyên sâu để xác minh sức khỏe máy."
+                   : $"Opening deep diagnostics to verify system health.",
+                $"Opening deep diagnostics to verify system health.",
+                !health.IsComplete ? JarvisSeverity.Warning : health.Score >= 85 ? JarvisSeverity.Nominal : health.Score >= 65 ? JarvisSeverity.Warning : JarvisSeverity.Critical,
                 new List<JarvisQuickAction>
                 {
                     new(vi ? "🖥 Test màn hình" : "🖥 Dead Pixel Test", JarvisActionType.RunDeadPixelTest),
@@ -690,13 +690,13 @@ public sealed class JarvisAssistantService
     {
         bool vi = settings.UseJarvisVietnamese;
         bool f = settings.UseFahrenheit;
-        var health = DiagnosticsService.EvaluateSystemHealth(snap, Array.Empty<SystemErrorEntry>(), vi, f);
+        var health = DiagnosticsService.EvaluateSystemHealth(snap, Array.Empty<SystemErrorEntry>(), vi, f, errorsVerified:false);
         var gpu = snap.PrimaryGpu;
 
         var sb = new StringBuilder();
         sb.AppendLine(vi
-            ? $"📡 BÁO CÁO NHANH HỆ THỐNG — Điểm sức khỏe: {health.Score}/100 (Hạng {health.Grade})"
-            : $"📡 LIVE SYSTEM BRIEFING — Health Score: {health.Score}/100 (Grade {health.Grade})");
+            ? $"📡 BÁO CÁO NHANH HỆ THỐNG — Điểm sức khỏe: {health.DisplayScore}"
+            : $"📡 LIVE SYSTEM BRIEFING — Health Score: {health.DisplayScore}");
         sb.AppendLine($"• CPU: {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)} | {(vi ? "Tải" : "Load")} {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)} | {FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}");
         if (gpu != null)
             sb.AppendLine($"• GPU: {FormattingHelper.FormatTemp(gpu.CoreTempC, f)} | {(vi ? "Tải" : "Load")} {FormattingHelper.FormatPercent(gpu.CoreLoadPercent)} ({gpu.Name})");
@@ -717,11 +717,11 @@ public sealed class JarvisAssistantService
             sb.AppendLine(vi ? "\n✅ Tất cả chỉ số nhiệt độ, RAM, ổ cứng và pin đều trong ngưỡng an toàn." : "\n✅ All thermal, memory, storage, and power metrics are nominal.");
         }
 
-        string spokenVi = $"Báo cáo hệ thống: sức khỏe đạt {health.Score} điểm. " +
+        string spokenVi = $"Báo cáo hệ thống: {health.Summary} " +
                           (snap.Cpu.PackageTempC.HasValue ? $"CPU {Math.Round(snap.Cpu.PackageTempC.Value)} độ C, " : "") +
                           $"RAM dùng {Math.Round(snap.Memory.LoadPercent)} phần trăm. " +
                           (warnings.Count > 0 ? $"Có {warnings.Count} mục cần lưu ý." : "Tất cả đều ổn định.");
-        string spokenEn = $"System briefing, sir. Health score {health.Score} out of 100. " +
+        string spokenEn = $"System briefing. {health.Summary} " +
                           (snap.Cpu.PackageTempC.HasValue ? $"CPU at {Math.Round(FormattingHelper.ToDisplayTemp(snap.Cpu.PackageTempC.Value, f))} degrees, " : "") +
                           $"RAM at {Math.Round(snap.Memory.LoadPercent)} percent. " +
                           (warnings.Count > 0 ? $"{warnings.Count} advisories require attention." : "All systems nominal.");
