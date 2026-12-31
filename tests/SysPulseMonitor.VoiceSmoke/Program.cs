@@ -8,7 +8,7 @@ try {
     await voice.VerifyAsync(deadline.Token);
     Directory.CreateDirectory("ui-evidence");
     string wav=Path.GetFullPath("ui-evidence/jarvis-local-vi.wav");
-    double seconds=await voice.SynthesizeAsync("Xin chào, tôi là trợ lý SysPulse. Nhiệt độ bộ xử lý đang ở mức năm mươi tám độ C.",wav,0,85,deadline.Token);
+    double seconds=await voice.SynthesizeAsync("Xin chào, tôi là Pulse, trợ lý của SysPulse. Nhiệt độ bộ xử lý đang ở mức năm mươi tám độ C.",wav,0,85,deadline.Token);
     if(seconds<1||seconds>60||new FileInfo(wav).Length<1000)throw new Exception("Invalid audio output");
     Console.WriteLine($"PASS actual verified offline Vietnamese WAV: {seconds:F2}s");
     File.AppendAllText(Path.Combine(root,"models","vi_VN-vais1000-medium.onnx.json")," ");

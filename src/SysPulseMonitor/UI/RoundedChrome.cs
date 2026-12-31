@@ -16,6 +16,7 @@ internal static class RoundedChrome
         public Size LastSize;
         public int LastDpi;
         public bool Applied;
+        public bool Hovered, Pressed;
         public InputChromeWindow? NativeBorder;
     }
 
@@ -36,7 +37,18 @@ internal static class RoundedChrome
                 control.HandleCreated += (_, _) => Apply(control, state);
                 control.DpiChangedAfterParent += (_, _) => Apply(control, state);
                 if (control is Button button)
-                    button.Paint += (_, e) => DrawButtonCornerBorder(button, e.Graphics);
+                {
+                    button.Paint += (_, e) => DrawButtonCornerBorder(button, e.Graphics, state);
+                    button.MouseEnter += (_, _) => { state.Hovered=true; button.Invalidate(); };
+                    button.MouseLeave += (_, _) => { state.Hovered=false; state.Pressed=false; button.Invalidate(); };
+                    button.MouseDown += (_, e) => { if(e.Button==MouseButtons.Left){state.Pressed=true;button.Invalidate();} };
+                    button.MouseUp += (_, _) => { state.Pressed=false; button.Invalidate(); };
+                    button.MouseCaptureChanged += (_, _) => { if(!button.Capture){state.Pressed=false;button.Invalidate();} };
+                    button.KeyDown += (_, e) => { if(e.KeyCode==Keys.Space){state.Pressed=true;button.Invalidate();} };
+                    button.KeyUp += (_, _) => { state.Pressed=false;button.Invalidate(); };
+                    button.LostFocus += (_, _) => { state.Pressed=false;button.Invalidate(); };
+                    button.GotFocus += (_, _) => button.Invalidate();
+                }
                 else
                 {
                     state.NativeBorder = new InputChromeWindow(control);
@@ -124,27 +136,47 @@ internal static class RoundedChrome
         }
     }
 
-    private static void DrawButtonCornerBorder(Button button, Graphics graphics)
+    // Paint the entire surface, not just the native rectangular border.
+    // WinForms still owns focus, keyboard/click handling and UI Automation roles.
+    private static void DrawButtonCornerBorder(Button button, Graphics graphics, State state)
     {
-        if (button.Width < 12 || button.Height < 12) return;
-        var original = graphics.SmoothingMode;
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        // The native window region clips corners on screen. Paint the same corner
-        // surface for off-screen WinForms renders as well, including solid buttons.
-        using var outer = ThemePalette.CreateRoundedRect(new Rectangle(0, 0, button.Width, button.Height), Radius(button));
-        using var outside = new GraphicsPath(FillMode.Alternate);
-        outside.AddRectangle(button.ClientRectangle);
-        outside.AddPath(outer, false);
-        using var clearBrush = new SolidBrush(ThemePalette.ResolveOpaqueSurface(button.Parent));
-        graphics.FillPath(clearBrush, outside);
-
-        if (button.FlatStyle == FlatStyle.Flat && button.FlatAppearance.BorderSize > 0)
+        if (button.Width < 12 || button.Height < 12 || button.FlatStyle != FlatStyle.Flat || button.Image != null) return;
+        var saved=graphics.Save();
+        try
         {
-            using var path = ThemePalette.CreateRoundedRect(new Rectangle(0, 0, button.Width - 1, button.Height - 1), Radius(button));
-            Color color = button.FlatAppearance.BorderColor.IsEmpty ? ThemePalette.BorderSubtle : button.FlatAppearance.BorderColor;
-            using var pen = new Pen(color);
-            graphics.DrawPath(pen, path);
+            graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var background=new SolidBrush(ThemePalette.ResolveOpaqueSurface(button.Parent)))
+                graphics.FillRectangle(background,button.ClientRectangle);
+            int radius=Radius(button);
+            using var curve=ThemePalette.CreateRoundedRect(new Rectangle(0,0,button.Width-1,button.Height-1),radius);
+            Color fill=button.BackColor;
+            if(button.Enabled && state.Pressed && button.FlatAppearance.MouseDownBackColor.A==255)fill=button.FlatAppearance.MouseDownBackColor;
+            else if(button.Enabled && state.Hovered && button.FlatAppearance.MouseOverBackColor.A==255)fill=button.FlatAppearance.MouseOverBackColor;
+            if(!button.Enabled)fill=ThemePalette.BgCard;
+            using(var fillBrush=new SolidBrush(fill))graphics.FillPath(fillBrush,curve);
+            if(button.FlatAppearance.BorderSize>0)
+            {
+                Color border=button.FlatAppearance.BorderColor.IsEmpty?ThemePalette.BorderSubtle:button.FlatAppearance.BorderColor;
+                using var pen=new Pen(border);
+                graphics.DrawPath(pen,curve);
+            }
+            var textRect=Rectangle.FromLTRB(button.Padding.Left+3,button.Padding.Top+1,
+                Math.Max(button.Padding.Left+4,button.Width-button.Padding.Right-3),
+                Math.Max(button.Padding.Top+2,button.Height-button.Padding.Bottom-1));
+            var flags=TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping|TextFormatFlags.EndEllipsis;
+            flags|=button.Text.Contains('\n')?TextFormatFlags.WordBreak:TextFormatFlags.SingleLine;
+            flags|=button.TextAlign is ContentAlignment.TopLeft or ContentAlignment.MiddleLeft or ContentAlignment.BottomLeft?TextFormatFlags.Left:
+                button.TextAlign is ContentAlignment.TopRight or ContentAlignment.MiddleRight or ContentAlignment.BottomRight?TextFormatFlags.Right:TextFormatFlags.HorizontalCenter;
+            flags|=button.TextAlign is ContentAlignment.TopLeft or ContentAlignment.TopCenter or ContentAlignment.TopRight?TextFormatFlags.Top:
+                button.TextAlign is ContentAlignment.BottomLeft or ContentAlignment.BottomCenter or ContentAlignment.BottomRight?TextFormatFlags.Bottom:TextFormatFlags.VerticalCenter;
+            TextRenderer.DrawText(graphics,button.Text,button.Font,textRect,button.Enabled?button.ForeColor:ThemePalette.TextMuted,flags);
+            if(button.Focused && button.Enabled)
+            {
+                using var focusPath=ThemePalette.CreateRoundedRect(new Rectangle(2,2,button.Width-5,button.Height-5),Math.Max(2,radius-2));
+                using var focus=new Pen(ThemePalette.BorderAccent){DashStyle=DashStyle.Dot};
+                graphics.DrawPath(focus,focusPath);
+            }
         }
-        graphics.SmoothingMode = original;
+        finally{graphics.Restore(saved);}
     }
 }

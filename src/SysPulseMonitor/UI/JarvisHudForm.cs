@@ -6,7 +6,7 @@ using SysPulseMonitor.Services;
 namespace SysPulseMonitor.UI;
 
 /// <summary>
-/// Holographic Iron Man J.A.R.V.I.S. Interactive Console (pure native WinForms + GDI+, ZERO WebView).
+/// Holographic Iron Man Pulse Interactive Console (pure native WinForms + GDI+, ZERO WebView).
 /// Supports text & voice commands, live telemetry strip, animated voice waveform,
 /// proactive Sentinel warning cards, and 1-click guided actions.
 /// </summary>
@@ -175,7 +175,7 @@ internal sealed class JarvisHudForm : Form
         var titleStack = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(8, 0, 4, 0) };
         _lblTitle = new Label
         {
-            Text = "J.A.R.V.I.S.  //  SYSPULSE",
+            Text = "PULSE",
             Dock = DockStyle.Top,
             Height = 22,
             Font = new Font("Segoe UI", 10.2f, FontStyle.Bold),
@@ -357,8 +357,8 @@ internal sealed class JarvisHudForm : Form
         bool vi = _settings.UseJarvisVietnamese;
         _btnSend.Text = vi ? "Gửi" : "Send";
         _txtInput.PlaceholderText = vi
-            ? "Hỏi J.A.R.V.I.S. bằng Tiếng Việt (hoặc Win+H để nói)..."
-            : "Ask J.A.R.V.I.S. (or press Win+H for Voice Typing)...";
+            ? "Hỏi Pulse bằng Tiếng Việt (hoặc Win+H để nói)..."
+            : "Ask Pulse (or press Win+H for Voice Typing)...";
         _lblMicStatus.Text = vi
             ? "💡 Bấm [VI] ở góc trên để đổi Tiếng Việt / English, hoặc nhấn Win+H để nói Tiếng Việt."
             : "💡 Click [EN] in the header to switch VI / EN, or press Win+H for Windows Voice Typing.";
@@ -385,16 +385,16 @@ internal sealed class JarvisHudForm : Form
             actions.Add(new("⬇ Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
         actions.Add(new(nextVi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
 
-        string voiceNoteVi = local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cục bộ (VAIS1000/Piper)." : "Chưa tải giọng Việt AI cục bộ; mở Tùy chọn → J.A.R.V.I.S.") : _voice.HasVietnameseVoice
+        string voiceNoteVi = local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cục bộ (VAIS1000/Piper)." : "Chưa tải giọng Việt AI cục bộ; mở Tùy chọn → Pulse") : _voice.HasVietnameseVoice
             ? $"Đang dùng giọng Tiếng Việt bản địa: {_voice.ActiveVietnameseVoiceDisplayName}."
             : "Máy chưa cài gói giọng Microsoft An (vi-VN) — bạn có thể bấm nút bên dưới để cài nhanh trong Windows Settings.";
 
         var msg = new JarvisResponse(
             nextVi
-                ? $"🇻🇳 Đã chuyển J.A.R.V.I.S. sang Tiếng Việt.\n• {voiceNoteVi}"
-                : "🇺🇸 Switched J.A.R.V.I.S. to English mode. Click [EN] anytime to return to Tiếng Việt.",
+                ? $"🇻🇳 Đã chuyển Pulse sang Tiếng Việt.\n• {voiceNoteVi}"
+                : "🇺🇸 Switched Pulse to English mode. Click [EN] anytime to return to Tiếng Việt.",
             "Đã chuyển trợ lý ảo sang Tiếng Việt. Tôi sẵn sàng hỗ trợ bạn.",
-            "Switched J.A.R.V.I.S. to English mode, sir.",
+            "Switched Pulse to English mode, sir.",
             JarvisSeverity.Nominal,
             actions);
         AppendJarvisMessage(msg);
@@ -717,7 +717,7 @@ internal sealed class JarvisHudForm : Form
 
         var hdr = new Label
         {
-            Text = $"J.A.R.V.I.S.  •  {DateTime.Now:HH:mm:ss}",
+            Text = $"Pulse  •  {DateTime.Now:HH:mm:ss}",
             AutoSize = true,
             Font = new Font("Consolas", 7.6f, FontStyle.Bold),
             ForeColor = accent,

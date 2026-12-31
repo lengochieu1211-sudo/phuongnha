@@ -229,7 +229,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
             },
             onSettingsChanged: OnSettingsChanged);
 
-        // Reflect live voice/mic state on floating Arc-Reactor orb
+        // Reflect live voice/mic state on floating Pulse orb
         _jarvisVoice.SpeakingStateChanged += speaking => SafeMainInvoke(() => _jarvisOrb.SetVoiceState(speaking, _jarvisVoice.IsListening));
         _jarvisVoice.ListeningStateChanged += listening => SafeMainInvoke(() => _jarvisOrb.SetVoiceState(_jarvisVoice.IsSpeaking, listening));
         _jarvisVoice.AudioLevelChanged += level => SafeMainInvoke(() => _jarvisOrb.SetVoiceState(_jarvisVoice.IsSpeaking, _jarvisVoice.IsListening, level));
@@ -414,7 +414,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 foreach (var trig in due)
                     ShowReminderNotification(trig);
 
-                // Proactive J.A.R.V.I.S. Sentinel alerts (with root-cause guidance & spoken warnings)
+                // Proactive Pulse Sentinel alerts (with root-cause guidance & spoken warnings)
                 var sentinelAlerts = _jarvisBrain.EvaluateProactiveAlerts(snap, _settings, DateTime.UtcNow);
                 foreach (var alert in sentinelAlerts)
                 {
@@ -422,7 +422,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     if (!_jarvisHud.Visible)
                     {
                         _jarvisOrb.SetUnreadAlert(true);
-                        _trayManager.ShowBalloon($"J.A.R.V.I.S. — {alert.Title}", alert.Message, alert.Severity >= JarvisSeverity.Warning);
+                        _trayManager.ShowBalloon($"Pulse — {alert.Title}", alert.Message, alert.Severity >= JarvisSeverity.Warning);
                     }
                 }
             }

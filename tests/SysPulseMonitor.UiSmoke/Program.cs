@@ -91,6 +91,22 @@ internal static class Program
         }
         // Repeated paint of alternating bounds should reuse cached raster backgrounds.
         ThemePalette.ApplyTheme(AppThemeMode.LiquidGlass);
+        using(var surface=new Panel{BackColor=Color.White,Size=new Size(200,60)})
+        using(var sample=new Button{Size=new Size(150,36),Text="Pulse",Location=new Point(5,5)})
+        {
+            surface.Controls.Add(sample); ThemePalette.StylePrimaryButton(sample);
+            RoundedChrome.AttachTree(surface);
+            surface.CreateControl();sample.CreateControl();
+            using var pixels=new Bitmap(sample.Width,sample.Height);
+            sample.DrawToBitmap(pixels,new Rectangle(Point.Empty,sample.Size));
+            foreach(var pt in new[]{new Point(0,0),new Point(sample.Width-1,0),new Point(0,sample.Height-1),new Point(sample.Width-1,sample.Height-1)})
+            {
+                var color=pixels.GetPixel(pt.X,pt.Y);
+                if(color.A>25 && Math.Abs(color.R-255)+Math.Abs(color.G-255)+Math.Abs(color.B-255)>100)
+                    throw new Exception($"Unpainted square button corner {pt}: {color}");
+            }
+            Console.WriteLine("Four native rendered button corner pixels PASS");
+        }
         using var bmp = new Bitmap(620, 420);
         using var g = Graphics.FromImage(bmp);
         var first = new Rectangle(0, 0, 600, 400);
@@ -149,6 +165,8 @@ internal static class Program
         Application.DoEvents();
         CheckHeader(form);
         CheckRoundedControls(form);
+        if(!Descendants(form).OfType<Button>().Any(b=>b.Text.Contains("Pulse")))
+            throw new Exception("Pulse branded header missing");
         settings.Language = "vi";
         form.RefreshLanguage();
         Application.DoEvents();

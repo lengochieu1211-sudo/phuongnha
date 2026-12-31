@@ -7,7 +7,7 @@ using SysPulseMonitor.Services;
 namespace SysPulseMonitor.UI;
 
 /// <summary>
-/// Pure Win32/GDI+ floating Iron Man J.A.R.V.I.S. Arc-Reactor Orb with true per-pixel alpha transparency
+/// Pure Win32/GDI+ floating Pulse Orb with true per-pixel alpha transparency
 /// via UpdateLayeredWindow (ZERO WebView, ZERO jagged rectangle edges).
 /// Dynamically shifts glow color based on live PC health, speaking/listening state, and unread alerts.
 /// </summary>
@@ -211,7 +211,7 @@ internal sealed class JarvisFloatingOrbForm : Form
                 g.FillEllipse(coreGrad, coreRect);
             }
 
-            // 3. Rotating outer segmented Arc-Reactor ring (3 futuristic arcs)
+            // 3. Rotating outer segmented Pulse ring (3 futuristic arcs)
             float outerPad = s * 0.09f;
             var outerRect = new RectangleF(outerPad, outerPad, s - outerPad * 2, s - outerPad * 2);
             using (var outerPen = new Pen(Color.FromArgb(230, primary), Math.Max(2f, s * 0.036f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -274,7 +274,7 @@ internal sealed class JarvisFloatingOrbForm : Form
                 using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
 
                 g.DrawString(_centerLabel, font, txtBrush, new RectangleF(0, cy - s * 0.15f, s, s * 0.22f), sf);
-                g.DrawString("HUD", subFont, subBrush, new RectangleF(0, cy + s * 0.06f, s, s * 0.14f), sf);
+                g.DrawString("Pulse", subFont, subBrush, new RectangleF(0, cy + s * 0.06f, s, s * 0.14f), sf);
             }
 
             // 7. Unread Alert Notification Beacon (top-right pulsing dot)
@@ -378,11 +378,11 @@ internal sealed class JarvisFloatingOrbForm : Form
         bool vi = _settings.UseJarvisVietnamese;
         var menu = new ContextMenuStrip();
 
-        menu.Items.Add(vi ? "Mở Trợ lý J.A.R.V.I.S. (Ctrl+Alt+J)" : "Open J.A.R.V.I.S. HUD (Ctrl+Alt+J)", null, (_, _) => _onToggleHud());
+        menu.Items.Add(vi ? "Mở Trợ lý Pulse (Ctrl+Alt+J)" : "Open Pulse HUD (Ctrl+Alt+J)", null, (_, _) => _onToggleHud());
         menu.Items.Add(vi ? "Đọc báo cáo sức khỏe máy ngay" : "Speak Live System Briefing", null, (_, _) => _onQuickVoiceBrief());
         menu.Items.Add(new ToolStripSeparator());
 
-        var langItem = new ToolStripMenuItem(vi ? "Ngôn ngữ J.A.R.V.I.S.: Tiếng Việt (bấm đổi EN)" : "J.A.R.V.I.S. Language: English (click for VI)")
+        var langItem = new ToolStripMenuItem(vi ? "Ngôn ngữ Pulse: Tiếng Việt (bấm đổi EN)" : "Pulse Language: English (click for VI)")
         {
             Checked = vi
         };
@@ -419,7 +419,7 @@ internal sealed class JarvisFloatingOrbForm : Form
 
         menu.Items.Add(new ToolStripSeparator());
 
-        var hideItem = new ToolStripMenuItem(vi ? "Ẩn quả cầu trợ lý nổi" : "Hide Floating J.A.R.V.I.S. Orb");
+        var hideItem = new ToolStripMenuItem(vi ? "Ẩn quả cầu trợ lý nổi" : "Hide Floating Pulse Orb");
         hideItem.Click += (_, _) =>
         {
             _settings.ShowJarvisOrb = false;

@@ -116,7 +116,7 @@ public class AppSettings
     public bool ShowTrayDiskTemp { get; set; } = false;
     public bool ShowTrayBatteryWear { get; set; } = false;
 
-    // J.A.R.V.I.S. Floating Virtual Assistant (HUD Orb + Voice + Proactive Sentinel)
+    // Pulse Floating Virtual Assistant (HUD Orb + Voice + Proactive Sentinel)
     public bool ShowJarvisOrb { get; set; } = true;
     public bool JarvisVoiceEnabled { get; set; } = true;
     public bool JarvisProactiveAlerts { get; set; } = true;

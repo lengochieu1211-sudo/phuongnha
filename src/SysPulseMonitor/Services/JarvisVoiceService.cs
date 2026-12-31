@@ -82,7 +82,7 @@ public sealed class JarvisVoiceService : IDisposable
                 _viVoiceName = viVoice.Name;
             }
 
-            // Prefer male British/US J.A.R.V.I.S.-like voice (George, David, Mark) when speaking English
+            // Prefer male British/US Pulse-like voice (George, David, Mark) when speaking English
             var enVoice = voices.FirstOrDefault(v => v.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase) &&
                                                      (v.Name.Contains("George", StringComparison.OrdinalIgnoreCase) ||
                                                       v.Name.Contains("David", StringComparison.OrdinalIgnoreCase) ||
@@ -200,7 +200,7 @@ public sealed class JarvisVoiceService : IDisposable
                 return;
             }
 
-            // 3. Fallback to crisp English J.A.R.V.I.S. voice (with full Vietnamese subtitles in HUD)
+            // 3. Fallback to crisp English Pulse voice (with full Vietnamese subtitles in HUD)
             if (_synth == null || !IsVoiceEngineAvailable) return;
             try
             {

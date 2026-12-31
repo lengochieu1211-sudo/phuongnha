@@ -135,7 +135,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.4.3 TEST";
+        Text = "SysPulse Monitor 1.4.4 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -272,7 +272,7 @@ internal sealed class MainForm : Form
     public void OpenTab(int index)
     {
         if (index < 0 || index >= _pages.Length) return;
-        // Do not redraw the old page before navigating from J.A.R.V.I.S./tray.
+        // Do not redraw the old page before navigating from Pulse/tray.
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         _lastSnapshot = _monitor.LatestSnapshot;
@@ -812,7 +812,7 @@ internal sealed class MainForm : Form
 
         _btnHeaderJarvis = new Button
         {
-            Text = "⚡ J.A.R.V.I.S.",
+            Text = "⚡ Pulse",
             Width = 104,
             Height = 32,
             Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),

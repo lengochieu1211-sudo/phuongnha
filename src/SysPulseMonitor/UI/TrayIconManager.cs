@@ -80,11 +80,11 @@ internal sealed class TrayIconManager : IDisposable
         bool vi = _settings.IsVietnamese;
         var menu = new ContextMenuStrip();
         menu.Items.Add(vi ? "Mở SysPulse Monitor" : "Open SysPulse Monitor", null, (_, _) => _onOpenMain());
-        menu.Items.Add(vi ? "⚡ Trợ lý ảo J.A.R.V.I.S. (Ctrl+Alt+J)" : "⚡ J.A.R.V.I.S. Assistant (Ctrl+Alt+J)", null, (_, _) => _onToggleJarvisHud());
+        menu.Items.Add(vi ? "⚡ Trợ lý ảo Pulse (Ctrl+Alt+J)" : "⚡ Pulse Assistant (Ctrl+Alt+J)", null, (_, _) => _onToggleJarvisHud());
         menu.Items.Add(vi ? "Xem nhanh Lịch Âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
         menu.Items.Add(new ToolStripSeparator());
 
-        var jOrbItem = new ToolStripMenuItem(vi ? "Hiển thị quả cầu J.A.R.V.I.S. nổi" : "Show Floating J.A.R.V.I.S. Orb")
+        var jOrbItem = new ToolStripMenuItem(vi ? "Hiển thị quả cầu Pulse nổi" : "Show Floating Pulse Orb")
         {
             Checked = _settings.ShowJarvisOrb
         };

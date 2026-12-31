@@ -768,7 +768,7 @@ internal static class ThemePalette
 
     /// <summary>
     /// Renders an authentic iPhone Liquid Glass translucent pill surface for floating overlays,
-    /// Taskbar dock bars, popups, and J.A.R.V.I.S. HUD panels.
+    /// Taskbar dock bars, popups, and Pulse HUD panels.
     /// </summary>
     public static void DrawGlassOverlaySurface(Graphics g, Rectangle bounds, int radius, bool lightGlass, Color? accentBorder = null)
     {

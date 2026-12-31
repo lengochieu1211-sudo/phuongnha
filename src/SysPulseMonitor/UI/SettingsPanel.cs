@@ -171,7 +171,7 @@ internal sealed class SettingsPanel : Panel
         _flow = flow;
         Controls.Add(flow);
         AddSection(vi ? "Cài đặt chung, Giao diện & Phím tắt" : "General, Theme & Global Hotkeys", () => BuildGeneralCard(vi));
-        AddSection(vi ? "Trợ lý ảo J.A.R.V.I.S." : "J.A.R.V.I.S. Assistant", () => BuildJarvisCard(vi));
+        AddSection(vi ? "Trợ lý ảo Pulse" : "Pulse Assistant", () => BuildJarvisCard(vi));
         AddSection(vi ? "Cửa sổ nổi" : "Floating Overlay", () => BuildFloatingCard(vi));
         AddSection(vi ? "Thanh Taskbar" : "Taskbar Overlay", () => BuildTaskbarCard(vi));
         AddSection(vi ? "Biểu tượng khay hệ thống" : "System Tray Icons", () => BuildTrayCard(vi));
@@ -364,8 +364,8 @@ internal sealed class SettingsPanel : Panel
         var chkStartMin = CreateCheckBox(vi ? "Khởi động thu gọn xuống khay hệ thống / Taskbar" : "Start minimized to System Tray / Taskbar", _settings.StartMinimized);
         var chkMinClose = CreateCheckBox(vi ? "Thu nhỏ xuống khay hệ thống khi bấm nút Đóng (X)" : "Minimize to tray when closing main window", _settings.MinimizeToTrayOnClose);
         var chkHotkeys = CreateCheckBox(vi ? "Bật phím tắt toàn cục" : "Enable global hotkeys", _settings.EnableGlobalHotkeys);
-        string hotkeyHelp = vi ? "Ctrl+Alt+J: J.A.R.V.I.S.; Ctrl+Alt+F: Nổi; Ctrl+Alt+X: Xuyên chuột; Ctrl+Alt+T: Taskbar"
-            : "Ctrl+Alt+J: J.A.R.V.I.S.; Ctrl+Alt+F: Floating; Ctrl+Alt+X: Click-through; Ctrl+Alt+T: Taskbar";
+        string hotkeyHelp = vi ? "Ctrl+Alt+J: Pulse; Ctrl+Alt+F: Nổi; Ctrl+Alt+X: Xuyên chuột; Ctrl+Alt+T: Taskbar"
+            : "Ctrl+Alt+J: Pulse; Ctrl+Alt+F: Floating; Ctrl+Alt+X: Click-through; Ctrl+Alt+T: Taskbar";
         chkHotkeys.AccessibleDescription = hotkeyHelp;
         _tips.SetToolTip(chkHotkeys, hotkeyHelp);
 
@@ -396,21 +396,21 @@ internal sealed class SettingsPanel : Panel
 
     private Panel BuildJarvisCard(bool vi)
     {
-        var card = CreateCard(vi ? "Trợ lý ảo J.A.R.V.I.S. (Quả cầu nổi HUD & Giọng nói Tiếng Việt)" : "J.A.R.V.I.S. Floating Virtual Assistant (Arc-Reactor HUD & Voice)");
+        var card = CreateCard(vi ? "Trợ lý Pulse" : "Pulse assistant");
         var grid = CreateFormTable(2);
 
-        // Dedicated J.A.R.V.I.S. Language selector (Vietnamese / English / Follow App)
+        // Dedicated Pulse Language selector (Vietnamese / English / Follow App)
         var cmbJarvisLang = CreateComboBox(
             vi ? new[]
                {
                    "Tiếng Việt (Mặc định — Đọc & Trò chuyện Tiếng Việt)",
-                   "English (J.A.R.V.I.S. English Voice & Console)",
+                   "English (Pulse English Voice & Console)",
                    "Tự động theo ngôn ngữ giao diện ứng dụng"
                }
                : new[]
                {
                    "Tiếng Việt (Vietnamese — Default)",
-                   "English (J.A.R.V.I.S. English Voice & Console)",
+                   "English (Pulse English Voice & Console)",
                    "Follow App Interface Language (Auto)"
                },
             GetJarvisLangIndex(_settings.JarvisVoiceLanguage));
@@ -429,7 +429,7 @@ internal sealed class SettingsPanel : Panel
             UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
             _onChanged();
         };
-        AddRow(grid, vi ? "Ngôn ngữ J.A.R.V.I.S." : "J.A.R.V.I.S. Language", cmbJarvisLang);
+        AddRow(grid, vi ? "Ngôn ngữ Pulse" : "Pulse Language", cmbJarvisLang);
 
         var cmbVoiceMode = CreateComboBox(vi ? new[] { "Giọng Windows", "Giọng Việt AI cục bộ (Piper / VAIS1000)" }
             : new[] { "Windows voice", "Local Vietnamese AI voice (Piper / VAIS1000)" },
@@ -476,7 +476,7 @@ internal sealed class SettingsPanel : Panel
         };
         var btnTestVoice = new Button
         {
-            Text = vi ? "🔊 Nghe thử giọng Tiếng Việt" : "🔊 Test J.A.R.V.I.S. Voice",
+            Text = vi ? "🔊 Nghe thử giọng Tiếng Việt" : "🔊 Test Pulse Voice",
             AutoSize = true,
             Height = 30,
             Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
@@ -493,8 +493,8 @@ internal sealed class SettingsPanel : Panel
             UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
             bool speakVi = true;
             _jarvisVoice?.Speak(
-                "Xin chào, tôi là trợ lý ảo J.A.R.V.I.S. của SysPulse Monitor. Hệ thống giọng nói Tiếng Việt đang hoạt động sẵn sàng hỗ trợ bạn.",
-                "Hello, sir. SysPulse J.A.R.V.I.S. voice synthesis is online and ready to assist.",
+                "Xin chào, tôi là Pulse, trợ lý của SysPulse Monitor. Hệ thống giọng nói Tiếng Việt đang hoạt động sẵn sàng hỗ trợ bạn.",
+                "Hello, sir. Pulse voice synthesis is online and ready to assist.",
                 speakVi,
                 _settings.JarvisVoiceRate,
                 _settings.JarvisVoiceVolume, local);
@@ -516,8 +516,8 @@ internal sealed class SettingsPanel : Panel
             JarvisVoiceService.OpenWindowsVietnameseVoiceSettings();
             MessageBox.Show(this,
                 vi ? "Đã mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Manage voices' → bấm 'Add voices'\n2. Tìm 'Vietnamese' → tích chọn → bấm 'Add'\n3. Đợi Windows tải xong rồi bấm lại '🔊 Nghe thử giọng Tiếng Việt' tại đây!"
-                   : "Opened Windows Speech Settings (Settings → Time & language → Speech).\n\nTo install native Vietnamese voice (Microsoft An):\n1. Scroll to 'Manage voices' → click 'Add voices'\n2. Search 'Vietnamese' → check it → click 'Add'\n3. Once installed, click '🔊 Test J.A.R.V.I.S. Voice' here!",
-                "J.A.R.V.I.S. — Tiếng Việt",
+                   : "Opened Windows Speech Settings (Settings → Time & language → Speech).\n\nTo install native Vietnamese voice (Microsoft An):\n1. Scroll to 'Manage voices' → click 'Add voices'\n2. Search 'Vietnamese' → check it → click 'Add'\n3. Once installed, click '🔊 Test Pulse Voice' here!",
+                "Pulse — Tiếng Việt",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         };
@@ -590,12 +590,12 @@ internal sealed class SettingsPanel : Panel
         viVoiceCol.Controls.Add(viBtnRow);
         AddRow(grid, vi ? "Giọng Tiếng Việt" : "Vietnamese Voice", viVoiceCol);
 
-        var chkOrb = CreateCheckBox(vi ? "Hiện quả cầu Arc-Reactor nổi trên màn hình (bấm vào hoặc Ctrl+Alt+J để trò chuyện)" : "Show Floating Arc-Reactor Orb on desktop (click or press Ctrl+Alt+J)", _settings.ShowJarvisOrb);
+        var chkOrb = CreateCheckBox(vi ? "Hiện biểu tượng Pulse trên màn hình (bấm vào hoặc Ctrl+Alt+J để trò chuyện)" : "Show Pulse on desktop (click or press Ctrl+Alt+J)", _settings.ShowJarvisOrb);
         chkOrb.CheckedChanged += (_, _) => { if (!_loading) { _settings.ShowJarvisOrb = chkOrb.Checked; SaveAndNotify(); } };
         AddRow(grid, vi ? "Quả cầu nổi" : "Floating Orb", chkOrb);
 
         var voiceWrap = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
-        var chkVoice = CreateCheckBox(vi ? "Bật giọng nói phản hồi & đọc cảnh báo tự động" : "Enable J.A.R.V.I.S. spoken voice briefings & alerts", _settings.JarvisVoiceEnabled);
+        var chkVoice = CreateCheckBox(vi ? "Bật giọng nói phản hồi & đọc cảnh báo tự động" : "Enable Pulse spoken voice briefings & alerts", _settings.JarvisVoiceEnabled);
         var chkProactive = CreateCheckBox(vi ? "Chủ động cảnh báo & hướng dẫn xử lý khi quá nhiệt, đầy RAM/ổ C:, pin yếu hoặc đầy" : "Proactive Sentinel alerts with step-by-step guidance (overheat, RAM/disk/battery)", _settings.JarvisProactiveAlerts);
         var chkGreet = CreateCheckBox(vi ? "Tự động chào & tóm tắt sức khỏe máy khi mở bảng HUD" : "Auto-greet with live system health summary when opening HUD", _settings.JarvisStartupGreeting);
         chkVoice.CheckedChanged += (_, _) => { if (!_loading) { _settings.JarvisVoiceEnabled = chkVoice.Checked; SaveAndNotify(); } };

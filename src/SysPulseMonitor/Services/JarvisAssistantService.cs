@@ -60,7 +60,7 @@ public sealed record JarvisSentinelAlert(
     List<JarvisQuickAction> Actions);
 
 /// <summary>
-/// Pure offline J.A.R.V.I.S.-style interactive virtual assistant brain & proactive hardware sentinel.
+/// Pure offline Pulse-style interactive virtual assistant brain & proactive hardware sentinel.
 /// Understands Vietnamese (with or without diacritics) and English commands, diagnoses live telemetry,
 /// provides actionable step-by-step guidance, and executes direct app controls.
 /// </summary>
@@ -108,21 +108,21 @@ public sealed class JarvisAssistantService
                 : "Critical hardware alerts detected — immediate inspection recommended.";
 
         string text = vi
-            ? $"{greetingTimeVi}, tôi là J.A.R.V.I.S. (SysPulse Core).\n" +
+            ? $"{greetingTimeVi}, tôi là Pulse.\n" +
               $"{statusLineVi}\n" +
               $"• Sức khỏe máy: {health.Score}/100 ({health.Grade}) • CPU {cpuTemp} • RAM {snap.Memory.LoadPercent:0}%{batPart}\n" +
               $"• Hôm nay: {DateTime.Now:dd/MM/yyyy} • {lunar.FullLabel(true)}" +
               (!string.IsNullOrEmpty(lunar.HolidayVi) ? $"\n★ {lunar.HolidayVi}" : "") +
               "\n\nBạn có thể gõ hoặc bấm nút Micro để hỏi về nhiệt độ, độ chai pin, máy lag, lịch Âm hoặc ra lệnh trực tiếp."
-            : $"{greetingTimeEn}, I am J.A.R.V.I.S. (SysPulse Core).\n" +
+            : $"{greetingTimeEn}, I am Pulse.\n" +
               $"{statusLineEn}\n" +
               $"• System Health: {health.Score}/100 ({health.Grade}) • CPU {cpuTemp} • RAM {snap.Memory.LoadPercent:0}%{batPart}\n" +
               $"• Today: {DateTime.Now:yyyy-MM-dd} • {lunar.FullLabel(false)}" +
               (!string.IsNullOrEmpty(lunar.HolidayEn) ? $"\n★ {lunar.HolidayEn}" : "") +
               "\n\nType or press the Mic button to ask about temperatures, battery wear, lag, lunar calendar, or issue commands.";
 
-        string spokenVi = $"{greetingTimeVi}. Tôi là J.A.R.V.I.S. Sức khỏe hệ thống đạt {health.Score} trên 100 điểm. {statusLineVi}";
-        string spokenEn = $"{greetingTimeEn}, sir. SysPulse J.A.R.V.I.S. core online. System health is {health.Score} out of 100. {statusLineEn}";
+        string spokenVi = $"{greetingTimeVi}. Tôi là Pulse Sức khỏe hệ thống đạt {health.Score} trên 100 điểm. {statusLineVi}";
+        string spokenEn = $"{greetingTimeEn}, sir. Pulse is ready. System health is {health.Score} out of 100. {statusLineEn}";
 
         return new JarvisResponse(
             text,
@@ -155,7 +155,7 @@ public sealed class JarvisAssistantService
     }
 
     /// <summary>
-    /// Evaluates live telemetry for proactive J.A.R.V.I.S. Sentinel alerts with thread-safe cooldowns
+    /// Evaluates live telemetry for proactive Pulse Sentinel alerts with thread-safe cooldowns
     /// and specific root-cause remediation advice (e.g., naming the #1 CPU or RAM-hungry process).
     /// </summary>
     public List<JarvisSentinelAlert> EvaluateProactiveAlerts(HardwareSnapshot snap, AppSettings settings, DateTime nowUtc)
@@ -365,8 +365,8 @@ public sealed class JarvisAssistantService
         if (ContainsAny(q, "tat tieng", "im lang", "mute", "tat giong", "tat loa", "silent"))
         {
             return new JarvisResponse(
-                vi ? "Đã tắt giọng nói J.A.R.V.I.S. Tôi vẫn hiển thị phản hồi văn bản và cảnh báo nổi trên màn hình."
-                   : "J.A.R.V.I.S. voice muted. Text telemetry and visual HUD alerts remain active.",
+                vi ? "Đã tắt giọng nói Pulse Tôi vẫn hiển thị phản hồi văn bản và cảnh báo nổi trên màn hình."
+                   : "Pulse voice muted. Text telemetry and visual HUD alerts remain active.",
                 "", "", JarvisSeverity.Info,
                 new List<JarvisQuickAction> { new(vi ? "🔊 Bật lại giọng nói" : "🔊 Unmute Voice", JarvisActionType.ToggleVoice) },
                 DirectAction: JarvisActionType.ToggleVoice);
@@ -375,8 +375,8 @@ public sealed class JarvisAssistantService
         if (ContainsAny(q, "bat tieng", "bat giong", "bat loa", "unmute", "speak"))
         {
             return new JarvisResponse(
-                vi ? "Đã bật giọng nói tương tác J.A.R.V.I.S. Sẵn sàng phục vụ!"
-                   : "J.A.R.V.I.S. voice synthesis enabled. At your service, sir.",
+                vi ? "Đã bật giọng nói tương tác Pulse Sẵn sàng phục vụ!"
+                   : "Pulse voice synthesis enabled. At your service, sir.",
                 "Đã bật giọng nói tương tác. Tôi luôn sẵn sàng hỗ trợ bạn.",
                 "Voice systems online, sir. At your service.",
                 JarvisSeverity.Nominal,
@@ -448,44 +448,44 @@ public sealed class JarvisAssistantService
         {
             if (settings.JarvisVietnameseVoiceMode == "local")
                 return new JarvisResponse(
-                    vi ? "Mở Tùy chọn hiển thị → J.A.R.V.I.S. → Tải giọng AI cục bộ." : "Open Settings → J.A.R.V.I.S. → Download local AI voice.",
+                    vi ? "Mở Tùy chọn hiển thị → Pulse → Tải giọng AI cục bộ." : "Open Settings → Pulse → Download local AI voice.",
                     "Mở cài đặt giọng Việt cục bộ.", "Open localized voice settings.", JarvisSeverity.Info,
                     new List<JarvisQuickAction> { new(vi ? "Mở cài đặt" : "Open settings", JarvisActionType.OpenTab, 9) });
 
             return new JarvisResponse(
-                vi ? "Đang mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech). Bạn hãy bấm 'Add voices' → chọn 'Vietnamese (Microsoft An)' để J.A.R.V.I.S. đọc giọng Tiếng Việt bản địa!"
-                   : "Opening Windows Speech Settings. Click 'Add voices' → select 'Vietnamese (Microsoft An)' to enable native offline Vietnamese TTS for J.A.R.V.I.S.!",
+                vi ? "Đang mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech). Bạn hãy bấm 'Add voices' → chọn 'Vietnamese (Microsoft An)' để Pulse đọc giọng Tiếng Việt bản địa!"
+                   : "Opening Windows Speech Settings. Click 'Add voices' → select 'Vietnamese (Microsoft An)' to enable native offline Vietnamese TTS for Pulse!",
                 "Đang mở cài đặt giọng nói Windows để tải gói giọng Tiếng Việt.",
                 "Opening Windows Speech settings to install the Vietnamese voice pack, sir.",
                 JarvisSeverity.Info,
                 new List<JarvisQuickAction>
                 {
-                    new(vi ? "🇻🇳 Chuyển J.A.R.V.I.S. sang Tiếng Việt" : "🇻🇳 Switch J.A.R.V.I.S. to Vietnamese", JarvisActionType.SetJarvisVietnamese)
+                    new(vi ? "🇻🇳 Chuyển Pulse sang Tiếng Việt" : "🇻🇳 Switch Pulse to Vietnamese", JarvisActionType.SetJarvisVietnamese)
                 },
                 DirectAction: JarvisActionType.OpenWindowsSpeechSettings);
         }
 
-        if (ContainsAny(q, "tieng viet", "vietnamese", "noi tieng viet", "giong tieng viet", "jarvis vi"))
+        if (ContainsAny(q, "tieng viet", "vietnamese", "noi tieng viet", "giong tieng viet", "pulse vi", "jarvis vi"))
         {
             return new JarvisResponse(
-                "Đã chuyển ngôn ngữ trợ lý ảo J.A.R.V.I.S. sang Tiếng Việt! Bạn có thể bấm nút [VI] trên thanh tiêu đề để chuyển nhanh VI / EN hoặc cài gói giọng Microsoft An của Windows.",
-                "Xin chào, tôi là trợ lý ảo J.A.R.V.I.S. Tôi đã chuyển sang chế độ Tiếng Việt và sẵn sàng hỗ trợ bạn.",
-                "J.A.R.V.I.S. has been switched to Vietnamese mode, sir.",
+                "Đã chuyển ngôn ngữ trợ lý ảo Pulse sang Tiếng Việt! Bạn có thể bấm nút [VI] trên thanh tiêu đề để chuyển nhanh VI / EN hoặc cài gói giọng Microsoft An của Windows.",
+                "Xin chào, tôi là trợ lý ảo Pulse Tôi đã chuyển sang chế độ Tiếng Việt và sẵn sàng hỗ trợ bạn.",
+                "Pulse has been switched to Vietnamese mode, sir.",
                 JarvisSeverity.Nominal,
                 new List<JarvisQuickAction>
                 {
                     new("⬇ Cài giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings),
-                    new("⚙ Cài đặt J.A.R.V.I.S.", JarvisActionType.OpenTab, 9)
+                    new("⚙ Cài đặt Pulse", JarvisActionType.OpenTab, 9)
                 },
                 DirectAction: JarvisActionType.SetJarvisVietnamese);
         }
 
-        if (ContainsAny(q, "tieng anh", "english", "noi tieng anh", "giong tieng anh", "jarvis en"))
+        if (ContainsAny(q, "tieng anh", "english", "noi tieng anh", "giong tieng anh", "pulse en", "jarvis en"))
         {
             return new JarvisResponse(
-                "Switched J.A.R.V.I.S. virtual assistant language to English. Click the [EN] pill in the HUD header anytime to switch back to Tiếng Việt.",
+                "Switched Pulse virtual assistant language to English. Click the [EN] pill in the HUD header anytime to switch back to Tiếng Việt.",
                 "Đã chuyển trợ lý ảo sang tiếng Anh.",
-                "J.A.R.V.I.S. language switched to English, sir. At your service.",
+                "Pulse language switched to English, sir. At your service.",
                 JarvisSeverity.Nominal,
                 new List<JarvisQuickAction>
                 {
@@ -627,8 +627,8 @@ public sealed class JarvisAssistantService
         if (ContainsAny(q, "cai dat", "tuy chon", "settings", "config"))
         {
             return new JarvisResponse(
-                vi ? "Đang mở Tab Tùy chọn hiển thị & Cài đặt (nơi tùy chỉnh Overlay nổi, Taskbar, Âm lịch, Cảnh báo và Giọng nói J.A.R.V.I.S.)."
-                   : "Opening Settings (configure Floating Overlay, Taskbar, Alerts, Backup, and J.A.R.V.I.S. Voice).",
+                vi ? "Đang mở Tab Tùy chọn hiển thị & Cài đặt (nơi tùy chỉnh Overlay nổi, Taskbar, Âm lịch, Cảnh báo và Giọng nói Pulse)."
+                   : "Opening Settings (configure Floating Overlay, Taskbar, Alerts, Backup, and Pulse Voice).",
                 "Đang mở trang cài đặt.",
                 "Opening system settings, sir.",
                 JarvisSeverity.Info,
@@ -666,7 +666,7 @@ public sealed class JarvisAssistantService
             return BuildNetworkResponse(snap, settings);
 
         // 9. Greetings / Identity
-        if (ContainsAny(q, "xin chao", "chao", "hello", "hi ", "hey", "jarvis", "ban la ai", "who are you"))
+        if (ContainsAny(q, "xin chao", "chao", "hello", "hi ", "hey", "pulse", "jarvis", "ban la ai", "who are you"))
             return BuildStartupGreeting(snap, settings);
 
         // 10. Help & Hotkeys
@@ -762,8 +762,8 @@ public sealed class JarvisAssistantService
         if (sev >= JarvisSeverity.Warning)
         {
             sb.AppendLine(vi
-                ? "\n🛠 Khuyến nghị hạ nhiệt từ J.A.R.V.I.S.:\n1. Đóng ứng dụng chạy nền đang ngốn CPU cao.\n2. Đặt laptop trên mặt phẳng thoáng / dùng đế tản nhiệt, không che khe gió.\n3. Vệ sinh bụi quạt và thay keo tản nhiệt nếu máy đã dùng trên 12–18 tháng."
-                : "\n🛠 J.A.R.V.I.S. Cooling Guidance:\n1. Close background processes driving sustained CPU load.\n2. Ensure unobstructed intake vents or use a cooling pad.\n3. Clean fan dust and refresh thermal paste if older than 12–18 months.");
+                ? "\n🛠 Khuyến nghị hạ nhiệt từ Pulse:\n1. Đóng ứng dụng chạy nền đang ngốn CPU cao.\n2. Đặt laptop trên mặt phẳng thoáng / dùng đế tản nhiệt, không che khe gió.\n3. Vệ sinh bụi quạt và thay keo tản nhiệt nếu máy đã dùng trên 12–18 tháng."
+                : "\n🛠 Pulse Cooling Guidance:\n1. Close background processes driving sustained CPU load.\n2. Ensure unobstructed intake vents or use a cooling pad.\n3. Clean fan dust and refresh thermal paste if older than 12–18 months.");
         }
         else
         {
@@ -1016,16 +1016,16 @@ public sealed class JarvisAssistantService
     {
         bool vi = settings.UseJarvisVietnamese;
         string text = vi
-            ? "🤖 HƯỚNG DẪN TƯƠNG TÁC VỚI J.A.R.V.I.S.\n" +
+            ? "🤖 HƯỚNG DẪN TƯƠNG TÁC VỚI Pulse\n" +
               "• Hỏi thông số: \"Tình trạng máy\", \"Nhiệt độ\", \"Độ chai pin\", \"Sao máy lag?\", \"Ổ cứng\", \"Cấu hình\", \"Âm lịch hôm nay\".\n" +
               "• Điều khiển trực tiếp: \"Kiểm tra máy\", \"Cài phần mềm\", \"Test màn hình\", \"Test phím\", \"Test chuột\", \"Bật/tắt cửa sổ nổi\", \"Bật/tắt Taskbar\", \"Đổi giao diện\", \"Ghi CSV\", \"Tắt tiếng\".\n" +
               "• Nhập giọng nói: Bấm nút 🎙 Micro (lệnh nhanh offline) hoặc nhấn Win + H trong ô nhập để nói tiếng Việt tự nhiên!\n" +
-              "• Phím tắt toàn cục: Ctrl+Alt+J (Mở J.A.R.V.I.S.), Ctrl+Alt+F (Nổi), Ctrl+Alt+X (Xuyên chuột), Ctrl+Alt+T (Taskbar)."
-            : "🤖 J.A.R.V.I.S. INTERACTION GUIDE\n" +
+              "• Phím tắt toàn cục: Ctrl+Alt+J (Mở Pulse), Ctrl+Alt+F (Nổi), Ctrl+Alt+X (Xuyên chuột), Ctrl+Alt+T (Taskbar)."
+            : "🤖 Pulse INTERACTION GUIDE\n" +
               "• Ask Telemetry: \"System status\", \"Temperatures\", \"Battery wear\", \"Why is PC slow?\", \"Storage\", \"Hardware specs\", \"Lunar calendar\".\n" +
               "• Direct Commands: \"PC Diagnostics\", \"Install apps\", \"Dead pixel test\", \"Keyboard test\", \"Mouse test\", \"Toggle floating\", \"Toggle taskbar\", \"Dark mode\", \"Log CSV\", \"Mute\".\n" +
               "• Voice Input: Click 🎙 Mic for offline voice commands, or press Win + H inside the input box for Windows Voice Typing.\n" +
-              "• Global Hotkeys: Ctrl+Alt+J (Summon J.A.R.V.I.S.), Ctrl+Alt+F (Floating), Ctrl+Alt+X (Click-through), Ctrl+Alt+T (Taskbar).";
+              "• Global Hotkeys: Ctrl+Alt+J (Summon Pulse), Ctrl+Alt+F (Floating), Ctrl+Alt+X (Click-through), Ctrl+Alt+T (Taskbar).";
 
         return new JarvisResponse(
             text,
@@ -1037,7 +1037,7 @@ public sealed class JarvisAssistantService
                 new(vi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, vi ? "Tình trạng máy" : "System status"),
                 new(vi ? "🩺 Kiểm tra máy" : "🩺 Diagnostics", JarvisActionType.OpenTab, 6),
                 new(vi ? "📦 Cài phần mềm" : "📦 App Manager", JarvisActionType.OpenTab, 7),
-                new(vi ? "⚙ Cài đặt J.A.R.V.I.S." : "⚙ J.A.R.V.I.S. Settings", JarvisActionType.OpenTab, 9)
+                new(vi ? "⚙ Cài đặt Pulse" : "⚙ Pulse Settings", JarvisActionType.OpenTab, 9)
             });
     }
 

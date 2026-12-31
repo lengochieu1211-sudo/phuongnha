@@ -324,7 +324,7 @@ internal static class Win32Api
         return TryGetTaskbarRects(0, out taskbarRect, out trayNotifyRect, out resolvedScreen);
     }
 
-    // Per-pixel alpha layered window support (crisp anti-aliased glowing J.A.R.V.I.S. Arc-Reactor orb)
+    // Per-pixel alpha layered window support (crisp anti-aliased glowing Pulse Pulse orb)
     private const byte AC_SRC_OVER = 0x00;
     private const byte AC_SRC_ALPHA = 0x01;
     private const int ULW_ALPHA = 0x00000002;

@@ -429,7 +429,7 @@ var relBat = new BatteryInfo { Present = true, DesignCapacityMwh = null, FullCha
 Assert(relBat.WearLevelPercent.HasValue && Math.Abs(relBat.WearLevelPercent.Value - 18.4) < 0.01 && Math.Abs(relBat.HealthPercent!.Value - 81.6) < 0.01,
     "Relative-capacity battery preserves ExplicitWearLevelPercent (18.4% wear / 81.6% health)");
 
-// 13. J.A.R.V.I.S. Virtual Assistant NLU, Direct Actions & Proactive Sentinel Alerts (v1.2.0)
+// 13. Pulse Virtual Assistant NLU, Direct Actions & Proactive Sentinel Alerts (v1.2.0)
 var jarvis = new JarvisAssistantService();
 var jSettingsVi = new AppSettings { Language = "vi", TempWarningC = 75f, TempCriticalC = 88f, DiskTempAlertC = 60f, JarvisProactiveAlerts = true };
 var jSettingsEn = new AppSettings { Language = "en", TempWarningC = 75f, TempCriticalC = 88f, DiskTempAlertC = 60f, JarvisProactiveAlerts = true };
@@ -445,11 +445,11 @@ var jSnapHot = new HardwareSnapshot
 
 var jRespTemp = jarvis.ProcessQuery("nhiet do may nong qua", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
 Assert(jRespTemp.Text.Contains("93°C") && jRespTemp.Text.Contains("blender.exe") && jRespTemp.Severity == JarvisSeverity.Critical && !string.IsNullOrWhiteSpace(jRespTemp.SpokenTextVi),
-    "J.A.R.V.I.S. diacritic-free VI thermal query diagnoses 93°C + names blender.exe + speaks guidance");
+    "Pulse diacritic-free VI thermal query diagnoses 93°C + names blender.exe + speaks guidance");
 
 var jRespLag = jarvis.ProcessQuery("why is pc slow", jSnapHot, jSettingsEn, Array.Empty<ReminderItem>());
 Assert(jRespLag.Text.Contains("blender.exe") && jRespLag.Text.Contains("94.4%"),
-    "J.A.R.V.I.S. EN lag query identifies top resource-hungry process (blender.exe) & 94.4% RAM");
+    "Pulse EN lag query identifies top resource-hungry process (blender.exe) & 94.4% RAM");
 
 var jRespAct1 = jarvis.ProcessQuery("test man hinh", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
 var jRespAct2 = jarvis.ProcessQuery("cai phan mem", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
@@ -457,11 +457,11 @@ var jRespAct3 = jarvis.ProcessQuery("tat tieng", jSnapHot, jSettingsVi, Array.Em
 Assert(jRespAct1.DirectAction == JarvisActionType.RunDeadPixelTest
     && jRespAct2.DirectAction == JarvisActionType.OpenTab && jRespAct2.DirectTabIndex == 7
     && jRespAct3.DirectAction == JarvisActionType.ToggleVoice,
-    "J.A.R.V.I.S. direct commands map cleanly to DeadPixelTest, App Manager Tab 7, and Mute");
+    "Pulse direct commands map cleanly to DeadPixelTest, App Manager Tab 7, and Mute");
 
 var jRespLunar = jarvis.ProcessQuery("am lich hom nay", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
 Assert(jRespLunar.Text.Contains("Can Chi") && jRespLunar.Text.Contains("Giờ Hoàng Đạo"),
-    "J.A.R.V.I.S. lunar query returns Can Chi & Giờ Hoàng Đạo");
+    "Pulse lunar query returns Can Chi & Giờ Hoàng Đạo");
 
 var t0 = new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc);
 var sentinel1 = jarvis.EvaluateProactiveAlerts(jSnapHot, jSettingsVi, t0);
@@ -471,10 +471,10 @@ Assert(sentinel1.Any(a => a.Key == "cpu-crit" && a.Message.Contains("blender.exe
     && sentinel1.Any(a => a.Key == "disk-space")
     && sentinel1.Any(a => a.Key == "bat-limit")
     && sentinel1.Any(a => a.Key == "bat-wear"),
-    $"J.A.R.V.I.S. Sentinel fires all 6 proactive hardware alerts with culprit process ({sentinel1.Count} alerts)");
+    $"Pulse Sentinel fires all 6 proactive hardware alerts with culprit process ({sentinel1.Count} alerts)");
 
 var sentinel2 = jarvis.EvaluateProactiveAlerts(jSnapHot, jSettingsVi, t0.AddSeconds(30));
-Assert(sentinel2.Count == 0, "J.A.R.V.I.S. Sentinel respects cooldowns (0 duplicate alerts within 30s)");
+Assert(sentinel2.Count == 0, "Pulse Sentinel respects cooldowns (0 duplicate alerts within 30s)");
 
 var coolSnap = new HardwareSnapshot
 {
@@ -489,11 +489,11 @@ var warmSnap = new HardwareSnapshot
 Assert(jarvis.ComputeOrbSeverity(coolSnap, jSettingsVi) == JarvisSeverity.Nominal
     && jarvis.ComputeOrbSeverity(warmSnap, jSettingsVi) == JarvisSeverity.Warning
     && jarvis.ComputeOrbSeverity(jSnapHot, jSettingsVi) == JarvisSeverity.Critical,
-    "J.A.R.V.I.S. Arc-Reactor Orb severity accurately transitions Nominal -> Warning -> Critical");
+    "Pulse Pulse Orb severity accurately transitions Nominal -> Warning -> Critical");
 
 var jGreeting = jarvis.BuildStartupGreeting(coolSnap, jSettingsVi);
-Assert(jGreeting.Text.Contains("J.A.R.V.I.S.") && jGreeting.Actions.Count >= 4 && !string.IsNullOrWhiteSpace(jGreeting.SpokenTextEn),
-    "J.A.R.V.I.S. startup greeting builds bilingual voice scripts and quick action chips");
+Assert(jGreeting.Text.Contains("Pulse") && jGreeting.Actions.Count >= 4 && !string.IsNullOrWhiteSpace(jGreeting.SpokenTextEn),
+    "Pulse startup greeting builds bilingual voice scripts and quick action chips");
 
 // 61. WinForms startup crash regression guard: CreateParams runs inside Control..ctor() BEFORE derived fields initialize
 var uiDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "SysPulseMonitor", "UI"));
@@ -524,12 +524,12 @@ Assert(lgRoundTrip?.ThemeMode == AppThemeMode.LiquidGlass
     && settingsSvcSrc.Contains("Enum.IsDefined(typeof(AppThemeMode)", StringComparison.Ordinal),
     "LiquidGlass / LiquidGlassDark settings round-trip cleanly and SettingsService validates ThemeMode enum");
 
-// 63. J.A.R.V.I.S. NLU handles iPhone Liquid Glass Light & Dark commands
+// 63. Pulse NLU handles iPhone Liquid Glass Light & Dark commands
 var jGlassLight = jarvis.ProcessQuery("bat giao dien liquid glass nhu iphone", coolSnap, jSettingsVi, Array.Empty<ReminderItem>());
 var jGlassDark = jarvis.ProcessQuery("chuyen sang liquid glass toi", coolSnap, jSettingsVi, Array.Empty<ReminderItem>());
 Assert(jGlassLight.DirectAction == JarvisActionType.SetLiquidGlass
     && jGlassDark.DirectAction == JarvisActionType.SetLiquidGlassDark,
-    "J.A.R.V.I.S. NLU routes Vietnamese Liquid Glass Light & Dark commands accurately");
+    "Pulse NLU routes Vietnamese Liquid Glass Light & Dark commands accurately");
 
 // 64. Overlay OnPaint null/size safety guard across FloatingOverlayForm, TaskbarOverlayForm, ReminderToastForm
 var paintFiles = new[] { "FloatingOverlayForm.cs", "TaskbarOverlayForm.cs", "ReminderToastForm.cs" };
@@ -566,7 +566,7 @@ Assert(!diagSrc.Contains("ApplyBackdropPaint(this)", StringComparison.Ordinal)
     && themeSrc.Contains("BackColor.A == 255", StringComparison.Ordinal),
     "Scrollable DiagnosticsPanel & SettingsPanel use deterministic GrowAndShrink layout + opaque card clear + VisibleChanged relayout");
 
-// 67. J.A.R.V.I.S. dedicated Vietnamese/English/Auto language selector & NLU commands
+// 67. Pulse dedicated Vietnamese/English/Auto language selector & NLU commands
 var jLangViOnEnApp = new AppSettings { Language = "en", JarvisVoiceLanguage = "vi" };
 var jLangEnOnViApp = new AppSettings { Language = "vi", JarvisVoiceLanguage = "en" };
 var jLangAutoEn = new AppSettings { Language = "en", JarvisVoiceLanguage = "auto" };
@@ -583,9 +583,9 @@ Assert(jLangViOnEnApp.UseJarvisVietnamese
     && jCmdSwitchVi.DirectAction == JarvisActionType.SetJarvisVietnamese
     && jCmdSwitchEn.DirectAction == JarvisActionType.SetJarvisEnglish
     && jCmdInstallVoice.DirectAction == JarvisActionType.OpenWindowsSpeechSettings,
-    "J.A.R.V.I.S. Vietnamese/English/Auto selector and Vietnamese voice NLU commands work independently of app UI language");
+    "Pulse Vietnamese/English/Auto selector and Vietnamese voice NLU commands work independently of app UI language");
 
-// 68. J.A.R.V.I.S. OneCore Vietnamese TTS (Microsoft An) & visible VI/EN controls in HUD, Orb, and Settings
+// 68. Pulse OneCore Vietnamese TTS (Microsoft An) & visible VI/EN controls in HUD, Orb, and Settings
 var voiceSvcSrc = File.ReadAllText(Path.GetFullPath(Path.Combine(uiDir, "..", "Services", "JarvisVoiceService.cs")));
 var hudSrc = File.ReadAllText(Path.Combine(uiDir, "JarvisHudForm.cs"));
 var orbSrc = File.ReadAllText(Path.Combine(uiDir, "JarvisFloatingOrbForm.cs"));
@@ -593,10 +593,10 @@ Assert(voiceSvcSrc.Contains("Speech_OneCore", StringComparison.Ordinal)
     && voiceSvcSrc.Contains("ms-settings:speech", StringComparison.Ordinal)
     && hudSrc.Contains("_btnLang", StringComparison.Ordinal)
     && hudSrc.Contains("ToggleJarvisLanguage", StringComparison.Ordinal)
-    && orbSrc.Contains("Ngôn ngữ J.A.R.V.I.S.", StringComparison.Ordinal)
-    && setSrc.Contains("Ngôn ngữ J.A.R.V.I.S.", StringComparison.Ordinal)
+    && orbSrc.Contains("Ngôn ngữ Pulse", StringComparison.Ordinal)
+    && setSrc.Contains("Ngôn ngữ Pulse", StringComparison.Ordinal)
     && setSrc.Contains("Nghe thử giọng Tiếng Việt", StringComparison.Ordinal),
-    "J.A.R.V.I.S. integrates Windows OneCore vi-VN TTS and visible VI/EN controls across HUD, Orb menu, and Settings");
+    "Pulse integrates Windows OneCore vi-VN TTS and visible VI/EN controls across HUD, Orb menu, and Settings");
 
 // 69. Light/Dark/Liquid Glass button & HUD theme consistency guard (no stuck dark buttons in Light mode)
 var uiFilesExceptPalette = Directory.GetFiles(uiDir, "*.cs")
@@ -621,7 +621,7 @@ Assert(hardcodedDarkBtnFiles.Count == 0
     && mainFormSrc.Contains("UpdateHeaderLunarPill();", StringComparison.Ordinal)
     && hudSrc.Contains("ThemePalette.BgHeader", StringComparison.Ordinal)
     && hudSrc.Contains("lightGlass: ThemePalette.IsLiquidGlassLight", StringComparison.Ordinal),
-    $"All UI buttons & J.A.R.V.I.S. HUD adapt cleanly to Light/Dark/Liquid Glass with zero stuck dark buttons (violations: {hardcodedDarkBtnFiles.Count})");
+    $"All UI buttons & Pulse HUD adapt cleanly to Light/Dark/Liquid Glass with zero stuck dark buttons (violations: {hardcodedDarkBtnFiles.Count})");
 
 // Regression: out-of-order settings persistence and malformed backups.
 string orderDir = Path.Combine(Path.GetTempPath(), $"syspulse-order-{Guid.NewGuid():N}");
@@ -702,5 +702,7 @@ Assert(TaskbarGapSelector.Find(barRect,Array.Empty<System.Drawing.Rectangle>(),1
 var leftMonitor=new System.Drawing.Rectangle(-1920,1040,1920,40);
 var leftOccupied=new[]{new System.Drawing.Rectangle(-1920,1040,900,40),new System.Drawing.Rectangle(-350,1040,350,40)};
 Assert(TaskbarGapSelector.Find(leftMonitor,leftOccupied,240,34,-500) is { X: <0 },"Negative-coordinate secondary monitor supports gap geometry");
+Assert(jGreeting.Text.Contains("Pulse") && jGreeting.SpokenTextVi.Contains("Pulse") && jGreeting.SpokenTextEn.Contains("Pulse"), "Pulse branding used in displayed and spoken greetings");
+Assert(jarvis.ProcessQuery("Pulse", coolSnap, jSettingsVi, Array.Empty<ReminderItem>()).Text.Contains("Pulse"),"Pulse name accepted by local assistant");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
