@@ -40,12 +40,14 @@ internal sealed class SettingsPanel : UserControl
         _owner=owner;_saved=saved;_close=close;_store=store;_whisper=whisper;_command=command;_draft=store.GetSnapshot();
         var dock=new DockPanel{Margin=new Thickness(16)};
         var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        footer.Children.Add(Button("Lưu cài đặt",Save));var closeButton=new Button{Content="Quay lại",Padding=new Thickness(15,7,15,7),Margin=new Thickness(4)};closeButton.Click+=(_,_)=>_close();footer.Children.Add(closeButton);
+        var closeButton=new Button{Content="Quay lại",Padding=new Thickness(15,7,15,7),Margin=new Thickness(4)};closeButton.Click+=(_,_)=>_close();footer.Children.Add(closeButton);
         DockPanel.SetDock(footer,Dock.Bottom);dock.Children.Add(footer);DockPanel.SetDock(_status,Dock.Bottom);dock.Children.Add(_status);
-        var header=new StackPanel{Margin=new Thickness(0,0,0,10)};
-        header.Children.Add(new TextBlock{Text="Cài đặt xử lý AI",FontWeight=FontWeights.SemiBold,FontSize=22});
-        header.Children.Add(new TextBlock{Text="Tóm tắt Offline hoặc AI Cloud · Khóa API được mã hóa bằng Windows DPAPI",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)});
-        DockPanel.SetDock(header,Dock.Top);dock.Children.Add(header);
+        var header=new DockPanel{Margin=new Thickness(0,0,0,12)};
+        var save=Button("Lưu cài đặt",Save);save.SetResourceReference(Control.BackgroundProperty,"Blue");save.Foreground=Brushes.White;save.VerticalAlignment=VerticalAlignment.Top;DockPanel.SetDock(save,Dock.Right);header.Children.Add(save);
+        var heading=new StackPanel();
+        heading.Children.Add(new TextBlock{Text="Cài đặt xử lý AI",FontWeight=FontWeights.Bold,FontSize=23});
+        heading.Children.Add(new TextBlock{Text="Tóm tắt Offline hoặc AI Cloud · Khóa API được mã hóa bằng Windows DPAPI",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)});
+        header.Children.Add(heading);DockPanel.SetDock(header,Dock.Top);dock.Children.Add(header);
         var tabs=new TabControl();_tabs=tabs;
         var ai=new StackPanel{Margin=new Thickness(13)};
         _provider.ItemsSource=Enum.GetValues<LlmProviderType>().Select(p=>new ProviderChoice(p,ProviderConfig.GetDisplayName(p))).ToArray();
@@ -71,20 +73,24 @@ internal sealed class SettingsPanel : UserControl
         _offlineInfo.Children.Add(new TextBlock{Text="Nội bộ Offline — Không cần API Key",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,15,0,6)});
         _offlineInfo.Children.Add(new TextBlock{Text="Tóm tắt, từ khóa, quyết định, đầu việc, rủi ro và hỏi đáp chạy trên máy. Không gửi lời thoại tới dịch vụ bên ngoài.",TextWrapping=TextWrapping.Wrap});
         ai.Children.Add(_offlineInfo);
-        Row(_providerFields,"Base URL",_url);
-        _providerFields.Children.Add(new TextBlock{Text="API Key",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,4)});
+        var apiKeyColumn=new StackPanel();var urlColumn=new StackPanel();
+        apiKeyColumn.Children.Add(new TextBlock{Text="API Key",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,4)});
         var keyRow=new DockPanel();_keyToggle.Margin=new Thickness(6,0,0,0);_keyToggle.Click+=(_,_)=>ToggleKey();
         DockPanel.SetDock(_keyToggle,Dock.Right);keyRow.Children.Add(_keyToggle);
-        var keyFields=new Grid();_key.MinHeight=32;_keyReveal.MinHeight=32;keyFields.Children.Add(_key);keyFields.Children.Add(_keyReveal);keyRow.Children.Add(keyFields);_providerFields.Children.Add(keyRow);
+        var keyFields=new Grid();_key.MinHeight=32;_keyReveal.MinHeight=32;keyFields.Children.Add(_key);keyFields.Children.Add(_keyReveal);keyRow.Children.Add(keyFields);apiKeyColumn.Children.Add(keyRow);
+        Row(urlColumn,"API Base URL",_url);_providerFields.Children.Add(Columns(apiKeyColumn,urlColumn));
         _loadedModels.MaxDropDownHeight=340;_loadedModels.IsTextSearchEnabled=true;_loadedModels.DisplayMemberPath="Id";_loadedModels.SelectedValuePath="Id";_loadedModels.SelectionChanged+=(_,_)=>{if(!_loadingProvider&&_loadedModels.SelectedValue is string id)_model.Text=id;};
-        Row(_providerFields,"Model từ API",_loadedModels);Row(_providerFields,"Model đang chọn (có thể nhập trực tiếp)",_model);
-        _providerFields.Children.Add(Buttons(Button("Kiểm tra kết nối",async()=>await Test(false)),Button("Tải danh sách model",async()=>await Test(true))));
+        var listedColumn=new StackPanel();var manualColumn=new StackPanel();
+        Row(listedColumn,"Model từ API",_loadedModels);Row(manualColumn,"Hoặc nhập trực tiếp tên Model",_model);
+        _providerFields.Children.Add(Columns(listedColumn,manualColumn));
+        var loadButton=Button("↻ Tải model từ API",async()=>await Test(true));loadButton.SetResourceReference(Control.BackgroundProperty,"Blue");loadButton.Foreground=Brushes.White;
+        _providerFields.Children.Add(Buttons(loadButton,Button("Kiểm tra API",async()=>await Test(false))));
         ai.Children.Add(_providerFields);
         tabs.Items.Add(Tab("AI tóm tắt",ai));
         var stt=new StackPanel{Margin=new Thickness(13)};
         _stt.ItemsSource=new[]{new SpeechChoice(SttProviderType.LocalWhisper,"Whisper Offline"),new SpeechChoice(SttProviderType.GeminiAudio,"Gemini Audio"),new SpeechChoice(SttProviderType.OpenAIWhisper,"OpenAI STT"),new SpeechChoice(SttProviderType.GroqWhisper,"Groq STT"),new SpeechChoice(SttProviderType.CustomOpenAIWhisper,"Custom API")};
-        _stt.DisplayMemberPath="Name";_stt.SelectedValuePath="Id";_stt.SelectedValue=_draft.ActiveSttProvider;Row(stt,"STT mặc định",_stt);
-        _language.ItemsSource=MainWindow.Languages;_language.DisplayMemberPath="Name";_language.SelectedValuePath="Id";_language.SelectedValue=_draft.SttLanguage;Row(stt,"Ngôn ngữ",_language);
+        _stt.DisplayMemberPath="Name";_stt.SelectedValuePath="Id";_stt.SelectedValue=_draft.ActiveSttProvider;var sttPickerColumn=new StackPanel();Row(sttPickerColumn,"Công cụ chuyển tiếng sang Text (STT)",_stt);
+        _language.ItemsSource=MainWindow.Languages;_language.DisplayMemberPath="Name";_language.SelectedValuePath="Id";_language.SelectedValue=_draft.SttLanguage;var langColumn=new StackPanel();Row(langColumn,"Ngôn ngữ cuộc họp",_language);stt.Children.Add(Columns(sttPickerColumn,langColumn));
         _sttModel.Text=_draft.SttModel;Row(_apiSpeech,"Model STT API",_sttModel);stt.Children.Add(_apiSpeech);
         _geminiSttModels.MaxDropDownHeight=340;_geminiSttModels.IsTextSearchEnabled=true;
         _geminiSttModels.DisplayMemberPath="Id";_geminiSttModels.SelectedValuePath="Id";
@@ -137,6 +143,11 @@ internal sealed class SettingsPanel : UserControl
         _temperature.ValueChanged+=(_,_)=>MarkDirty();
         foreach(var field in new[]{_assistant,_alerts,_voice,_tray}){field.Checked+=(_,_)=>MarkDirty();field.Unchecked+=(_,_)=>MarkDirty();}
         Loaded+=(_,_)=>_timer.Start();Unloaded+=(_,_)=>_timer.Stop();
+    }
+    static Grid Columns(UIElement left,UIElement right)
+    {
+        var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(12)});grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.Children.Add(left);Grid.SetColumn(right,2);grid.Children.Add(right);return grid;
     }
     static TabItem Tab(string title,StackPanel panel)=>new(){Header=title,Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
     static void Row(StackPanel p,string label,Control input){p.Children.Add(new TextBlock{Text=label,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,4)});input.MinHeight=29;input.Padding=new Thickness(6);p.Children.Add(input);}

@@ -41,6 +41,8 @@ public partial class MainWindow : Window
     private NativeTray? _tray;
     private string? _lastNotice,_dismissedNotice;
     private DateTime _noticeTime;
+    private readonly List<string> _assistantHistory=new();
+    private readonly DispatcherTimer _assistantNoticeTimer=new(){Interval=TimeSpan.FromSeconds(9)};
     private readonly DispatcherTimer _searchDelay = new() { Interval=TimeSpan.FromMilliseconds(300) };
     private CancellationTokenSource? _historyScan;
     private int _historyRevision;
@@ -58,6 +60,7 @@ public partial class MainWindow : Window
     {
         _command = command; _store = store; _repo = repo; _whisper = whisper; _root = root;
         InitializeComponent();
+        _assistantNoticeTimer.Tick+=(_,_)=>{_assistantNoticeTimer.Stop();AssistantNoticePopup.IsOpen=false;};
         VersionLabel.Text="v"+Program.BuildInfo.Split('·')[0].Trim()+" · Native";
         PreviewKeyDown+=SaveShortcut;
         Mode.ItemsSource = new[] { new Choice<RecordingMode>(RecordingMode.Both,"Loa + Micro"), new Choice<RecordingMode>(RecordingMode.SystemOnly,"Chỉ loa"), new Choice<RecordingMode>(RecordingMode.MicOnly,"Chỉ micro") };
@@ -95,7 +98,7 @@ public partial class MainWindow : Window
         };
         Closing += OnClosing;
         Application.Current.SessionEnding+=(_,_)=>{_sessionEnding=true;_fullExit=true;};
-        Closed+=(_,_)=>{_tray?.Dispose();_voice.Dispose();};
+        Closed+=(_,_)=>{_assistantNoticeTimer.Stop();_tray?.Dispose();_voice.Dispose();};
     }
     public static readonly object[] Languages = new object[] { new Choice<string>("auto","Tự động"),new Choice<string>("vi","Tiếng Việt"),new Choice<string>("en","English"),new Choice<string>("ja","日本語"),new Choice<string>("zh","中文"),new Choice<string>("ko","한국어"),new Choice<string>("fr","Français"),new Choice<string>("de","Deutsch"),new Choice<string>("es","Español"),new Choice<string>("th","ไทย"),new Choice<string>("id","Indonesia"),new Choice<string>("ru","Русский"),new Choice<string>("pt","Português"),new Choice<string>("it","Italiano"),new Choice<string>("ar","العربية") };
     internal static T Read<T>(JsonElement value) => value.Deserialize<T>(Json) ?? throw new InvalidDataException("Kết quả không hợp lệ.");
@@ -120,7 +123,7 @@ public partial class MainWindow : Window
         TemplatePicker.SelectedValue = s.DefaultTemplateId;
         if (TemplatePicker.SelectedIndex < 0) TemplatePicker.SelectedIndex = 0;
         _assistantAlerts=s.AssistantAlertsEnabled;_assistantEnabled=s.AssistantEnabled;_voiceEnabled=s.AssistantVoiceEnabled;_trayEnabled=s.MinimizeToTray;
-        if(!_assistantEnabled||!_assistantAlerts){AssistantPopup.IsOpen=false;_lastNotice=null;_dismissedNotice=null;AssistantButton.Content="✦";AssistantButton.ToolTip="Trợ lý MeetingAI";}
+        if(!_assistantEnabled||!_assistantAlerts){AssistantPopup.IsOpen=false;AssistantNoticePopup.IsOpen=false;_assistantNoticeTimer.Stop();_lastNotice=null;_dismissedNotice=null;AssistantBadge.Visibility=Visibility.Collapsed;AssistantButton.ToolTip="Trợ lý MeetingAI";}
         if(!_voiceEnabled||!_assistantEnabled)_voice.Dispose();
         if(!_trayEnabled){_tray?.Dispose();_tray=null;}else if(_ready)EnsureTray();
         AssistantButton.Visibility = s.AssistantEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -385,7 +388,7 @@ public partial class MainWindow : Window
     }
     private async Task StartCore(bool check)
     {
-        AssistantPopup.IsOpen=false;
+        AssistantPopup.IsOpen=false;AssistantNoticePopup.IsOpen=false;
         if(!await _voice.StopBeforeCaptureAsync()){StatusText.Text="Trợ lý vẫn đang đọc. Chờ dừng giọng nói rồi bấm ghi âm lại.";return;}
         _player.Close();_playing=null;
         if(HasEdits){StatusText.Text="Lưu nội dung đang sửa trước khi ghi âm.";return;}
@@ -668,28 +671,60 @@ public partial class MainWindow : Window
     private string? AssistantContextNotice()
     {
         if(!string.IsNullOrWhiteSpace(_recording.WarningMessage))return _recording.WarningMessage;
+        // Do not warn about an old failure while a new processing job is active.
+        if(_command.HasNativeJobs)return null;
+        if(MeetingView.Visibility==Visibility.Visible&&!string.IsNullOrWhiteSpace(_selected?.LastError))
+        {
+            string error=_selected.LastError;
+            if(error.Contains("404",StringComparison.OrdinalIgnoreCase))return "Model AI không khả dụng. Vào Cài đặt AI, tải danh sách model, chọn model được cấp quyền rồi lưu.";
+            if(error.Contains("401",StringComparison.OrdinalIgnoreCase)||error.Contains("403",StringComparison.OrdinalIgnoreCase))return "Kiểm tra đúng API Key, nhà cung cấp và quyền model. Không dán khóa công khai.";
+            if(error.Contains("429",StringComparison.OrdinalIgnoreCase))return "API đang giới hạn yêu cầu. Kiểm tra hạn mức; cân nhắc xử lý Offline.";
+            return "Xử lý chưa hoàn thành. Kiểm tra thông báo lỗi và thử lại; bản ghi gốc vẫn được giữ.";
+        }
         if(_selected?.SummaryNeedsReview==true&&MeetingView.Visibility==Visibility.Visible)return "Biên bản cần nghe và kiểm tra lại.";
-        if(MeetingView.Visibility==Visibility.Visible&&!string.IsNullOrWhiteSpace(_selected?.LastError))return "Xử lý chưa hoàn thành. Mở cuộc họp để kiểm tra lỗi và thử lại.";
         if(!_recording.IsRecording&&StudioView.Visibility==Visibility.Visible&&_store.GetSnapshot().ActiveSttProvider==SttProviderType.LocalWhisper&&!File.Exists(_store.GetSnapshot().LocalWhisperModelPath))return "Chưa chọn model Whisper Offline. Mở Cài đặt để tải/chọn model.";
         return null;
     }
+    private string AssistantCurrentContext()
+    {
+        if(_command.HasNativeJobs)return "Đang phân tích. "+JobState.Text+" Bạn có thể bấm Dừng phân tích để giữ phần đã lưu.";
+        if(_recording.IsRecording)return $"Đang ghi âm · {Elapsed.Text}. Có thể xem lại mức tín hiệu loa/micro.";
+        return AssistantContextNotice()??"Sẵn sàng. Kiểm tra âm thanh trước cuộc họp; dữ liệu offline giữ tại máy.";
+    }
     private void ObserveAssistant()
     {
-        if(!_assistantEnabled||!_assistantAlerts)return;
+        if(!_assistantEnabled)return;
+        if(AssistantPopup.IsOpen)AssistantTip.Text=AssistantCurrentContext();
+        if(!_assistantAlerts)return;
         var notice=AssistantContextNotice();
-        if(string.IsNullOrWhiteSpace(notice)){if(_lastNotice!=null&&StatusText.Text=="Trợ lý: "+_lastNotice)StatusText.Text="Sẵn sàng";_lastNotice=null;_dismissedNotice=null;AssistantButton.Content="✦";AssistantButton.ToolTip="Trợ lý MeetingAI";return;}
+        if(string.IsNullOrWhiteSpace(notice))
+        {
+            if(_lastNotice!=null&&StatusText.Text=="Trợ lý: "+_lastNotice)StatusText.Text="Sẵn sàng";
+            _lastNotice=null;_dismissedNotice=null;AssistantBadge.Visibility=Visibility.Collapsed;AssistantButton.ToolTip="Trợ lý MeetingAI";
+            AssistantNoticePopup.IsOpen=false;_assistantNoticeTimer.Stop();return;
+        }
         if(notice==_dismissedNotice||notice==_lastNotice)return;
-        _lastNotice=notice;AssistantButton.Content="✦ !";AssistantButton.ToolTip=notice;AssistantTip.Text=notice;
+        _lastNotice=notice;AssistantBadge.Visibility=Visibility.Visible;AssistantButton.ToolTip=notice;AssistantTip.Text=notice;
+        _assistantHistory.Insert(0,DateTime.Now.ToString("HH:mm")+" · "+notice);
+        if(_assistantHistory.Count>5)_assistantHistory.RemoveAt(5);
+        AssistantHistory.ItemsSource=_assistantHistory.ToArray();
+        if(IsActive&&!AuxVisible&&!AssistantPopup.IsOpen&&!NativeSmoke.Enabled)
+        {
+            AssistantNoticeText.Text=notice;AssistantNoticePopup.IsOpen=true;
+            _assistantNoticeTimer.Stop();_assistantNoticeTimer.Start();
+        }
         StatusText.Text="Trợ lý: "+notice;
-        if(DateTime.UtcNow-_noticeTime>TimeSpan.FromSeconds(30)&&DesktopVoice.CanSpeak(_voiceEnabled,_busy,_recording.IsRecording,_recording.HasPendingSave,_closeInProgress))
+        if(DateTime.UtcNow-_noticeTime>TimeSpan.FromSeconds(30)&&DesktopVoice.CanSpeak(_voiceEnabled,_busy||_command.HasNativeJobs,_recording.IsRecording,_recording.HasPendingSave,_closeInProgress))
         { _noticeTime=DateTime.UtcNow;_voice.TrySpeak(notice); }
     }
     private void ShowAssistant(object sender,RoutedEventArgs e)
     {
-        AssistantTip.Text=AssistantContextNotice()??"Sẵn sàng. Kiểm tra âm thanh trước cuộc họp; dữ liệu offline giữ tại máy.";
+        AssistantNoticePopup.IsOpen=false;_assistantNoticeTimer.Stop();
+        AssistantTip.Text=AssistantCurrentContext();
+        AssistantHistory.ItemsSource=_assistantHistory.Count>0?_assistantHistory.ToArray():new[]{"Chưa có lưu ý mới."};
         AssistantPopup.IsOpen=!AssistantPopup.IsOpen;
     }
-    private void DismissAssistantNotice(object sender,RoutedEventArgs e){_dismissedNotice=_lastNotice;if(_lastNotice!=null&&StatusText.Text=="Trợ lý: "+_lastNotice)StatusText.Text="Sẵn sàng";AssistantButton.Content="✦";AssistantPopup.IsOpen=false;}
+    private void DismissAssistantNotice(object sender,RoutedEventArgs e){_dismissedNotice=_lastNotice;if(_lastNotice!=null&&StatusText.Text=="Trợ lý: "+_lastNotice)StatusText.Text="Sẵn sàng";AssistantBadge.Visibility=Visibility.Collapsed;AssistantPopup.IsOpen=false;AssistantNoticePopup.IsOpen=false;_assistantNoticeTimer.Stop();}
     private void EnsureTray()
     {
         if(_tray!=null||!NativeTray.ShellAvailable)return;
@@ -697,8 +732,8 @@ public partial class MainWindow : Window
         catch(Exception ex){AppLogger.Error("Native tray setup failed",ex);}
     }
     private void CloseAssistant(object sender,RoutedEventArgs e)=>AssistantPopup.IsOpen=false;
-    private void AssistantSettings(object sender,RoutedEventArgs e){AssistantPopup.IsOpen=false;OpenSettings(sender,e);}
-    private void AssistantGuide(object sender,RoutedEventArgs e){AssistantPopup.IsOpen=false;ShowGuide(sender,e);}
+    private void AssistantSettings(object sender,RoutedEventArgs e){AssistantPopup.IsOpen=false;AssistantNoticePopup.IsOpen=false;_assistantNoticeTimer.Stop();OpenSettings(sender,e);}
+    private void AssistantGuide(object sender,RoutedEventArgs e){AssistantPopup.IsOpen=false;AssistantNoticePopup.IsOpen=false;_assistantNoticeTimer.Stop();ShowGuide(sender,e);}
     private async void OnClosing(object? sender,CancelEventArgs e)
     {
         if(_closingApproved)return;
@@ -830,7 +865,7 @@ public partial class MainWindow : Window
     internal bool SmokeAssistant()
     {
         ShowAssistant(AssistantButton,new RoutedEventArgs());
-        bool open=AssistantPopup.IsOpen&&!string.IsNullOrWhiteSpace(AssistantTip.Text);
+        bool open=AssistantButton.IsVisible&&AssistantButton.ActualHeight>=40&&AssistantPopup.IsOpen&&!string.IsNullOrWhiteSpace(AssistantTip.Text)&&AssistantHistory.Items.Count>0;
         CloseAssistant(AssistantButton,new RoutedEventArgs());
         return open&&!AssistantPopup.IsOpen;
     }
@@ -846,7 +881,7 @@ public partial class MainWindow : Window
     internal bool SmokeResolvedNotice()
     {
         ObserveAssistant();
-        return _lastNotice==null&&AssistantButton.Content as string=="✦"&&!StatusText.Text.StartsWith("Trợ lý: Chưa chọn model",StringComparison.Ordinal);
+        return _lastNotice==null&&AssistantBadge.Visibility==Visibility.Collapsed&&!StatusText.Text.StartsWith("Trợ lý: Chưa chọn model",StringComparison.Ordinal);
     }
     internal bool SmokeDesktopExtras()
     {
