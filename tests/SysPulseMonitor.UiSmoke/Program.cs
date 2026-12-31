@@ -271,6 +271,26 @@ internal static class Program
         if(!adminLabel.Text.Contains("UI thường") || adminLabel.Text.Contains("Giao diện Admin"))
             throw new Exception("Read-only worker shown incorrectly as UI Admin: "+adminLabel.Text);
         Console.WriteLine("Worker fixture: sensor privilege and standard UI displayed independently PASS");
+        // Exercise the same ACL and one-way named pipe used by the sensor bridge,
+        // without opening a driver or prompting UAC in CI.
+        var sid=System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var security=new System.IO.Pipes.PipeSecurity();
+        security.SetAccessRuleProtection(true,false);
+        security.AddAccessRule(new System.IO.Pipes.PipeAccessRule(sid,System.IO.Pipes.PipeAccessRights.FullControl,System.Security.AccessControl.AccessControlType.Allow));
+        string testPipe="SysPulse.Sensor.Fixture."+Guid.NewGuid().ToString("N");
+        using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        using(var server=System.IO.Pipes.NamedPipeServerStreamAcl.Create(testPipe,System.IO.Pipes.PipeDirection.In,1,System.IO.Pipes.PipeTransmissionMode.Byte,System.IO.Pipes.PipeOptions.Asynchronous,65536,0,security))
+        using(var client=new System.IO.Pipes.NamedPipeClientStream(".",testPipe,System.IO.Pipes.PipeDirection.Out,System.IO.Pipes.PipeOptions.Asynchronous,System.Security.Principal.TokenImpersonationLevel.Identification))
+        {
+            var waiting=server.WaitForConnectionAsync(cts.Token);
+            client.ConnectAsync(cts.Token).GetAwaiter().GetResult();
+            waiting.GetAwaiter().GetResult();
+            var payload=SensorBridgeProtocol.Encode(new HardwareSnapshot{IsAdministrator=true,Cpu=new CpuInfo{PackageTempC=58}});
+            SensorBridgeProtocol.WriteFrameAsync(client,payload,cts.Token).GetAwaiter().GetResult();
+            var fixture=SensorBridgeProtocol.Decode(SensorBridgeProtocol.ReadFrameAsync(server,SensorBridgeProtocol.MaxFrame,cts.Token).GetAwaiter().GetResult());
+            if(fixture.Cpu.PackageTempC!=58||!fixture.IsAdministrator) throw new Exception("Actual same-user named pipe sensor frame failed");
+        }
+        Console.WriteLine("Actual Windows same-user ACL/one-way sensor snapshot pipe: PASS (same-integrity fixture only)");
         form.ForceClose();
         return 0;
     }
