@@ -98,6 +98,8 @@ internal static class NativeSmoke
                 Check(cancelJob.State=="running","Cancel fixture was not running");
                 Check(window.SmokeRunningRouteAndTheme(),"Running status must reflect actual offline route and preserve dark history background");
                 await Capture(window,Path.Combine(dir,"07-native-running-cancel.png"));
+                Check(window.SmokeGuideStopVisible(),"Opening guide hides running analysis Stop button");
+                checks.Add("Running analysis Stop remains available from guide view");
                 Check(await window.SmokeCancelRunningAnalysis(),"Visible Stop analysis button failed to cancel");
                 Check(cancelledAudioHash==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cancelledMeeting.AudioFilePath!))),"Cancellation modified audio");
                 Check(await window.SmokeAwaitAnalysisIdle(),"UI did not recover after cancelling");
@@ -181,6 +183,8 @@ internal static class NativeSmoke
             Check(repo.GetById(done.Id)?.Title=="CI cuộc họp kiểm thử","Inline title persistence mismatch");
             checks.Add("Inline title saved without rewriting transcript");
             Check(await window.SmokeDraftSave(),"Summary edit did not preserve explicit draft review");checks.Add("Save edited summary as draft without implicit review confirmation");
+            Check(await window.SmokeGlobalSaveAndIsolation(dropped.Id),"Global Save or cross-meeting context isolation failed");
+            checks.Add("Dirty note on Hoi dap tab: global Save, safe disabled controls, clears search/question when switching meeting");
             Check(window.SmokeAssistant(),"Assistant popover did not open and close");
             checks.Add("Non-modal assistant popover");
             var assistantPanel=window.SmokeOpenAssistantPanel();
