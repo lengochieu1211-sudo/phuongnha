@@ -1,6 +1,4 @@
-"""Generate an NSIS uninstall list from the exact installer payload.
-Deletes only installed files, and only removes empty directories.
-"""
+"""Generate exact NSIS install/uninstall lists from a verified payload."""
 from pathlib import Path
 import sys
 root = Path(sys.argv[1]).resolve()
@@ -10,25 +8,20 @@ if not root.is_dir():
 files = sorted(p for p in root.rglob("*") if p.is_file())
 if not files:
     raise SystemExit("Empty payload")
-def safe_relative(p):
-    s = str(p.relative_to(root)).replace("/", "\\")
-    if any(c in s for c in ('$','"', '\n','\r')):
+def checked(s):
+    if any(c in s for c in (chr(36), chr(34), chr(10), chr(13))):
         raise SystemExit("Unsafe NSIS path")
     return s
-lines = ['  Delete "$INSTDIR\\' + safe_relative(p) + '"' for p in files]
+def relative(p):
+    return checked(str(p.relative_to(root)).replace("/", "\\"))
+uninstall = ['  Delete "$INSTDIR\\' + relative(p) + '"' for p in files]
 dirs = sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: (len(p.parts),str(p)), reverse=True)
-lines.extend('  RMDir "$INSTDIR\\' + safe_relative(p) + '"' for p in dirs)
-out.write_text("\n".join(lines)+"\n", encoding="utf-8")
+uninstall.extend('  RMDir "$INSTDIR\\' + relative(p) + '"' for p in dirs)
+out.write_text("\n".join(uninstall)+"\n", encoding="utf-8")
 install = []
 for p in files:
-    directory = p.parent
-    destination = "$INSTDIR" if directory == root else "$INSTDIR\\" + safe_relative(directory)
-    source = str(p)
-    if any(c in source for c in ('
-print(f"Uninstall manifest: {len(files)} files, {len(dirs)} directories")
-,'"', '\n','\r')):
-        raise SystemExit("Unsafe NSIS source path")
-    install.append('  SetOutPath "' + destination + '"')
-    install.append('  File "' + source + '"')
+    dest = "$INSTDIR" if p.parent == root else "$INSTDIR\\" + relative(p.parent)
+    install.append('  SetOutPath "' + dest + '"')
+    install.append('  File "' + checked(str(p)) + '"')
 out.with_name("payload-install.nsh").write_text("\n".join(install)+"\n", encoding="utf-8")
-print(f"Uninstall manifest: {len(files)} files, {len(dirs)} directories")
+print(f"Install/uninstall manifest: {len(files)} files, {len(dirs)} directories")
