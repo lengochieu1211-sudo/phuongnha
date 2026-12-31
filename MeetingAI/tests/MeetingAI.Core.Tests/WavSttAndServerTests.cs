@@ -1808,6 +1808,35 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void RecognitionEta_UsesOnlyMeasuredNewWorkAndHandlesUnknown()
+    {
+        Assert.Contains("đang đo tốc độ",RecognitionEta.Describe(2241,0,3,1));
+        Assert.Contains("còn khoảng 36 phút",RecognitionEta.Describe(2241,0,120,120));
+        Assert.Contains("còn khoảng 10 phút",RecognitionEta.Describe(1200,480,600,120));
+        Assert.Contains("100%",RecognitionEta.Describe(1200,480,1200,5));
+        Assert.Equal("",RecognitionEta.Describe(0,0,0,0));
+        Assert.Equal("",RecognitionEta.Describe(100,50,25,10));
+    }
+
+    [Fact]
+    public async Task DirectGemini404_UsesSelectedApiVersionAndRetainsAudio()
+    {
+        var wav=Path.Combine(_tempRoot,"direct-404.wav");WavUtils.Write16kMonoPcmWav(wav,new float[16000]);
+        var before=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav));
+        var cfg=new AppSettings().GetProviderConfig(LlmProviderType.Gemini);cfg.ApiKey="fixture-secret";
+        cfg.SelectedModel="models/gemini-4-neon";cfg.BaseUrl="https://generativelanguage.googleapis.com/v1";
+        int calls=0;
+        using var http=new HttpClient(new StubHttpHandler(req=>{
+            calls++;Assert.Equal("/v1/models/gemini-4-neon:generateContent",req.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.NotFound){Content=new StringContent("fixture-secret")};
+        }));
+        var ex=await Assert.ThrowsAsync<InvalidOperationException>(()=>new GeminiDirectAudioService(http).SummarizeAsync(wav,1,cfg,"standard",null,"vi"));
+        Assert.Contains("HTTP 404",ex.Message);Assert.Contains("Tải danh sách model",ex.Message);
+        Assert.DoesNotContain("fixture-secret",ex.Message);Assert.Equal(1,calls);
+        Assert.Equal(before,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(wav)));
+    }
+
+    [Fact]
     public async Task DirectGeminiCancelAfterUpload_DeletesOnlyOwnedRemoteUsingIndependentToken()
     {
         var wav=CreateSparseNativeWav("cancel-direct.wav",400);

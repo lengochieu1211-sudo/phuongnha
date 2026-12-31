@@ -11,6 +11,32 @@ using Whisper.net;
 
 namespace MeetingAI.Core.Services;
 
+/// <summary>Estimates recognition time from measured work in this run, excluding resumed chunks.</summary>
+public sealed class RecognitionEta
+{
+    private readonly System.Diagnostics.Stopwatch _clock=System.Diagnostics.Stopwatch.StartNew();
+    private readonly double _total,_resumed;
+    public RecognitionEta(IReadOnlyList<AudioChunkInfo> chunks,int completed)
+    {
+        _total=chunks.Sum(c=>c.DurationSeconds);
+        _resumed=chunks.Take(completed).Sum(c=>c.DurationSeconds);
+    }
+    public string At(double position) => Describe(_total,_resumed,position,_clock.Elapsed.TotalSeconds);
+    public static string Describe(double total,double resumed,double position,double elapsed)
+    {
+        if(!double.IsFinite(total)||!double.IsFinite(resumed)||!double.IsFinite(position)||!double.IsFinite(elapsed)||
+           total<=0||resumed<0||position<resumed||position>total+.01||elapsed<0)return "";
+        position=Math.Min(position,total);
+        int percent=(int)Math.Floor(position/total*100);
+        if(position>=total-.001)return " · Nhận diện 100% · đang hoàn tất";
+        double processed=position-resumed;
+        if(elapsed<5||processed<10)return $" · Nhận diện {percent}% · đang đo tốc độ";
+        double seconds=(total-position)*elapsed/processed;
+        if(!double.IsFinite(seconds)||seconds>86400*7)return $" · Nhận diện {percent}% · chưa đủ dữ liệu ước tính";
+        return $" · Nhận diện {percent}% · còn khoảng {Math.Max(1,Math.Ceiling(seconds/60)):0} phút (ước tính STT)";
+    }
+}
+
 public sealed class TranscriptionResult
 {
     public List<TranscriptSegment> Segments { get; set; } = new();
@@ -149,6 +175,7 @@ public sealed class SttService
             var endpoint = $"{baseUrl.TrimEnd('/')}/audio/transcriptions";
             var checkpoint = await LoadCloudCheckpointAsync(checkpointPath,audioFilePath,source,chunks,providerLabel,endpoint,model,language,initialPrompt,ct);
             var allSegments = checkpoint.Segments;
+            var eta=new RecognitionEta(chunks,checkpoint.CompletedChunks);
             bool supportsVerboseJson = model.Contains("whisper", StringComparison.OrdinalIgnoreCase);
 
             for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
@@ -157,9 +184,7 @@ public sealed class SttService
                 var chunk = chunks[i];
                 var first = allSegments.Count;
                 WavUtils.MaterializeWhisperChunk(source,chunk,ct);
-                onProgress?.Invoke(chunks.Count > 1
-                    ? $"Đang chuyển tiếng sang text phần {i + 1}/{chunks.Count} ({providerLabel} - {model})..."
-                    : $"Đang chuyển tiếng sang text bằng {providerLabel} ({model})...");
+                onProgress?.Invoke($"Đang chuyển tiếng sang text phần {i + 1}/{chunks.Count} ({providerLabel} - {model})"+eta.At(chunk.StartOffsetSeconds));
 
                 var fileBytes = await File.ReadAllBytesAsync(chunk.FilePath, ct);
                 var fileName = Path.GetFileName(chunk.FilePath);
@@ -222,6 +247,7 @@ public sealed class SttService
                 else if (!doc.RootElement.TryGetProperty("segments", out var emptySegments) || emptySegments.ValueKind != JsonValueKind.Array)
                     throw new InvalidOperationException("API nhận diện không trả về lời thoại hợp lệ.");
                 CompleteCloudChunk(checkpoint,checkpointPath,chunk,chunks.Count,first,i);
+                onProgress?.Invoke($"Đã lưu phần {i + 1}/{chunks.Count}"+eta.At(chunk.StartOffsetSeconds+chunk.DurationSeconds));
             }
 
             ct.ThrowIfCancellationRequested();
@@ -254,7 +280,7 @@ public sealed class SttService
 
         var model = !string.IsNullOrWhiteSpace(settings.SttModel) && settings.SttModel.Contains("gemini", StringComparison.OrdinalIgnoreCase)
             ? settings.SttModel.Trim()
-            : (!string.IsNullOrWhiteSpace(geminiCfg.SelectedModel) ? geminiCfg.SelectedModel.Trim() : "gemini-2.5-flash");
+            : (!string.IsNullOrWhiteSpace(geminiCfg.SelectedModel) ? geminiCfg.SelectedModel.Trim() : ProviderConfig.GetDefaultModel(LlmProviderType.Gemini));
 
         var cleanModel = model.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
             ? model["models/".Length..]
@@ -270,6 +296,7 @@ public sealed class SttService
             var (source, chunks) = PrepareChunksForUpload(audioFilePath, tempDir, maxChunkBytes: 11 * 1024 * 1024, audioConverter, onProgress, ct);
             var checkpoint = await LoadCloudCheckpointAsync(checkpointPath,audioFilePath,source,chunks,"Gemini Audio",baseUrl,cleanModel,settings.SttLanguage,settings.SttInitialPrompt,ct);
             var allSegments = checkpoint.Segments;
+            var eta=new RecognitionEta(chunks,checkpoint.CompletedChunks);
             var fallbackParts = new List<string>();
 
             var langHint = settings.SttLanguage switch
@@ -289,9 +316,7 @@ public sealed class SttService
                 var chunk = chunks[i];
                 var first = allSegments.Count;
                 WavUtils.MaterializeWhisperChunk(source,chunk,ct);
-                onProgress?.Invoke(chunks.Count > 1
-                    ? $"Đang chuyển âm thanh bằng Gemini ({cleanModel}) - phần {i + 1}/{chunks.Count}..."
-                    : $"Đang chuyển âm thanh bằng Google Gemini ({cleanModel})...");
+                onProgress?.Invoke($"Đang chuyển âm thanh bằng Gemini ({cleanModel}) - phần {i + 1}/{chunks.Count}"+eta.At(chunk.StartOffsetSeconds));
 
                 var audioBytes = await File.ReadAllBytesAsync(chunk.FilePath, ct);
                 var b64 = Convert.ToBase64String(audioBytes);
@@ -392,6 +417,7 @@ public sealed class SttService
                         || chunks.Count > 1 && segment.SpeakerInferred;
                 }
                 CompleteCloudChunk(checkpoint,checkpointPath,chunk,chunks.Count,first,i);
+                onProgress?.Invoke($"Đã lưu phần {i + 1}/{chunks.Count}"+eta.At(chunk.StartOffsetSeconds+chunk.DurationSeconds));
             }
 
             ct.ThrowIfCancellationRequested();
@@ -461,11 +487,12 @@ public sealed class SttService
                 onProgress?.Invoke($"Đang nạp model Whisper Offline ({Path.GetFileName(modelPath)})...");
             using var factory = _localRunner == null && checkpoint.CompletedChunks < chunks.Count ? WhisperFactory.FromPath(modelPath) : null;
             int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 8);
+            var eta=new RecognitionEta(chunks,checkpoint.CompletedChunks);
             for (int i = checkpoint.CompletedChunks; i < chunks.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var chunk = chunks[i];
-                onProgress?.Invoke($"Whisper Offline: bắt đầu phần {i + 1}/{chunks.Count}");
+                onProgress?.Invoke($"Whisper Offline: bắt đầu phần {i + 1}/{chunks.Count}"+eta.At(chunk.StartOffsetSeconds));
                 ct.ThrowIfCancellationRequested();
                 WavUtils.MaterializeWhisperChunk(wav16k,chunk,ct);
                 var recognitionPath = WavUtils.PrepareQuietSpeechChunk(chunk.FilePath, Path.Combine(tempDir, $"speech_boost_{i:D3}.wav"), out var quality, ct);
@@ -492,7 +519,7 @@ public sealed class SttService
                         Text = txt,
                         NeedsReview = seg.NeedsReview || WavUtils.HasConstantPcmInterval(chunk.FilePath, start, end, ct) || Regex.IsMatch(txt, @"\[(inaudible|unclear|nghe không rõ)\]", RegexOptions.IgnoreCase)
                     });
-                    onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End)}");
+                    onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {FormatTimestamp(chunk.StartOffsetSeconds + seg.End)}"+eta.At(chunk.StartOffsetSeconds+Math.Clamp(seg.End,0,chunk.DurationSeconds)));
                 }
                 if (_localRunner != null)
                 {
@@ -502,7 +529,7 @@ public sealed class SttService
                         ? await processRunner.RunAsync(request, ct, progress =>
                         {
                             var status = progress.Percent is int percent ? $"{percent}%" : "đang nạp model / chờ tiến độ";
-                            onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {status} · {progress.Elapsed:hh\\:mm\\:ss}");
+                            onProgress?.Invoke($"Whisper Offline: phần {i + 1}/{chunks.Count} · {status} · {progress.Elapsed:hh\\:mm\\:ss}"+eta.At(chunk.StartOffsetSeconds+chunk.DurationSeconds*Math.Clamp(progress.Percent??0,0,99)/100d));
                         })
                         : await _localRunner.RunAsync(request, ct);
                     foreach (var seg in result) AddSegment(seg);
@@ -526,7 +553,7 @@ public sealed class SttService
                 checkpoint.CompletedChunks = i + 1;
                 checkpoint.Languages = detectedLanguages.ToList();
                 checkpoint.Save(checkpointPath);
-                onProgress?.Invoke($"Whisper Offline: đã lưu phần {i + 1}/{chunks.Count}.");
+                onProgress?.Invoke($"Whisper Offline: đã lưu phần {i + 1}/{chunks.Count}"+eta.At(chunk.StartOffsetSeconds+chunk.DurationSeconds));
                 if (recognitionPath != chunk.FilePath)
                 {
                     try { File.Delete(recognitionPath); } catch (IOException) { }
@@ -573,6 +600,7 @@ public sealed class SttService
                 {
                     401=>"API Key không hợp lệ hoặc không đúng nhà cung cấp. Kiểm tra API Key và Base URL.",
                     403=>"API Key chưa được cấp quyền sử dụng model hoặc Speech-to-Text.",
+                    404=>"Model hoặc phiên bản API không khả dụng. Tải danh sách model, chọn model hỗ trợ âm thanh và lưu.",
                     429=>"Hết hạn mức hoặc API đang quá tải. Kiểm tra quota trước khi bấm xử lý lại.",
                     413=>"Đoạn âm thanh vượt giới hạn API.",
                     400=>"Kiểm tra model, định dạng âm thanh và cấu hình API.",

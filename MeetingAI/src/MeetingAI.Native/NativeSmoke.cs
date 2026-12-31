@@ -72,6 +72,16 @@ internal static class NativeSmoke
                 WavUtils.Write16kMonoPcmWav(longer,repeated);
                 Check(SttService.CanUseNativePcmDirectly(longer)&&WavUtils.GetDurationSeconds(longer)>40,"Progress test fixture not native PCM or too short");
                 await progressRunner.RunAsync(new WhisperChunkRequest(model,longer,"en",null,2),CancellationToken.None,p=>progressSamples.Add(p));
+                var cancelledMeeting=await api.ImportNativeAudioAsync(longer);
+                var cancelledAudioHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cancelledMeeting.AudioFilePath!)));
+                await window.SmokeRefresh(cancelledMeeting.Id);
+                var cancelJob=await window.SmokeClickPipeline()??throw new InvalidOperationException("Cancel fixture failed to start");
+                Check(cancelJob.State=="running","Cancel fixture was not running");
+                await Capture(window,Path.Combine(dir,"07-native-running-cancel.png"));
+                Check(await window.SmokeCancelRunningAnalysis(),"Visible Stop analysis button failed to cancel");
+                Check(cancelledAudioHash==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cancelledMeeting.AudioFilePath!))),"Cancellation modified audio");
+                Check(await window.SmokeAwaitAnalysisIdle(),"UI did not recover after cancelling");
+                checks.Add("Real WPF Stop analysis button cancels running Whisper and keeps audio SHA");
             }
             finally {File.Delete(normalized);File.Delete(longer);}
             Check(progressSamples.Count>1&&progressSamples.Any(x=>x.Percent.HasValue),"No real native worker progress callback reached host");

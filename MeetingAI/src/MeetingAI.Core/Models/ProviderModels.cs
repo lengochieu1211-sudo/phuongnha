@@ -78,7 +78,7 @@ public sealed class ProviderConfig
     {
         LlmProviderType.OfflineBuiltIn => "offline-vietnamese-nlp-v1",
         LlmProviderType.OpenAI => "gpt-4o-mini",
-        LlmProviderType.Gemini => "gemini-2.5-flash",
+        LlmProviderType.Gemini => "gemini-3.5-flash-lite",
         LlmProviderType.Claude => "claude-sonnet-4-20250514",
         LlmProviderType.Groq => "llama-3.3-70b-versatile",
         LlmProviderType.DeepSeek => "deepseek-chat",

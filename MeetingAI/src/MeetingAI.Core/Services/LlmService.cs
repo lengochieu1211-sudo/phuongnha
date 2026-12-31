@@ -58,6 +58,15 @@ public sealed class LlmService
             {
                 return (true, "Bộ tóm tắt Nội bộ Offline đã sẵn sàng 100% — không cần API Key hay Internet!", models);
             }
+            if (config.Provider == LlmProviderType.Gemini)
+            {
+                var selected = NormalizeGeminiModel(config.SelectedModel);
+                bool present = models.Any(m => string.Equals(m.Id, selected, StringComparison.OrdinalIgnoreCase));
+                return (models.Count > 0 && (string.IsNullOrEmpty(selected) || present),
+                    $"Gemini: đã tải đủ {models.Count} model hỗ trợ generateContent. " +
+                    (!string.IsNullOrEmpty(selected) && !present ? "Model đang chọn không có trong danh sách. Chọn model khác và lưu." :
+                    "Chưa kiểm tra quyền tạo nội dung hoặc audio của từng model."), models);
+            }
             return (true, $"Kết nối thành công! Đã tải {models.Count} model từ {ProviderConfig.GetDisplayName(config.Provider)}.", models);
         }
         catch (Exception ex)
@@ -431,57 +440,65 @@ public sealed class LlmService
         return list.OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    public static string NormalizeGeminiModel(string model)
+    {
+        model = model.Trim();
+        return model.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? model[7..] : model;
+    }
+
     private async Task<List<ModelInfo>> LoadGeminiModelsAsync(string baseUrl, string apiKey, CancellationToken ct)
     {
         RequireApiKeyIfCloud(LlmProviderType.Gemini, apiKey);
 
-        var url = $"{baseUrl}/models?pageSize=100";
-        var body = await SendWithRetryAsync(() =>
-        {
-            var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey.Trim());
-            return req;
-        }, "Google Gemini", ct);
-
         var list = new List<ModelInfo>();
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array)
+        var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        string? pageToken = null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        for (int page = 0; ; page++)
         {
-            foreach (var item in models.EnumerateArray())
+            if (page >= 100) throw new InvalidOperationException("Danh sách Gemini vượt giới hạn 100 trang; chưa cập nhật cache.");
+            var url = $"{baseUrl}/models?pageSize=100" +
+                (pageToken == null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken));
+            var body = await SendWithRetryAsync(() =>
             {
-                bool supportsGenerate = false;
-                if (item.TryGetProperty("supportedGenerationMethods", out var methods) && methods.ValueKind == JsonValueKind.Array)
+                var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey.Trim());
+                return req;
+            }, "Google Gemini", deadline.Token);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Danh sách Gemini không hợp lệ; chưa cập nhật cache.");
+            if (root.TryGetProperty("models", out var models))
+            {
+                if (models.ValueKind != JsonValueKind.Array)
+                    throw new InvalidOperationException("Danh sách Gemini không hợp lệ; chưa cập nhật cache.");
+                foreach (var item in models.EnumerateArray())
                 {
-                    foreach (var m in methods.EnumerateArray())
-                    {
-                        if (string.Equals(m.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase))
-                        {
-                            supportsGenerate = true;
-                            break;
-                        }
-                    }
+                    if (item.ValueKind != JsonValueKind.Object ||
+                        !item.TryGetProperty("supportedGenerationMethods", out var methods) ||
+                        methods.ValueKind != JsonValueKind.Array ||
+                        !methods.EnumerateArray().Any(m => m.ValueKind == JsonValueKind.String &&
+                            string.Equals(m.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    if (!item.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String) continue;
+                    var id = NormalizeGeminiModel(n.GetString() ?? "");
+                    if (!Regex.IsMatch(id, @"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,150}$")) continue;
+                    // Do not restrict by model family: Google can introduce new generative models.
+                    var display = item.TryGetProperty("displayName", out var dp) && dp.ValueKind == JsonValueKind.String
+                        ? dp.GetString() : null;
+                    list.Add(new ModelInfo { Id = id, DisplayName = string.IsNullOrWhiteSpace(display) ? id : $"{display} ({id})" });
                 }
-                if (!supportsGenerate) continue;
-
-                var rawName = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
-                if (string.IsNullOrWhiteSpace(rawName)) continue;
-
-                var id = rawName.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
-                    ? rawName["models/".Length..]
-                    : rawName;
-
-                if (!id.Contains("gemini", StringComparison.OrdinalIgnoreCase) &&
-                    !id.Contains("gemma", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var displayName = item.TryGetProperty("displayName", out var dp) && !string.IsNullOrWhiteSpace(dp.GetString())
-                    ? $"{dp.GetString()} ({id})"
-                    : id;
-
-                list.Add(new ModelInfo { Id = id, DisplayName = displayName });
             }
+            if (!root.TryGetProperty("nextPageToken", out var next)) break;
+            if (next.ValueKind != JsonValueKind.String)
+                throw new InvalidOperationException("Gemini trả mã trang không hợp lệ; chưa cập nhật cache.");
+            pageToken = next.GetString();
+            if (string.IsNullOrEmpty(pageToken)) break;
+            if (pageToken.Length > 4096 || !seenTokens.Add(pageToken))
+                throw new InvalidOperationException("Gemini trả mã trang lặp hoặc không hợp lệ; chưa cập nhật cache.");
         }
-
         return SortModelsNicely(list, LlmProviderType.Gemini);
     }
 
@@ -616,9 +633,7 @@ public sealed class LlmService
     {
         RequireApiKeyIfCloud(LlmProviderType.Gemini, apiKey);
 
-        var cleanModel = model.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
-            ? model["models/".Length..]
-            : model;
+        var cleanModel = NormalizeGeminiModel(model);
 
         var systemTexts = messages.Where(m => m.Role == "system").Select(m => m.Content).ToList();
         var normalizedTurns = NormalizeAlternatingTurns(messages.Where(m => m.Role != "system"));
@@ -906,7 +921,7 @@ public sealed class LlmService
         }
         if (provider == LlmProviderType.Gemini)
         {
-            if (l.Contains("gemini-3")) return 0;
+            if (l.StartsWith("gemini-4") || l.StartsWith("gemini-3") || l.StartsWith("gemini-helium")) return 0;
             if (l.Contains("gemini-2.5-pro")) return 1;
             if (l.Contains("gemini-2.5-flash")) return 2;
             if (l.Contains("gemini-2.0-flash")) return 3;
@@ -923,6 +938,9 @@ public sealed class LlmService
             throw new HttpRequestException($"[{providerName}] HTTP 401: API Key không hợp lệ, hết hạn hoặc không đúng nhà cung cấp. Kiểm tra API Key và Base URL trong Cài đặt rồi thử lại.", null, resp.StatusCode);
         if (resp.StatusCode == HttpStatusCode.Forbidden)
             throw new HttpRequestException($"[{providerName}] HTTP 403: API Key chưa được cấp quyền sử dụng model hoặc dịch vụ. Kiểm tra quyền truy cập.", null, resp.StatusCode);
+
+        if (providerName == "Google Gemini" && resp.StatusCode == HttpStatusCode.NotFound)
+            throw new HttpRequestException("[Google Gemini] HTTP 404: model hoặc phiên bản API không khả dụng với dự án/API Key. Tải lại danh sách model, chọn model khác được cấp quyền và lưu; không tự đổi model.", null, resp.StatusCode);
 
         string detail = body;
         try

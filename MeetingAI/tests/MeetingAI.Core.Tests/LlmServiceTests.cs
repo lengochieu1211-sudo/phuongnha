@@ -122,6 +122,72 @@ public sealed class LlmServiceTests
     }
 
     [Fact]
+    public async Task GeminiCatalog_LoadsEveryPageDeduplicatesAndDoesNotGuessFamily()
+    {
+        int page = 0;
+        var handler = new MockHttpHandler(req =>
+        {
+            Assert.Equal("fixture",req.Headers.GetValues("x-goog-api-key").Single());
+            Assert.Equal("/v1beta/models",req.RequestUri!.AbsolutePath);
+            Assert.Contains("pageSize=100",req.RequestUri.Query);
+            string body = page++ switch
+            {
+                0 => """{"models":[{"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"a+b &/"}""",
+                1 => """{"models":[],"nextPageToken":"next"}""",
+                2 => """{"models":[{"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-4-neon","supportedGenerationMethods":["generateContent"]},{"name":"models/new-family","supportedGenerationMethods":["generateContent"]}]}""",
+                _ => throw new Exception("unexpected page")
+            };
+            if(page==2)Assert.Contains("pageToken=a%2Bb%20%26%2F",req.RequestUri.Query);
+            if(page==3)Assert.Contains("pageToken=next",req.RequestUri.Query);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(body)});
+        });
+        var models=await new LlmService(new HttpClient(handler)).LoadModelsAsync(new(){Provider=LlmProviderType.Gemini,ApiKey="fixture"});
+        Assert.Equal(3,page);Assert.Equal(3,models.Count);
+        Assert.Contains(models,m=>m.Id=="gemini-4-neon");Assert.Contains(models,m=>m.Id=="new-family");
+        Assert.DoesNotContain(models,m=>m.Id=="embed");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GeminiCatalog_FailedLaterPageDoesNotReturnPartialList(bool cycle)
+    {
+        int page=0;
+        var handler=new MockHttpHandler(_=>Task.FromResult(page++==0||cycle
+            ? new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"models":[{"name":"models/gemini-test","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"repeat"}""")}
+            : new HttpResponseMessage(HttpStatusCode.NotFound){Content=new StringContent("fixture-secret")}));
+        var error=await Record.ExceptionAsync(()=>new LlmService(new HttpClient(handler)).LoadModelsAsync(new(){Provider=LlmProviderType.Gemini,ApiKey="fixture-secret"}));
+        Assert.NotNull(error);Assert.DoesNotContain("fixture-secret",error!.Message);
+        Assert.Equal(2,page);
+    }
+
+    [Fact]
+    public async Task GeminiConnection_DoesNotClaimSelectedMissingModelWorks()
+    {
+        var handler=new MockHttpHandler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {Content=new StringContent("""{"models":[{"name":"models/gemini-4-neon","supportedGenerationMethods":["generateContent"]}]}""")}));
+        var cfg=new ProviderConfig{Provider=LlmProviderType.Gemini,ApiKey="fixture",SelectedModel="models/gemini-old"};
+        var svc=new LlmService(new HttpClient(handler));
+        var result=await svc.TestConnectionAsync(cfg);
+        Assert.False(result.Ok);Assert.Single(result.Models);Assert.Contains("không có",result.Message);
+        Assert.Equal("models/gemini-old",cfg.SelectedModel);
+        cfg.SelectedModel="models/gemini-4-neon";
+        result=await svc.TestConnectionAsync(cfg);
+        Assert.True(result.Ok);Assert.Contains("Chưa kiểm tra quyền",result.Message);
+    }
+
+    [Fact]
+    public async Task GeminiText404_IsActionableAndDoesNotEchoProviderBody()
+    {
+        var handler=new MockHttpHandler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound){Content=new StringContent("fixture-secret")}));
+        var cfg=new ProviderConfig{Provider=LlmProviderType.Gemini,ApiKey="fixture-secret",SelectedModel="models/gemini-old"};
+        var error=await Assert.ThrowsAsync<HttpRequestException>(()=>new LlmService(new HttpClient(handler)).SendChatAsync(cfg,new[]{("user","test")}));
+        Assert.Contains("HTTP 404",error.Message);Assert.Contains("Tải lại danh sách",error.Message);
+        Assert.DoesNotContain("fixture-secret",error.Message);Assert.Single(handler.Requests);
+        Assert.Equal("/v1beta/models/gemini-old:generateContent",handler.Requests[0].RequestUri!.AbsolutePath);
+    }
+
+    [Fact]
     public async Task LoadModels_Claude_UsesAnthropicHeaders()
     {
         var handler = new MockHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

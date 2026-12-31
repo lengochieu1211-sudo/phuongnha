@@ -15,7 +15,7 @@ internal sealed class SettingsPanel : UserControl
     readonly AppSettings _draft;
     readonly Window _owner; readonly Action _saved; readonly Action _close;
     bool _dirty;
-    readonly ComboBox _provider=new(),_stt=new(),_language=new(),_modelCatalog=new(),_loadedModels=new(),_template=new(),_summaryLanguage=new();
+    readonly ComboBox _provider=new(),_stt=new(),_language=new(),_modelCatalog=new(),_loadedModels=new(),_geminiSttModels=new(),_template=new(),_summaryLanguage=new();
     readonly Slider _temperature=new(){Minimum=0,Maximum=1,TickFrequency=.05,IsSnapToTickEnabled=true};
     readonly TextBox _url=new(),_model=new(),_sttModel=new(),_customUrl=new(),_prompt=new(),_modelPath=new(){IsReadOnly=true},_systemGain=new(),_micGain=new(),_summaryPrompt=new();
     readonly PasswordBox _key=new(),_customKey=new();
@@ -30,7 +30,7 @@ internal sealed class SettingsPanel : UserControl
     LlmProviderType _current; bool _ready,_busy;
     string? _pendingDownloadId;
     private TabControl? _tabs;
-    private readonly StackPanel _providerFields=new(),_offlineInfo=new(),_apiSpeech=new(),_customSpeech=new(),_localSpeech=new();
+    private readonly StackPanel _providerFields=new(),_offlineInfo=new(),_apiSpeech=new(),_geminiSpeech=new(),_customSpeech=new(),_localSpeech=new();
     private readonly Dictionary<LlmProviderType,RadioButton> _providerCards=new();
     private sealed record ProviderChoice(LlmProviderType Id,string Name);
     private sealed record SpeechChoice(SttProviderType Id,string Name);
@@ -76,8 +76,8 @@ internal sealed class SettingsPanel : UserControl
         var keyRow=new DockPanel();_keyToggle.Margin=new Thickness(6,0,0,0);_keyToggle.Click+=(_,_)=>ToggleKey();
         DockPanel.SetDock(_keyToggle,Dock.Right);keyRow.Children.Add(_keyToggle);
         var keyFields=new Grid();_key.MinHeight=32;_keyReveal.MinHeight=32;keyFields.Children.Add(_key);keyFields.Children.Add(_keyReveal);keyRow.Children.Add(keyFields);_providerFields.Children.Add(keyRow);
-        _loadedModels.DisplayMemberPath="Id";_loadedModels.SelectedValuePath="Id";_loadedModels.SelectionChanged+=(_,_)=>{if(!_loadingProvider&&_loadedModels.SelectedValue is string id)_model.Text=id;};
-        Row(_providerFields,"Danh sách Model đã tải từ API",_loadedModels);Row(_providerFields,"Hoặc nhập trực tiếp tên Model",_model);
+        _loadedModels.MaxDropDownHeight=340;_loadedModels.IsTextSearchEnabled=true;_loadedModels.DisplayMemberPath="Id";_loadedModels.SelectedValuePath="Id";_loadedModels.SelectionChanged+=(_,_)=>{if(!_loadingProvider&&_loadedModels.SelectedValue is string id)_model.Text=id;};
+        Row(_providerFields,"Model từ API",_loadedModels);Row(_providerFields,"Model đang chọn (có thể nhập trực tiếp)",_model);
         _providerFields.Children.Add(Buttons(Button("Kiểm tra kết nối",async()=>await Test(false)),Button("Tải danh sách model",async()=>await Test(true))));
         ai.Children.Add(_providerFields);
         tabs.Items.Add(Tab("AI tóm tắt",ai));
@@ -86,6 +86,13 @@ internal sealed class SettingsPanel : UserControl
         _stt.DisplayMemberPath="Name";_stt.SelectedValuePath="Id";_stt.SelectedValue=_draft.ActiveSttProvider;Row(stt,"STT mặc định",_stt);
         _language.ItemsSource=MainWindow.Languages;_language.DisplayMemberPath="Name";_language.SelectedValuePath="Id";_language.SelectedValue=_draft.SttLanguage;Row(stt,"Ngôn ngữ",_language);
         _sttModel.Text=_draft.SttModel;Row(_apiSpeech,"Model STT API",_sttModel);stt.Children.Add(_apiSpeech);
+        _geminiSttModels.MaxDropDownHeight=340;_geminiSttModels.IsTextSearchEnabled=true;
+        _geminiSttModels.DisplayMemberPath="Id";_geminiSttModels.SelectedValuePath="Id";
+        _geminiSttModels.SelectionChanged+=(_,_)=>{if(!_loadingProvider&&_geminiSttModels.SelectedValue is string mid)_sttModel.Text=mid;};
+        Row(_geminiSpeech,"Model Gemini Audio từ API",_geminiSttModels);
+        _geminiSpeech.Children.Add(Button("Tải danh sách model Gemini",LoadGeminiSpeech));
+        _geminiSpeech.Children.Add(new TextBlock{Text="Dùng API Key Gemini ở tab AI tóm tắt. Chọn model có hỗ trợ âm thanh.",TextWrapping=TextWrapping.Wrap});
+        stt.Children.Add(_geminiSpeech);
         _customUrl.Text=_draft.CustomSttBaseUrl;_customKey.Password=_draft.CustomSttApiKey;Row(_customSpeech,"Custom STT URL",_customUrl);Row(_customSpeech,"Custom STT key",_customKey);stt.Children.Add(_customSpeech);
         _prompt.Text=_draft.SttInitialPrompt;_prompt.AcceptsReturn=true;_prompt.MinHeight=65;Row(stt,"Từ vựng chuyên ngành",_prompt);
         stt.Children.Add(Button("Thêm từ vựng xây dựng",()=>{AddGlossary();return Task.CompletedTask;}));
@@ -121,7 +128,11 @@ internal sealed class SettingsPanel : UserControl
         ApplyTheme();
         foreach(var field in new[]{_url,_model,_sttModel,_customUrl,_prompt,_modelPath,_systemGain,_micGain,_summaryPrompt,_keyReveal})
             field.TextChanged+=(_,_)=>MarkDirty();
-        _key.PasswordChanged+=(_,_)=>MarkDirty();_customKey.PasswordChanged+=(_,_)=>MarkDirty();
+        _key.PasswordChanged+=(_,_)=>MarkDirty();
+        _url.TextChanged+=(_,_)=>InvalidateProviderCatalog();
+        _key.PasswordChanged+=(_,_)=>InvalidateProviderCatalog();
+        _keyReveal.TextChanged+=(_,_)=>InvalidateProviderCatalog();
+        _customKey.PasswordChanged+=(_,_)=>MarkDirty();
         foreach(var field in new[]{_provider,_stt,_language,_template,_summaryLanguage})field.SelectionChanged+=(_,_)=>MarkDirty();
         _temperature.ValueChanged+=(_,_)=>MarkDirty();
         foreach(var field in new[]{_assistant,_alerts,_voice,_tray}){field.Checked+=(_,_)=>MarkDirty();field.Unchecked+=(_,_)=>MarkDirty();}
@@ -140,21 +151,52 @@ internal sealed class SettingsPanel : UserControl
         else{_keyReveal.Text=_key.Password;_key.Visibility=Visibility.Collapsed;_keyReveal.Visibility=Visibility.Visible;_keyToggle.Content="Ẩn";_keyVisible=true;}
         }finally{_loadingProvider=false;_dirty=wasDirty||changed;}
     }
-    void UpdateSpeechPanel(){var v=_stt.SelectedValue is SttProviderType p?p:SttProviderType.LocalWhisper;_localSpeech.Visibility=v==SttProviderType.LocalWhisper?Visibility.Visible:Visibility.Collapsed;_apiSpeech.Visibility=v==SttProviderType.LocalWhisper?Visibility.Collapsed:Visibility.Visible;_customSpeech.Visibility=v==SttProviderType.CustomOpenAIWhisper?Visibility.Visible:Visibility.Collapsed;}
+    void UpdateSpeechPanel(){var v=_stt.SelectedValue is SttProviderType p?p:SttProviderType.LocalWhisper;_localSpeech.Visibility=v==SttProviderType.LocalWhisper?Visibility.Visible:Visibility.Collapsed;_apiSpeech.Visibility=v==SttProviderType.LocalWhisper?Visibility.Collapsed:Visibility.Visible;_customSpeech.Visibility=v==SttProviderType.CustomOpenAIWhisper?Visibility.Visible:Visibility.Collapsed;_geminiSpeech.Visibility=v==SttProviderType.GeminiAudio?Visibility.Visible:Visibility.Collapsed;if(v==SttProviderType.GeminiAudio)RefreshGeminiSpeech();}
     void StoreProvider(){var c=_draft.GetProviderConfig(_current);c.BaseUrl=_url.Text.Trim();c.ApiKey=_keyVisible?_keyReveal.Text:_key.Password;c.SelectedModel=_model.Text.Trim();}
+    private void RefreshGeminiSpeech()
+    {
+        bool previous=_loadingProvider;_loadingProvider=true;
+        try
+        {
+            var cfg=_draft.GetProviderConfig(LlmProviderType.Gemini);
+            _geminiSttModels.ItemsSource=cfg.CachedModels.Where(m=>m.Id.StartsWith("gemini-",StringComparison.OrdinalIgnoreCase)&&
+                !m.Id.Contains("-tts",StringComparison.OrdinalIgnoreCase)&&!m.Id.Contains("-image",StringComparison.OrdinalIgnoreCase)&&
+                !m.Id.Contains("-live",StringComparison.OrdinalIgnoreCase)).ToList();
+            _geminiSttModels.SelectedValue=LlmService.NormalizeGeminiModel(_sttModel.Text);
+        }finally{_loadingProvider=previous;}
+    }
+    private async Task LoadGeminiSpeech()
+    {
+        if(_current==LlmProviderType.Gemini)StoreProvider();
+        var c=_draft.GetProviderConfig(LlmProviderType.Gemini);
+        if(MessageBox.Show(_owner,"Tải danh sách bằng API Key Gemini? Không gửi âm thanh.","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        var cfg=new ProviderConfig{Provider=LlmProviderType.Gemini,ApiKey=c.ApiKey,BaseUrl=c.BaseUrl,SelectedModel=c.SelectedModel};
+        _status.Text="Đang tải các trang model Gemini...";
+        var models=await Task.Run(()=>new LlmService().LoadModelsAsync(cfg));
+        if(_current==LlmProviderType.Gemini&&(_url.Text.Trim()!=cfg.BaseUrl||(_keyVisible?_keyReveal.Text:_key.Password)!=cfg.ApiKey))
+        {_status.Text="API Key hoặc URL đã thay đổi. Tải lại danh sách.";return;}
+        c.CachedModels=models;_dirty=true;RefreshGeminiSpeech();
+        if(_current==LlmProviderType.Gemini){_loadingProvider=true;try{_loadedModels.ItemsSource=models;_loadedModels.SelectedValue=LlmService.NormalizeGeminiModel(_model.Text);}finally{_loadingProvider=false;}}
+        _status.Text=$"Đã tải {models.Count} model generateContent. Chọn model hỗ trợ audio và bấm Lưu.";
+    }
     async Task Test(bool load)
     {
         StoreProvider();var c=_draft.GetProviderConfig(_current);var selected=_current;
-        if(MessageBox.Show(_owner,"Kết nối đến nhà cung cấp đã chọn để "+(load?"tải model":"kiểm tra")+"?","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        // Test without saving secrets or changing the active provider until explicit Save.
+        if(MessageBox.Show(_owner,"Kết nối đến nhà cung cấp đã chọn để "+(load?"tải model":"kiểm tra")+"? Không gửi nội dung cuộc họp.","Xác nhận",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         var cfg=new ProviderConfig{Provider=selected,ApiKey=c.ApiKey,BaseUrl=c.BaseUrl,SelectedModel=c.SelectedModel};
         var llm=new LlmService();
+        _status.Text="Đang tải danh sách model từ API...";
         if(load)
         {
             var models=await Task.Run(()=>llm.LoadModelsAsync(cfg,CancellationToken.None));
-            c.CachedModels=models;
-            if(_current==selected){_loadingProvider=true;try{_loadedModels.ItemsSource=models;_loadedModels.SelectedValue=c.SelectedModel;}finally{_loadingProvider=false;}}
-            _status.Text=$"Đã tải {models.Count} model. Chọn Lưu để áp dụng.";
+            if(_url.Text.Trim()!=cfg.BaseUrl||(_keyVisible?_keyReveal.Text:_key.Password)!=cfg.ApiKey)
+            {_status.Text="API Key hoặc URL đã thay đổi. Tải lại danh sách.";return;}
+            c.CachedModels=models;_dirty=true;
+            string currentModel=selected==LlmProviderType.Gemini?LlmService.NormalizeGeminiModel(_model.Text):_model.Text.Trim();
+            if(_current==selected){_loadingProvider=true;try{_loadedModels.ItemsSource=models;_loadedModels.SelectedValue=currentModel;}finally{_loadingProvider=false;}}
+            if(selected==LlmProviderType.Gemini)RefreshGeminiSpeech();
+            bool found=models.Any(m=>string.Equals(m.Id,currentModel,StringComparison.OrdinalIgnoreCase));
+            _status.Text=$"Đã tải {models.Count} model. "+(found?"Chọn Lưu để áp dụng.":"Model đang chọn không có trong danh sách; chọn model khác rồi Lưu.");
         }else{var r=await Task.Run(()=>llm.TestConnectionAsync(cfg,CancellationToken.None));_status.Text=r.Item2;}
     }
     void ApplyTheme()
@@ -267,6 +309,15 @@ internal sealed class SettingsPanel : UserControl
         });
         _dirty=false;_status.Text="Đã lưu cài đặt.";_saved();
     }
+    private void InvalidateProviderCatalog()
+    {
+        if(!_ready||_loadingProvider)return;
+        var cfg=_draft.GetProviderConfig(_current);
+        if(_url.Text.Trim()==cfg.BaseUrl&&(_keyVisible?_keyReveal.Text:_key.Password)==cfg.ApiKey)return;
+        cfg.CachedModels=new();_loadingProvider=true;
+        try{_loadedModels.ItemsSource=cfg.CachedModels;if(_current==LlmProviderType.Gemini)_geminiSttModels.ItemsSource=null;}
+        finally{_loadingProvider=false;}
+    }
     private void MarkDirty(){if(_ready&&!_loadingProvider)_dirty=true;}
     internal bool CanLeave(){if(_busy){_status.Text="Đang xử lý cài đặt. Chờ hoàn tất.";return false;}return !_dirty||MessageBox.Show(_owner,"Bỏ các thay đổi cài đặt chưa lưu?","Cài đặt",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;}
     internal void Release(){_timer.Stop();_loadingProvider=true;_keyReveal.Clear();_key.Password="";_customKey.Password="";_loadingProvider=false;}
@@ -288,7 +339,10 @@ internal sealed class SettingsPanel : UserControl
         _stt.SelectedValue=SttProviderType.CustomOpenAIWhisper;
         bool custom=_localSpeech.Visibility==Visibility.Collapsed&&_apiSpeech.Visibility==Visibility.Visible&&_customSpeech.Visibility==Visibility.Visible;
         _stt.SelectedValue=SttProviderType.LocalWhisper;
-        return local&&custom;
+        _stt.SelectedValue=SttProviderType.GeminiAudio;
+        bool gemini=_geminiSpeech.Visibility==Visibility.Visible&&_apiSpeech.Visibility==Visibility.Visible&&_customSpeech.Visibility==Visibility.Collapsed;
+        _stt.SelectedValue=SttProviderType.LocalWhisper;
+        return local&&custom&&gemini&&_geminiSpeech.Visibility==Visibility.Collapsed;
     }
     internal void SmokeDesktopSettings(){_voice.IsChecked=false;_tray.IsChecked=false;}
     internal void SmokeSummarySettings(){_summaryLanguage.SelectedValue="en";_temperature.Value=.35;AddGlossary();}

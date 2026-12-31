@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     private bool _ready, _busy, _polling, _loadingHistory, _closingApproved, _closeInProgress;
     private MeetingRecord? _selected;
     private JobStatus? _job;
+    private string? _cancelRequestedJobId;
     private RecordingStatusSnapshot _recording = new();
     private DateTime? _audioCheckEnd;
     private sealed record Choice<T>(T Id, string Name);
@@ -291,10 +292,16 @@ public partial class MainWindow : Window
                 if(j==null){_job=null;UpdateControls();return;}
                 if (_selected?.Id!=id) return;
                 _job=j; JobState.Text=j.Message;
-                if(j.State=="running")StatusText.Text=$"Đã chờ {TimeSpan.FromSeconds(Math.Max(0,(DateTimeOffset.UtcNow-j.StartedAtUtc).TotalSeconds)):hh\\:mm\\:ss} · {j.Message}";
+                if(j.State=="running")
+                {
+                    JobState.Text=$"Đã chạy {TimeSpan.FromSeconds(Math.Max(0,(DateTimeOffset.UtcNow-j.StartedAtUtc).TotalSeconds)):hh\\:mm\\:ss} · {j.Message}";
+                    StatusText.Text=JobState.Text;
+                }
                 if(j.State!="running" && !HasEdits)
                 {
-                    await RefreshHistoryAsync(id); StatusText.Text=j.State=="completed"?"Đã xử lý xong":j.Error??j.Message;
+                    _cancelRequestedJobId=null;
+                    await RefreshHistoryAsync(id);UpdateProviderBadges(); StatusText.Text=j.State=="completed"?"Đã xử lý xong":j.Error??j.Message;
+                    if(j.State=="cancelled")JobState.Text=j.Message;
                 }
                 UpdateControls();
             }
@@ -351,6 +358,8 @@ public partial class MainWindow : Window
         JobActivity.Visibility=processing?Visibility.Visible:Visibility.Collapsed;
         TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         GeminiDirectButton.IsEnabled=hasAudio&&!capture&&available;
+        SpeechProvider.IsEnabled=LanguagePicker.IsEnabled=SummaryProvider.IsEnabled=TemplatePicker.IsEnabled=available&&!capture;
+        QuickModel.IsEnabled=available&&!capture&&SummaryProvider.SelectedValue is LlmProviderType pr&&pr!=LlmProviderType.OfflineBuiltIn;
         SummarizeButton.IsEnabled=hasMeeting&&!capture&&available&&!string.IsNullOrWhiteSpace(TranscriptText.Text);
         RenameButton.IsEnabled=DeleteButton.IsEnabled=SaveButton.IsEnabled=SaveTranscript.IsEnabled=SaveNotes.IsEnabled=ReviewSpeaker.IsEnabled=EditTranscript.IsEnabled=hasMeeting&&available&&!capture;MeetingTitle.IsReadOnly=!hasMeeting||!available||capture;
         PlayButton.IsEnabled=PauseAudioButton.IsEnabled=StopAudioButton.IsEnabled=hasAudio&&!capture&&available;
@@ -365,7 +374,10 @@ public partial class MainWindow : Window
         PauseButton.IsEnabled=_recording.IsRecording&&!_recording.HasRecordingFault&&!_busy&&!_closeInProgress;
         PauseButton.Content=_recording.IsPaused?"Tiếp tục":"Tạm dừng";
         Mode.IsEnabled=ModeChoices.IsEnabled=OutputDevice.IsEnabled=InputDevice.IsEnabled=!capture&&!_busy;
-        CancelButton.IsEnabled=_job?.State=="running"&&!_busy;CancelButton.Visibility=_job?.State=="running"?Visibility.Visible:Visibility.Collapsed;
+        bool canCancel=_job!=null&&(_job.State=="running"||_command.GetNativeJobStatus(_job.JobId)?.State=="running");
+        bool stopping=canCancel&&_cancelRequestedJobId==_job?.JobId;
+        CancelButton.IsEnabled=canCancel&&!stopping&&!_closeInProgress;CancelButton.Visibility=canCancel?Visibility.Visible:Visibility.Collapsed;
+        CancelButton.Content=stopping?"Đang dừng…":"■ Dừng phân tích";
         TranscriptText.IsReadOnly=!available||capture||EditTranscript.IsChecked!=true;SummaryText.IsReadOnly=NotesText.IsReadOnly=!available||capture;
     }
     private async Task StartCore(bool check)
@@ -480,13 +492,28 @@ public partial class MainWindow : Window
         var size=new FileInfo(_selected.AudioFilePath!).Length/1024d/1024d;
         if(MessageBox.Show(this,$"Gửi bản ghi {size:F1} MB tới Google Gemini ({cfg.SelectedModel}) để lập biên bản trực tiếp? Không chạy Whisper, không tạo bản gỡ băng đầy đủ; có thể tính phí API. File lớn được tải lên Files API và yêu cầu xóa sau xử lý; nếu xóa không thành công, Google có thể giữ file đến 48 giờ. Tiếp tục?","Xác nhận Gemini nhanh",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/gemini-direct",new{provider=LlmProviderType.Gemini,model=cfg.SelectedModel,audioConsent=true,templateId=TemplatePicker.SelectedValue as string});
+        ProcessingPlan.Text=$"Gemini nhanh · {cfg.SelectedModel} · Gửi audio đã xác nhận · Không chạy Whisper";ProcessingPlan.ToolTip=ProcessingPlan.Text;
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
     }
     private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));
     private async void OfflinePipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob(string.IsNullOrWhiteSpace(TranscriptText.Text)?"pipeline":"summarize",true));
     private async void Transcribe(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("transcribe"));
     private async void Summarize(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("summarize"));
-    private async void CancelJob(object sender,RoutedEventArgs e)=>await Run(async()=>{if(_job!=null)await Cmd("POST",$"/api/jobs/{_job.JobId}/cancel");});
+    private async void CancelJob(object sender,RoutedEventArgs e)
+    {
+        var job=_job;
+        if(job==null||_cancelRequestedJobId==job.JobId)return;
+        _cancelRequestedJobId=job.JobId;UpdateControls();
+        try
+        {
+            var result=await Cmd("POST",$"/api/jobs/{job.JobId}/cancel");
+            if(result.GetProperty("ok").GetBoolean())
+            {StatusText.Text="Đang dừng phân tích… Bản ghi và phần đã lưu được giữ.";JobState.Text=StatusText.Text;}
+            else{_cancelRequestedJobId=null;StatusText.Text="Tác vụ đã kết thúc.";}
+        }
+        catch(Exception ex){_cancelRequestedJobId=null;AppLogger.Error("Native cancellation failed",ex);StatusText.Text="Chưa dừng được tác vụ. Thử lại.";}
+        finally{UpdateControls();}
+    }
     private async void SaveEdits(object sender,RoutedEventArgs e)=>await SaveEditsCore();
     private Task SaveEditsCore()=>Run(async()=>
     {
@@ -715,6 +742,21 @@ public partial class MainWindow : Window
         while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
         if(_busy)throw new TimeoutException("Analysis button did not return.");
         return _job;
+    }
+    internal async Task<bool> SmokeCancelRunningAnalysis()
+    {
+        if(!CancelButton.IsVisible||!CancelButton.IsEnabled||CancelButton.ActualWidth<100||_job?.State!="running")return false;
+        var id=_job.JobId;
+        CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var deadline=DateTime.UtcNow.AddSeconds(25);
+        while(DateTime.UtcNow<deadline)
+        {
+            var state=_command.GetNativeJobStatus(id);
+            if(state?.State=="cancelled")return true;
+            if(state!=null&&state.State!="running")return false;
+            await Task.Delay(100);
+        }
+        return false;
     }
     internal async Task<bool> SmokeGeminiDirectMissingKey()
     {
