@@ -572,6 +572,8 @@ var jLangEnOnViApp = new AppSettings { Language = "vi", JarvisVoiceLanguage = "e
 var jLangAutoEn = new AppSettings { Language = "en", JarvisVoiceLanguage = "auto" };
 var jLangAutoVi = new AppSettings { Language = "vi", JarvisVoiceLanguage = "auto" };
 var jRespViOnEn = jarvis.BuildStartupGreeting(coolSnap, jLangViOnEnApp);
+var partialThermal = jarvis.ProcessQuery("Nhiệt độ máy", new HardwareSnapshot { Cpu=new CpuInfo { PackageTempC=58 } }, jSettingsVi, Array.Empty<ReminderItem>());
+Assert(partialThermal.Text.Contains("Chưa đủ dữ liệu") && partialThermal.Text.Contains("Quạt: chưa đọc được RPM") && !partialThermal.Text.Contains("toàn máy đang mát"), "Missing hardware readings cannot certify overall thermal health");
 var jMixedQuery = jarvis.ProcessQuery("Kiểm tra nhiệt độ CPU, quạt tản nhiệt\r\nTiếng Việt có dấu: Ắ Ề Ỹ Đ", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
 Assert(jMixedQuery.DirectAction == JarvisActionType.None && jMixedQuery.Text.Contains("93"), "Vietnamese text in thermal question does not switch language");
 var jAdminQuestion = jarvis.ProcessQuery("CPU nhiệt độ không đọc, có cần quyền admin không?", coolSnap, jSettingsVi, Array.Empty<ReminderItem>());

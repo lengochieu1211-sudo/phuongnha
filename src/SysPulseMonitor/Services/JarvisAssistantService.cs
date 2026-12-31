@@ -754,6 +754,14 @@ public sealed class JarvisAssistantService
             sb.AppendLine($"• {d.MediaType} ({d.Name}): {FormattingHelper.FormatTemp(d.TempC, f)}");
         if (snap.PrimaryFanRpm.HasValue)
             sb.AppendLine($"• {(vi ? "Quạt tản nhiệt" : "Fan Speed")}: {snap.PrimaryFanRpm:0} RPM");
+        else
+            sb.AppendLine(vi ? "• Quạt: chưa đọc được RPM" : "• Fan: RPM unavailable");
+        if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.AcpiThermalZoneTempC.HasValue)
+            sb.AppendLine(vi ? $"• Vùng ACPI (không phải CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}" :
+                $"• ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}");
+        bool incomplete = !snap.Cpu.PackageTempC.HasValue || snap.PrimaryGpu?.CoreTempC == null
+            || snap.Drives.Count == 0 || snap.Drives.Any(d => !d.TempC.HasValue) || !snap.PrimaryFanRpm.HasValue;
+        bool hasThermal = snap.Cpu.PackageTempC.HasValue || snap.PrimaryGpu?.CoreTempC != null || snap.Drives.Any(d => d.TempC.HasValue);
 
         var topCpu = snap.TopProcesses.OrderByDescending(p => p.CpuPercent).FirstOrDefault();
         if (topCpu is { CpuPercent: >= 5f })
@@ -767,20 +775,24 @@ public sealed class JarvisAssistantService
         }
         else
         {
-            sb.AppendLine(vi ? "\n✅ Nhiệt độ toàn máy đang mát mẻ và tối ưu." : "\n✅ All thermal zones are cool and optimal.");
+            sb.AppendLine(incomplete
+                ? (vi ? "\nChưa đủ dữ liệu để đánh giá toàn bộ hệ thống." : "\nInsufficient readings to assess the whole system.")
+                : (vi ? "\nCác nhiệt độ đo được nằm trong ngưỡng đã cài đặt." : "\nReported temperatures are within the configured thresholds."));
+            if (hasThermal && incomplete)
+                sb.AppendLine(vi ? "Chỉ các chỉ số đã đọc được mới có thể đánh giá." : "Only available readings can be assessed.");
         }
 
         string spokenVi = snap.Cpu.PackageTempC.HasValue
             ? $"Nhiệt độ CPU hiện là {Math.Round(snap.Cpu.PackageTempC.Value)} độ C" +
               (snap.PrimaryGpu?.CoreTempC is float g ? $", GPU {Math.Round(g)} độ C." : ".") +
-              (sev >= JarvisSeverity.Warning ? " Nhiệt độ đang hơi cao, bạn nên kiểm tra tản nhiệt." : " Máy đang khá mát.")
-            : "Hiện chưa đọc được cảm biến nhiệt độ CPU. Bạn hãy bấm chạy quyền Admin để mở khóa cảm biến.";
+              (sev >= JarvisSeverity.Warning ? " Nhiệt độ đang hơi cao, bạn nên kiểm tra tản nhiệt."  : incomplete ? " Chưa đủ dữ liệu đánh giá toàn bộ máy." : " Các nhiệt độ đo được trong ngưỡng.")
+            : "Hiện chưa đọc được cảm biến nhiệt độ CPU. Hãy kiểm tra quyền Admin, driver và khả năng phần cứng.";
 
         string spokenEn = snap.Cpu.PackageTempC.HasValue
             ? $"CPU temperature is {Math.Round(FormattingHelper.ToDisplayTemp(snap.Cpu.PackageTempC.Value, f))} degrees" +
               (snap.PrimaryGpu?.CoreTempC is float gEn ? $", GPU at {Math.Round(FormattingHelper.ToDisplayTemp(gEn, f))} degrees." : ".") +
-              (sev >= JarvisSeverity.Warning ? " Thermal levels are elevated, sir." : " Thermals are optimal, sir.")
-            : "CPU thermal sensor is unavailable. Running as Administrator unlocks full hardware telemetry.";
+              (sev >= JarvisSeverity.Warning ? " Thermal levels are elevated, sir."  : incomplete ? " Other readings are incomplete." : " Reported temperatures are within thresholds.")
+            : "CPU thermal sensor is unavailable. Check Administrator access, driver and hardware support.";
 
         var actions = new List<JarvisQuickAction>
         {
