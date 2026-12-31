@@ -975,11 +975,14 @@ public partial class MainWindow : Window
     {
         if(_selected==null||string.IsNullOrWhiteSpace(_selected.SummaryMarkdown))return false;
         var old=_selected;var changed=old.SummaryMarkdown+"\n\nCI draft revision";
-        EditSummary.IsChecked=true;SummaryText.Text=changed;UpdateControls();
-        if(!SaveButton.IsEnabled||!SaveButton.IsVisible)return false;
+        ContentTabs.SelectedIndex=0;await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        EditSummary.IsChecked=true;SummaryText.Text=changed;UpdateControls();UpdateLayout();
+        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        if(!SaveButton.IsEnabled||!SaveButton.IsVisible)
+            throw new InvalidOperationException($"Draft Save button state: enabled={SaveButton.IsEnabled}, visible={SaveButton.IsVisible}, editing={EditSummary.IsChecked}, dirty={HasEdits}, busy={_busy}");
         await SaveEditsCore();
         var result=_repo.GetById(old.Id);
-        bool saved=result?.SummaryMarkdown==changed&&result.SummaryNeedsReview;
+        bool saved=result!=null&&SameText(result.SummaryMarkdown,changed)&&result.SummaryNeedsReview;
         // Synthetic fixture only: restore initial content for the export checks.
         _repo.Update(old.Id,m=>{m.SummaryMarkdown=old.SummaryMarkdown;m.SummaryNeedsReview=old.SummaryNeedsReview;});await RefreshHistoryAsync(old.Id);
         return saved;
