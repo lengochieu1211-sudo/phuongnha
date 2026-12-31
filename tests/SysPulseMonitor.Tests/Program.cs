@@ -456,7 +456,7 @@ var jRespAct2 = jarvis.ProcessQuery("cai phan mem", jSnapHot, jSettingsVi, Array
 var jRespAct3 = jarvis.ProcessQuery("tat tieng", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
 Assert(jRespAct1.DirectAction == JarvisActionType.RunDeadPixelTest
     && jRespAct2.DirectAction == JarvisActionType.OpenTab && jRespAct2.DirectTabIndex == 7
-    && jRespAct3.DirectAction == JarvisActionType.ToggleVoice,
+    && jRespAct3.DirectAction == JarvisActionType.SetVoiceOff,
     "Pulse direct commands map cleanly to DeadPixelTest, App Manager Tab 7, and Mute");
 
 var jRespLunar = jarvis.ProcessQuery("am lich hom nay", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
@@ -614,7 +614,7 @@ Assert(jLangViOnEnApp.UseJarvisVietnamese
     && jRespViOnEn.Text.Contains("Sức khỏe máy", StringComparison.Ordinal)
     && jCmdSwitchVi.DirectAction == JarvisActionType.SetJarvisVietnamese
     && jCmdSwitchEn.DirectAction == JarvisActionType.SetJarvisEnglish
-    && jCmdInstallVoice.DirectAction == JarvisActionType.OpenWindowsSpeechSettings,
+    && jCmdInstallVoice.DirectAction == JarvisActionType.OpenTab && jCmdInstallVoice.DirectTabIndex == 9,
     "Pulse Vietnamese/English/Auto selector and Vietnamese voice NLU commands work independently of app UI language");
 
 // 68. Pulse OneCore Vietnamese TTS (Microsoft An) & visible VI/EN controls in HUD, Orb, and Settings
@@ -811,5 +811,55 @@ Assert(PawnIoInstallPolicy.AfterExit(3010,PawnIoPresence.Missing).Status==PawnIo
     PawnIoInstallPolicy.AfterExit(1223,PawnIoPresence.Missing).Status==PawnIoInstallStatus.Cancelled &&
     PawnIoInstallPolicy.AfterExit(5,PawnIoPresence.Missing).Status==PawnIoInstallStatus.Failed,
     "PawnIO distinguishes restart, cancellation and failure");
+// Pulse intent, idempotent controls and data provenance.
+var noActionQueries = new[] {
+    "taskbar là gì?", "không bật taskbar", "cách tắt cửa sổ nổi", "liquid glass có đẹp không?",
+    "test bàn phím như thế nào?", "mute?", "unmute?", "tôi không muốn tắt tiếng",
+    "phần mềm nào đang chạy nặng?", "có cần cài phần mềm không?", "ghi CSV là gì?",
+    "cách mở quyền cảm biến", "đừng đổi giao diện", "có nên bật tiếng không", "nhiệt độ CPU?" };
+Assert(noActionQueries.All(q=>jarvis.ProcessQuery(q,jSnapHot,jSettingsVi,Array.Empty<ReminderItem>()).DirectAction==JarvisActionType.None),
+    "Questions, explanations and negated requests never invoke a direct action");
+var state=AppSettings.CreateDefault();
+foreach(var (command,action) in new[]{
+    ("tắt tiếng",JarvisActionType.SetVoiceOff),("bật tiếng",JarvisActionType.SetVoiceOn),
+    ("tắt taskbar",JarvisActionType.SetTaskbarOff),("bật taskbar",JarvisActionType.SetTaskbarOn),
+    ("tắt cửa sổ nổi",JarvisActionType.SetFloatingOff),("bật cửa sổ nổi",JarvisActionType.SetFloatingOn)})
+{
+    var routed=jarvis.ProcessQuery(command,jSnapHot,state,Array.Empty<ReminderItem>());
+    Assert(routed.DirectAction==action,"Explicit Pulse command maps to fixed state: "+command);
+    JarvisAssistantService.ApplyStateAction(routed.DirectAction,state);
+    string once=JsonSerializer.Serialize(state);
+    JarvisAssistantService.ApplyStateAction(routed.DirectAction,state);
+    Assert(JsonSerializer.Serialize(state)==once,"Repeated command is idempotent: "+command);
+}
+Assert(jarvis.ProcessQuery("dark mode",coolSnap,jSettingsVi,Array.Empty<ReminderItem>()).DirectAction==JarvisActionType.SetThemeDark &&
+    jarvis.ProcessQuery("light mode",coolSnap,jSettingsVi,Array.Empty<ReminderItem>()).DirectAction==JarvisActionType.SetThemeLight,
+    "Pulse explicit themes are fixed choices rather than cycling");
+Assert(jarvis.ProcessQuery("ghi csv",coolSnap,jSettingsVi,Array.Empty<ReminderItem>()).DirectAction==JarvisActionType.StartCsvLogging &&
+    jarvis.ProcessQuery("dừng csv",coolSnap,jSettingsVi,Array.Empty<ReminderItem>()).DirectAction==JarvisActionType.StopCsvLogging,
+    "Pulse explicit CSV start/stop are separate actions");
+Assert(jarvis.ProcessQuery("lịch rằm",coolSnap,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("LỊCH ÂM") &&
+    jarvis.ProcessQuery("RAM",jSnapHot,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("94.4"),
+    "Rằm/date context is distinguished from RAM memory");
+var absent=new HardwareSnapshot { Cpu=new CpuInfo { PawnIoInstalled=false }, Battery=new BatteryInfo { Present=true }};
+var absentPin=jarvis.ProcessQuery("độ chai pin",absent,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(absentPin.SpokenTextVi.Contains("Chưa đọc được độ chai pin") && !absentPin.SpokenTextVi.Contains("0 phần trăm"),"Unknown battery wear/charge is never spoken as zero");
+var absentPerf=jarvis.ProcessQuery("RAM",absent,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(absentPerf.SpokenTextVi.Contains("Chưa đọc được RAM") && absentPerf.SpokenTextVi.Contains("Chưa đọc được tải CPU"),"Unavailable memory/CPU load spoken as unavailable");
+var driverInfo=jarvis.ProcessQuery("driver PawnIO",absent,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(driverInfo.DirectAction==JarvisActionType.None && driverInfo.Text.Contains("Chưa phát hiện PawnIO"),"Driver query reports detection without installing or elevating");
+var oldReading=new HardwareSnapshot { Timestamp=DateTime.Now.AddMinutes(-5), Cpu=new CpuInfo { PackageTempC=42 }};
+Assert(jarvis.ProcessQuery("nhiệt độ",oldReading,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("chưa có mẫu mới"),"Stale telemetry not reported as live");
+Assert(jarvis.ProcessQuery("làm thơ",jSnapHot,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("theo quy tắc") &&
+    jarvis.ProcessQuery("làm thơ",jSnapHot,jSettingsVi,Array.Empty<ReminderItem>()).DirectAction==JarvisActionType.None,
+    "Unknown topics produce honest local-assistant capability fallback");
+var detectedNoFan=new HardwareSnapshot{ SensorWorkerActive=true, Cpu=new CpuInfo{PawnIoInstalled=true},
+    AllSensors=new List<SensorEntry>{new(){SensorType="Fan",Name="Fan #1",Unit="RPM",Value=null}} };
+var noExposedFan=new HardwareSnapshot{ SensorWorkerActive=true, Cpu=new CpuInfo{PawnIoInstalled=true}};
+var stoppedFan=new HardwareSnapshot{ Fans=new List<FanInfo>{new(){Source="EmbeddedController",Name="Fan #1",Rpm=0}}};
+Assert(detectedNoFan.PrimaryFanRpm==null && detectedNoFan.DescribeFanTelemetry(true).Contains("Thấy 1 cảm biến") &&
+    noExposedFan.DescribeFanTelemetry(true).Contains("chưa công bố RPM") && stoppedFan.PrimaryFanRpm==0 &&
+    stoppedFan.DescribeFanTelemetry(true).Contains("EmbeddedController / Fan #1: 0 RPM"),
+    "Fan status distinguishes exposed-null, no exposed RPM and real zero RPM with owner");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

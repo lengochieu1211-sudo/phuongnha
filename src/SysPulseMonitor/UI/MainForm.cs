@@ -1346,6 +1346,7 @@ internal sealed class MainForm : Form
                 (vi ? "Ảo hóa (VT-x / AMD-V)" : "Virtualization", snap.Cpu.VirtualizationEnabled ? (vi ? "Đã bật" : "Enabled") : (vi ? "Tắt / Không rõ" : "Disabled / Unknown")),
                 (vi ? "Nhiệt độ CPU" : "CPU Temperature", FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)),
                 (vi ? "Nguồn / trạng thái cảm biến" : "Sensor source / status", CpuTemperatureHelp(snap, vi)),
+                (vi ? "Quạt / tốc độ RPM" : "Fan / RPM", snap.DescribeFanTelemetry(vi)),
                 (vi ? "Vùng nhiệt ACPI (không phải CPU)" : "ACPI zone (not CPU)", FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)),
                 (vi ? "Xung nhịp hiện tại / Bus" : "Current Clock / Bus", $"{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}  (Bus: {(snap.Cpu.BusClockMhz.HasValue ? $"{snap.Cpu.BusClockMhz:0.#} MHz" : "--")})"),
                 (vi ? "Công suất tiêu thụ (Package)" : "Package Power", snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--"),

@@ -159,7 +159,7 @@ public sealed class HardwareMonitorService : IDisposable
         lock (_syncLock)
         {
             if (_disposed || _localSuspended) return LatestSnapshot;
-            if (!LatestSnapshot.Cpu.PackageTempC.HasValue && DateTime.UtcNow-_lastPawnIoCheckUtc>TimeSpan.FromSeconds(15))
+            if ((!LatestSnapshot.Cpu.PackageTempC.HasValue || !LatestSnapshot.PrimaryFanRpm.HasValue) && DateTime.UtcNow-_lastPawnIoCheckUtc>TimeSpan.FromSeconds(15))
             {
                 _lastPawnIoCheckUtc=DateTime.UtcNow;
                 try
@@ -321,9 +321,12 @@ public sealed class HardwareMonitorService : IDisposable
             var s = owned.Sensor;
             var owner = owned.Owner;
             string id = s.Identifier.ToString();
-            float? val = s.Value;
-            float? min = s.Min;
-            float? max = s.Max;
+            // A failed property read must not discard unrelated fan/temperature sensors.
+            float? val = null, min = null, max = null;
+            try { val = s.Value; } catch { }
+            try { min = s.Min; } catch { }
+            try { max = s.Max; } catch { }
+            if (val.HasValue && !float.IsFinite(val.Value)) val = null;
 
             if (val.HasValue && !float.IsNaN(val.Value) && !float.IsInfinity(val.Value))
             {
@@ -1313,6 +1316,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine($"  Model:        {snap.Cpu.Name}");
         sb.AppendLine($"  Cores/Threads:{snap.Cpu.PhysicalCores}C / {snap.Cpu.LogicalProcessors}T | Socket: {snap.Cpu.Socket}");
         sb.AppendLine($"  Temp / Load:  {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, settings.UseFahrenheit)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
+        sb.AppendLine($"  Fan telemetry: {snap.DescribeFanTelemetry(false)}");
         sb.AppendLine($"  CPU Temp Source: {snap.Cpu.TemperatureSource} | PawnIO installed: {snap.Cpu.PawnIoInstalled?.ToString() ?? "Unknown"} | ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, settings.UseFahrenheit)}");
         sb.AppendLine($"  Clock / Power:{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--")}");
         sb.AppendLine();

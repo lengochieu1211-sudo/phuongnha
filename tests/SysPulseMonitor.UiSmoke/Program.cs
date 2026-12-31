@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.11 TEST") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.12 TEST") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -244,6 +244,12 @@ internal static class Program
                         Math.Abs(inputBounds.Bottom-micBounds.Bottom)>2 || Math.Abs(micBounds.Bottom-sendBounds.Bottom)>1)
                         throw new Exception($"Misaligned composer: {inputBounds} / {micBounds} / {sendBounds}");
                     Console.WriteLine($"Composer input/mic/send alignment {mode} {width}: PASS");
+                    int chatBeforeVoice=chat.Controls.Count;
+                    input.Text="Bản nháp";
+                    hud.PlaceRecognizedText("tắt taskbar");Application.DoEvents();
+                    if(input.Text != "Bản nháp"+Environment.NewLine+"tắt taskbar"||chat.Controls.Count!=chatBeforeVoice)
+                        throw new Exception("Recognized text did not preserve draft or submitted a command without Send");
+                    Console.WriteLine($"Mic text preview, draft preserved, no auto-submit {mode} {width}: PASS");
                     const string vietnamese="Kiểm tra nhiệt độ CPU, quạt tản nhiệt\r\nTiếng Việt có dấu: Ắ Ề Ỹ Đ";
                     if(!input.Multiline || !input.ShortcutsEnabled) throw new Exception("Native multiline input disabled");
                     input.Focus();input.Clear();input.SelectedText=vietnamese;

@@ -242,5 +242,21 @@ public class HardwareSnapshot
         Drives.Where(d => d.TempC.HasValue).Select(d => d.TempC!.Value).DefaultIfEmpty(float.NaN).Max() is var m && !float.IsNaN(m) ? m : null;
 
     public float? PrimaryFanRpm =>
-        Fans.OrderByDescending(f => f.Rpm).Select(f => (float?)f.Rpm).FirstOrDefault();
+        Fans.Where(f => float.IsFinite(f.Rpm) && f.Rpm >= 0).OrderByDescending(f => f.Rpm).Select(f => (float?)f.Rpm).FirstOrDefault();
+
+    public string DescribeFanTelemetry(bool vi)
+    {
+        var valid = Fans.Where(f => float.IsFinite(f.Rpm) && f.Rpm >= 0).OrderByDescending(f => f.Rpm).ToList();
+        if (valid.Count > 0)
+            return string.Join("; ", valid.Take(4).Select(f => $"{f.Source} / {f.Name}: {f.Rpm:0} RPM")) +
+                (valid.Count > 4 ? (vi ? $" (+{valid.Count-4} quạt)" : $" (+{valid.Count-4} fans)") : "");
+        int exposed = AllSensors.Count(s => string.Equals(s.SensorType, "Fan", StringComparison.OrdinalIgnoreCase));
+        if (exposed > 0)
+            return vi ? $"Thấy {exposed} cảm biến quạt nhưng chưa trả RPM" : $"{exposed} fan sensors exposed, no valid RPM";
+        if (!SensorAccessElevated)
+            return vi ? "Chưa thấy RPM; hãy mở quyền cảm biến" : "No RPM exposed; enable sensor access";
+        if (Cpu.PawnIoInstalled == false)
+            return vi ? "Chưa thấy RPM; thiếu PawnIO, xem mục CPU" : "No RPM exposed; PawnIO missing, see CPU";
+        return vi ? "Nguồn hiện tại chưa công bố RPM; tùy thiết bị" : "Current sensor provider exposes no fan RPM";
+    }
 }

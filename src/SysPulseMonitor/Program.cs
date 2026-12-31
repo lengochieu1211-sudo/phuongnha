@@ -355,6 +355,17 @@ internal sealed class SysPulseAppContext : ApplicationContext
             case JarvisActionType.OpenTab when tabIndex >= 0:
                 _mainForm.OpenTab(tabIndex);
                 break;
+            case JarvisActionType.SetVoiceOn:
+            case JarvisActionType.SetVoiceOff:
+            case JarvisActionType.SetFloatingOn:
+            case JarvisActionType.SetFloatingOff:
+            case JarvisActionType.SetTaskbarOn:
+            case JarvisActionType.SetTaskbarOff:
+                JarvisAssistantService.ApplyStateAction(action, _settings);
+                if (!_settings.JarvisVoiceEnabled) _jarvisVoice.StopSpeaking();
+                SettingsService.SaveAsync(_settings);
+                OnSettingsChanged();
+                break;
             case JarvisActionType.ToggleFloating:
                 _settings.ShowFloatingOverlay = !_settings.ShowFloatingOverlay;
                 SettingsService.Save(_settings);
@@ -365,11 +376,23 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 SettingsService.Save(_settings);
                 OnSettingsChanged();
                 break;
+            case JarvisActionType.StartCsvLogging:
+                if (!_csvLogger.IsLogging) _mainForm.TriggerToggleCsv();
+                break;
+            case JarvisActionType.StopCsvLogging:
+                if (_csvLogger.IsLogging) _mainForm.TriggerToggleCsv();
+                break;
             case JarvisActionType.ToggleCsvLogging:
                 _mainForm.TriggerToggleCsv();
                 break;
             case JarvisActionType.ToggleTheme:
                 _mainForm.TriggerToggleTheme();
+                break;
+            case JarvisActionType.SetThemeDark:
+                _mainForm.SetThemeMode(AppThemeMode.Dark);
+                break;
+            case JarvisActionType.SetThemeLight:
+                _mainForm.SetThemeMode(AppThemeMode.Light);
                 break;
             case JarvisActionType.SetLiquidGlass:
                 _mainForm.SetThemeMode(AppThemeMode.LiquidGlass);

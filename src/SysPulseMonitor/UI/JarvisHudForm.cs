@@ -140,11 +140,24 @@ internal sealed class JarvisHudForm : Form
             if (_isListening) _wavePanel.Invalidate();
         });
         _voice.VoiceError += error => SafeUi(() => { _lblMicStatus.Text = error; });
-        _voice.CommandRecognized += cmd => SafeUi(() =>
+        _voice.CommandRecognized += cmd => SafeUi(() => PlaceRecognizedText(cmd));
+    }
+
+    // Preserve existing draft and require a separate Send action even for exact control commands.
+    internal void PlaceRecognizedText(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return;
+        bool vi = _settings.UseJarvisVietnamese;
+        if (_txtInput.IsComposing)
         {
-            _lblMicStatus.Text = _settings.UseJarvisVietnamese ? $"🎙 Nhận diện: \"{cmd}\"" : $"🎙 Heard: \"{cmd}\"";
-            SubmitUserQuery(cmd);
-        });
+            _lblMicStatus.Text = vi ? "Đang nhập chữ; kết thúc bộ gõ trước khi nói lại." : "Finish text composition before speaking again.";
+            return;
+        }
+        _txtInput.SelectionStart = _txtInput.TextLength;
+        _txtInput.SelectionLength = 0;
+        _txtInput.SelectedText = (_txtInput.TextLength == 0 ? "" : Environment.NewLine) + command.Trim();
+        _txtInput.Focus();
+        _lblMicStatus.Text = vi ? "Đã nhận chữ. Kiểm tra rồi nhấn Gửi." : "Text recognized. Review and press Send.";
     }
 
     private void BuildUi()
@@ -423,11 +436,11 @@ internal sealed class JarvisHudForm : Form
         bool vi = _settings.UseJarvisVietnamese;
         _btnSend.Text = vi ? "Gửi" : "Send";
         _txtInput.PlaceholderText = vi
-            ? "Hỏi Pulse bằng Tiếng Việt (hoặc Win+H để nói)..."
-            : "Ask Pulse (or press Win+H for Voice Typing)...";
+            ? "Hỏi Pulse về máy tính bằng tiếng Việt..."
+            : "Ask Pulse about your computer...";
         _lblMicStatus.Text = vi
-            ? "Enter gửi · Shift+Enter xuống dòng · Win+H nói"
-            : "Enter send · Shift+Enter new line · Win+H speak";
+            ? "Enter gửi · Shift+Enter xuống dòng"
+            : "Enter send · Shift+Enter new line";
         _tips.SetToolTip(_btnLang, vi ? "Đổi ngôn ngữ / Switch language" : "Switch language / Đổi ngôn ngữ");
 
         ApplyThemeOnly();
@@ -683,6 +696,7 @@ internal sealed class JarvisHudForm : Form
 
     private void SubmitCurrentInput()
     {
+        if (_txtInput.IsComposing) return;
         string text = (_txtInput.Text ?? "").Trim();
         if (string.IsNullOrEmpty(text)) return;
         _txtInput.Clear();

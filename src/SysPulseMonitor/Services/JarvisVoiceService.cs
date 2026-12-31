@@ -439,33 +439,29 @@ public sealed class JarvisVoiceService : IDisposable
                 StopSpeaking();
 
                 var installed = SpeechRecognitionEngine.InstalledRecognizers();
-                if (installed.Count == 0)
-                {
+                // A Vietnamese TTS model is not a speech recognizer. Never switch the microphone silently
+                // to a different language, and do not imply Windows cloud typing is offline.
+                var info = installed.FirstOrDefault(r => r.Culture.Name.StartsWith(vi ? "vi" : "en", StringComparison.OrdinalIgnoreCase));
+                if (info == null)
                     return (false, vi
-                        ? "Windows chưa cài gói nhận dạng giọng nói offline. Mẹo: Bấm vào ô nhập rồi nhấn Win + H để nói tiếng Việt cực chuẩn bằng Windows Voice Typing!"
-                        : "No offline Windows Speech Recognizer found. Tip: Click the input box and press Win + H for native Windows Voice Typing.");
-                }
-
-                var info = installed.FirstOrDefault(r => r.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
-                           ?? installed[0];
+                        ? "Chưa có bộ nhận dạng tiếng Việt offline trên Windows. Hãy nhập chữ; giọng đọc Việt cục bộ không phải bộ nhận dạng."
+                        : "No English offline Windows speech recognizer is installed. Use the text input.");
 
                 _recognizer?.Dispose();
                 _recognizer = new SpeechRecognitionEngine(info);
                 _recognizer.SetInputToDefaultAudioDevice();
 
-                var choices = new Choices(
-                    "jarvis", "hello jarvis", "status", "system status", "overview", "report",
-                    "temperature", "temperatures", "check cpu", "cpu", "gpu", "cooling",
-                    "battery", "battery health", "battery wear", "power",
-                    "ram", "memory", "why is pc slow", "top processes",
-                    "disk", "storage", "ssd", "smart",
-                    "specs", "hardware specs", "network", "speed",
-                    "lunar", "lunar calendar", "calendar", "reminders",
-                    "diagnostics", "check pc", "dead pixel test", "keyboard test", "mouse test",
-                    "install apps", "software", "settings",
-                    "toggle floating", "floating overlay", "toggle taskbar", "taskbar",
-                    "dark mode", "light mode", "liquid glass", "liquid glass dark", "glass mode", "switch theme", "switch language", "english", "vietnamese",
-                    "log csv", "export report", "run as admin", "mute", "unmute", "help");
+                var choices = vi ? new Choices(
+                    "tình trạng máy", "nhiệt độ", "quạt", "pin", "độ chai pin", "ram", "ổ cứng",
+                    "cấu hình", "driver", "âm lịch hôm nay", "hướng dẫn", "kiểm tra máy",
+                    "bật taskbar", "tắt taskbar", "bật cửa sổ nổi", "tắt cửa sổ nổi", "bật tiếng", "tắt tiếng")
+                    : new Choices(
+                    "pulse", "status", "system status", "overview", "report", "temperatures", "cpu", "gpu", "cooling",
+                    "battery", "battery health", "battery wear", "power", "ram", "memory", "why is pc slow", "top processes",
+                    "disk", "storage", "ssd", "smart", "specs", "hardware specs", "network", "lunar calendar", "reminders",
+                    "diagnostics", "check pc", "dead pixel test", "keyboard test", "mouse test", "install apps", "settings",
+                    "toggle floating", "toggle taskbar", "dark mode", "light mode", "liquid glass", "liquid glass dark",
+                    "switch theme", "switch language", "english", "vietnamese", "log csv", "export report", "mute", "unmute", "help");
 
                 var gb = new GrammarBuilder { Culture = info.Culture };
                 gb.Append(choices);
@@ -477,11 +473,11 @@ public sealed class JarvisVoiceService : IDisposable
                 _recognizer.AudioLevelUpdated += (_, e) => AudioLevelChanged?.Invoke(e.AudioLevel);
                 _recognizer.SpeechRecognized += (_, e) =>
                 {
-                    if (e.Result != null && e.Result.Confidence >= 0.35f && !string.IsNullOrWhiteSpace(e.Result.Text))
+                    if (e.Result != null && e.Result.Confidence >= 0.50f && !string.IsNullOrWhiteSpace(e.Result.Text))
                     {
                         string text = e.Result.Text.Trim();
-                        StopListening();
-                        CommandRecognized?.Invoke(text);
+                        // Single-utterance completion handles stopping. UI presents text; no command runs here.
+                        if (_isListening) CommandRecognized?.Invoke(text);
                     }
                 };
                 _recognizer.RecognizeCompleted += (_, _) =>
@@ -496,15 +492,15 @@ public sealed class JarvisVoiceService : IDisposable
                 ListeningStateChanged?.Invoke(true);
 
                 return (true, vi
-                    ? "🎙 Đang lắng nghe lệnh giọng nói (VD: \"status\", \"temperature\", \"battery\", \"lunar\", \"diagnostics\", \"install apps\")... Hoặc nhấn Win + H để đọc tiếng Việt tự nhiên!"
-                    : "🎙 Listening for voice command (e.g., \"status\", \"temperature\", \"battery\", \"lunar\", \"diagnostics\", \"install apps\")...");
+                    ? "🎙 Đang nghe tiếng Việt offline; hãy kiểm tra chữ trước khi gửi."
+                    : "🎙 Listening offline in English; review recognized text before sending.");
             }
             catch (Exception ex)
             {
                 StopListeningLocked();
                 return (false, vi
-                    ? $"Không thể mở Micro ({ex.Message}). Mẹo: Nhấn Win + H trong ô nhập để dùng nhận giọng nói tiếng Việt của Windows!"
-                    : $"Could not open microphone ({ex.Message}). Tip: Press Win + H in the input box for Windows Voice Typing.");
+                    ? $"Không thể mở Micro ({ex.Message}). Hãy nhập chữ."
+                    : $"Could not open microphone ({ex.Message}). Use text input.");
             }
         }
     }
