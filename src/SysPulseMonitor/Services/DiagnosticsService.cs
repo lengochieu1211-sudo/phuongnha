@@ -36,6 +36,7 @@ public sealed record SmartDeepDriveInfo(
 public sealed class RamTestResult
 {
     public int TestedMb { get; init; }
+    public long VerifiedBytes { get; init; }
     public double WriteGbPerSec { get; init; }
     public double ReadGbPerSec { get; init; }
     public double CopyGbPerSec { get; init; }
@@ -251,6 +252,7 @@ public static class DiagnosticsService
 
         try
         {
+            if(File.Exists(outputHtmlPath))return(false,"Battery report destination already exists; use a new file.");
             var psi = new ProcessStartInfo("powercfg.exe")
             {
                 UseShellExecute = false,
@@ -273,7 +275,7 @@ public static class DiagnosticsService
 
             string stdout = outTask.Result;
             string stderr = errTask.Result;
-            bool ok = proc.ExitCode == 0 && File.Exists(outputHtmlPath);
+            bool ok = proc.ExitCode == 0 && File.Exists(outputHtmlPath) && new FileInfo(outputHtmlPath).Length>0;
             return (ok, ok ? outputHtmlPath : (string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim()));
         }
         catch (Exception ex)
@@ -313,8 +315,9 @@ public static class DiagnosticsService
             progress?.Report($"Testing {sizeMb} MB RAM — Verify pattern 0xAA & Read speed...");
             var swRead = Stopwatch.StartNew();
             long checksum = 0;
-            for (int i = 0; i < bytes; i += 64)
+            for (int i = 0; i < bytes; i++)
             {
+                if((i&0xFFFFF)==0)ct.ThrowIfCancellationRequested();
                 byte v = bufA[i];
                 checksum += v;
                 if (v != 0xAA) errors++;
@@ -323,15 +326,16 @@ public static class DiagnosticsService
             ct.ThrowIfCancellationRequested();
 
             progress?.Report($"Testing {sizeMb} MB RAM — Pattern 0x55 + Rolling XOR integrity...");
-            for (int i = 0; i < bytes; i += 4096)
+            for (int i = 0; i < bytes; i++)
             {
-                byte pat = (byte)((i >> 12) ^ 0x55);
-                bufA[i] = pat;
+                if((i&0xFFFFF)==0)ct.ThrowIfCancellationRequested();
+                bufA[i]=(byte)(i^(i>>12)^0x55);
             }
-            for (int i = 0; i < bytes; i += 4096)
+            for (int i = 0; i < bytes; i++)
             {
-                byte expected = (byte)((i >> 12) ^ 0x55);
-                if (bufA[i] != expected) errors++;
+                if((i&0xFFFFF)==0)ct.ThrowIfCancellationRequested();
+                byte expected=(byte)(i^(i>>12)^0x55);
+                if(bufA[i]!=expected)errors++;
             }
             ct.ThrowIfCancellationRequested();
 
@@ -340,22 +344,25 @@ public static class DiagnosticsService
             Buffer.BlockCopy(bufA, 0, bufB, 0, bytes);
             swCopy.Stop();
 
-            // Verify copy integrity on sampled pages
-            for (int i = 0; i < bytes; i += 4096)
+            // Verify all destination bytes, against the expected pattern too.
+            for(int i=0;i<bytes;i++)
             {
-                if (bufB[i] != bufA[i]) errors++;
+                if((i&0xFFFFF)==0)ct.ThrowIfCancellationRequested();
+                if(bufB[i]!=(byte)(i^(i>>12)^0x55))errors++;
             }
+            ct.ThrowIfCancellationRequested();
 
             if (checksum == -1) errors++; // prevent dead-code elimination
 
             double gb = bytes / (1024.0 * 1024.0 * 1024.0);
             double writeGbS = gb / Math.Max(0.001, swWrite.Elapsed.TotalSeconds);
             double readGbS = gb / Math.Max(0.001, swRead.Elapsed.TotalSeconds);
-            double copyGbS = (gb * 2.0) / Math.Max(0.001, swCopy.Elapsed.TotalSeconds);
+            double copyGbS = gb / Math.Max(0.001, swCopy.Elapsed.TotalSeconds);
 
             return new RamTestResult
             {
                 TestedMb = sizeMb,
+                VerifiedBytes=(long)bytes*3,
                 WriteGbPerSec = writeGbS,
                 ReadGbPerSec = readGbS,
                 CopyGbPerSec = copyGbS,
@@ -372,21 +379,33 @@ public static class DiagnosticsService
         int testSizeMb,
         Func<float?> getDiskTempC,
         IProgress<string>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        float thermalCutoffC=65f)
     {
         return Task.Run(() =>
         {
             testSizeMb = Math.Clamp(testSizeMb, 32, 512);
+            ct.ThrowIfCancellationRequested();
+            thermalCutoffC = Math.Clamp(thermalCutoffC,40f,75f);
+            float? ValidTemp(float? t)=>t is >0 and <=150 && float.IsFinite(t.Value)?t:null;
+            var startTemp=ValidTemp(getDiskTempC());
+            if(startTemp>=thermalCutoffC)throw new InvalidOperationException("Disk benchmark blocked: storage thermal threshold reached.");
             string baseDir = ResolveWritableDir(driveRoot);
+            var root=Path.GetPathRoot(Path.GetFullPath(baseDir)) ?? throw new IOException("Drive root unavailable");
+            var targetDrive=new DriveInfo(root);
+            if(targetDrive.AvailableFreeSpace < ((long)testSizeMb+256)*1024*1024)
+                throw new IOException("Not enough drive free space (test file plus 256 MB safety reserve).");
             string tempFile = Path.Combine(baseDir, $"syspulse_bench_{Guid.NewGuid():N}.tmp");
 
-            float? startTemp = getDiskTempC();
             float? peakTemp = startTemp;
+            bool owned=false;
 
             void SampleTemp()
             {
-                float? t = getDiskTempC();
-                if (t.HasValue) peakTemp = peakTemp.HasValue ? Math.Max(peakTemp.Value, t.Value) : t.Value;
+                ct.ThrowIfCancellationRequested();
+                float? t=ValidTemp(getDiskTempC());
+                if(t.HasValue)peakTemp=peakTemp.HasValue?Math.Max(peakTemp.Value,t.Value):t.Value;
+                if(t>=thermalCutoffC)throw new InvalidOperationException("Disk benchmark stopped: storage thermal threshold reached.");
             }
 
             try
@@ -398,8 +417,9 @@ public static class DiagnosticsService
                 // 1. Sequential Write
                 progress?.Report($"Sequential Write ({testSizeMb} MB) on {driveRoot}...");
                 var swSeqW = Stopwatch.StartNew();
-                using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, seqBlockSize, FileOptions.WriteThrough))
+                using (var fs = new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, seqBlockSize, FileOptions.WriteThrough))
                 {
+                    owned=true;
                     for (int i = 0; i < testSizeMb; i++)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -417,11 +437,11 @@ public static class DiagnosticsService
                 var swSeqR = Stopwatch.StartNew();
                 using (var fs = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.None, seqBlockSize, FileOptions.SequentialScan))
                 {
-                    int read;
-                    while ((read = fs.Read(block, 0, block.Length)) > 0)
+                    for(int i=0;i<testSizeMb;i++)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (read == 0) break;
+                        fs.ReadExactly(block);
+                        if((i&15)==0)SampleTemp();
                     }
                 }
                 swSeqR.Stop();
@@ -445,7 +465,8 @@ public static class DiagnosticsService
                         ct.ThrowIfCancellationRequested();
                         long pos = rng.NextInt64(0, maxBlocks) * k4;
                         fs.Seek(pos, SeekOrigin.Begin);
-                        _ = fs.Read(smallBuf, 0, k4);
+                        fs.ReadExactly(smallBuf);
+                        if((i&63)==0)SampleTemp();
                     }
                 }
                 sw4kR.Stop();
@@ -465,6 +486,7 @@ public static class DiagnosticsService
                         long pos = rng.NextInt64(0, maxBlocks) * k4;
                         fs.Seek(pos, SeekOrigin.Begin);
                         fs.Write(smallBuf, 0, k4);
+                        if((i&31)==0)SampleTemp();
                     }
                     fs.Flush(true);
                 }
@@ -486,7 +508,7 @@ public static class DiagnosticsService
             }
             finally
             {
-                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+                try { if (owned && File.Exists(tempFile)) File.Delete(tempFile); } catch { }
             }
         }, ct);
     }
@@ -509,8 +531,8 @@ public static class DiagnosticsService
                 {
                     if (!Directory.Exists(dir)) continue;
                     string probe = Path.Combine(dir, $".sp_probe_{Guid.NewGuid():N}");
-                    File.WriteAllText(probe, "1");
-                    File.Delete(probe);
+                    using(var f=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose))
+                        f.WriteByte(1);
                     return dir;
                 }
                 catch { }

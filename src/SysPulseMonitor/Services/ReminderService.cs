@@ -18,6 +18,7 @@ public sealed class ReminderService
     public string? LastPersistenceError { get; private set; }
     public string? LoadWarning { get; private set; }
     private DateTime _lastTempAlertUtc = DateTime.MinValue;
+    private DateTime _lastGpuTempAlertUtc = DateTime.MinValue;
     private DateTime _lastDiskAlertUtc = DateTime.MinValue;
     private DateTime _lastLowBatAlertUtc = DateTime.MinValue;
     private DateTime _lastChargeLimitAlertUtc = DateTime.MinValue;
@@ -151,6 +152,15 @@ public sealed class ReminderService
         }
     }
 
+    public static bool HasMatchingHardwareNotification(IEnumerable<TriggeredReminder> due,string pulseKey)
+    {
+        var id=pulseKey switch {
+            "cpu-crit"=>"hw-cpu-temp","gpu-crit"=>"hw-gpu-temp","disk-crit"=>"hw-disk-temp",
+            "bat-low"=>"hw-low-bat","bat-limit"=>"hw-bat-limit",_=>""
+        };
+        return id.Length>0 && due.Any(r=>r.IsHardwareAlert&&r.Id==id);
+    }
+
     public bool MatchesDate(ReminderItem r, DateTime solarDate, LunarDate lunarDate)
     {
         if (!r.Enabled) return false;
@@ -280,9 +290,9 @@ public sealed class ReminderService
             }
 
             // Hardware Alert 1: CPU / GPU Critical Temperature (5 min cooldown)
-            if (settings.EnableTempAlertNotification && (DateTime.UtcNow - _lastTempAlertUtc).TotalMinutes >= 5)
+            if (settings.EnableTempAlertNotification)
             {
-                if (snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC)
+                if (snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC && (DateTime.UtcNow - _lastTempAlertUtc).TotalMinutes>=5)
                 {
                     _lastTempAlertUtc = DateTime.UtcNow;
                     string critLabel = FormattingHelper.FormatTemp(settings.TempCriticalC, settings.UseFahrenheit);
@@ -293,9 +303,9 @@ public sealed class ReminderService
                            : $"CPU reached {FormattingHelper.FormatTemp(ct, settings.UseFahrenheit)} (threshold {critLabel}).",
                         IsHardwareAlert: true));
                 }
-                else if (snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC)
+                if (snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC && (DateTime.UtcNow-_lastGpuTempAlertUtc).TotalMinutes>=5)
                 {
-                    _lastTempAlertUtc = DateTime.UtcNow;
+                    _lastGpuTempAlertUtc = DateTime.UtcNow;
                     string critLabel = FormattingHelper.FormatTemp(settings.TempCriticalC, settings.UseFahrenheit);
                     triggered.Add(new TriggeredReminder(
                         "hw-gpu-temp",

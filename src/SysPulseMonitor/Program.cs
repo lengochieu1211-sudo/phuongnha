@@ -439,7 +439,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     if (!_jarvisHud.Visible)
                     {
                         _jarvisOrb.SetUnreadAlert(true);
-                        _trayManager.ShowBalloon($"Pulse — {alert.Title}", alert.Message, alert.Severity >= JarvisSeverity.Warning);
+                        if(!ReminderService.HasMatchingHardwareNotification(due,alert.Key))
+                            _trayManager.ShowBalloon($"Pulse — {alert.Title}", alert.Message, alert.Severity >= JarvisSeverity.Warning);
                     }
                 }
             }

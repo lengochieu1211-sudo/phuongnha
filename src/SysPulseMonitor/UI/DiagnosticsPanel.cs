@@ -12,6 +12,8 @@ internal sealed class DiagnosticsPanel : Panel
     private CancellationTokenSource? _cpuCts;
     private CancellationTokenSource? _benchCts;
     private bool _disposed;
+    private bool _errorsVerified;
+    private bool _performanceBusy;
 
     // Live UI references updated during runs
     private Label _lblHealthGrade = null!;
@@ -31,10 +33,12 @@ internal sealed class DiagnosticsPanel : Panel
     private ComboBox _cmbDiskDrive = null!;
     private ComboBox _cmbDiskSize = null!;
     private Button _btnRunDisk = null!;
+    private Button _btnStopDisk = null!;
     private Label _lblDiskResult = null!;
 
     private ComboBox _cmbRamSize = null!;
     private Button _btnRunRam = null!;
+    private Button _btnStopRam = null!;
     private Label _lblRamResult = null!;
 
     private Button _btnRunNet = null!;
@@ -96,6 +100,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     public void RebuildUi()
     {
+        _cpuCts?.Cancel(); _benchCts?.Cancel();
         SuspendLayout();
         BackColor = ThemePalette.BgWindow;
         var oldControls = Controls.Cast<Control>().ToList();
@@ -130,7 +135,8 @@ internal sealed class DiagnosticsPanel : Panel
         AdjustCardWidths();
 
         // Populate initial Health summary from current snapshot without blocking UI
-        RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit));
+        RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
+        SetPerformanceButtons();
 
         ResumeLayout(true);
     }
@@ -265,7 +271,7 @@ internal sealed class DiagnosticsPanel : Panel
         btnBatReport.Click += async (_, _) =>
         {
             btnBatReport.Enabled = false;
-            string outPath = Path.Combine(Path.GetTempPath(), $"SysPulse-BatteryReport-{DateTime.Now:yyyyMMdd-HHmm}.html");
+            string outPath = Path.Combine(Path.GetTempPath(), $"SysPulse-BatteryReport-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.html");
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var (ok, msg) = await DiagnosticsService.GenerateWindowsBatteryReportAsync(outPath, cts.Token);
             if (!btnBatReport.IsDisposed) btnBatReport.Enabled = true;
@@ -396,6 +402,9 @@ internal sealed class DiagnosticsPanel : Panel
         dBar.Controls.Add(_cmbDiskDrive);
         dBar.Controls.Add(_cmbDiskSize);
         dBar.Controls.Add(_btnRunDisk);
+        _btnStopDisk=MakeButton(vi?"Dừng":"Stop",70,accent:false);_btnStopDisk.Enabled=false;
+        _btnStopDisk.Click+=(_,_)=>_benchCts?.Cancel();
+        dBar.Controls.Add(_btnStopDisk);
 
         _lblDiskResult = new Label
         {
@@ -423,6 +432,9 @@ internal sealed class DiagnosticsPanel : Panel
         rBar.Controls.Add(MakeCaption(vi ? "Khối test:" : "Block:"));
         rBar.Controls.Add(_cmbRamSize);
         rBar.Controls.Add(_btnRunRam);
+        _btnStopRam=MakeButton(vi?"Dừng":"Stop",70,accent:false);_btnStopRam.Enabled=false;
+        _btnStopRam.Click+=(_,_)=>_benchCts?.Cancel();
+        rBar.Controls.Add(_btnStopRam);
 
         _lblRamResult = new Label
         {
@@ -511,10 +523,12 @@ internal sealed class DiagnosticsPanel : Panel
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            _errorsVerified=false;_lastErrors.Clear();
             _lastErrors = await DiagnosticsService.ScanWindowsHardwareErrorsAsync(cts.Token);
+            _errorsVerified=true;
             if (_disposed || _dgvHealth.IsDisposed) return;
             PopulateErrorGrid();
-            var report = DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit);
+            var report = DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified);
             RenderHealthReport(report);
         }
         catch (Exception ex)
@@ -552,9 +566,25 @@ internal sealed class DiagnosticsPanel : Panel
         }
     }
 
+    private void SetPerformanceButtons()
+    {
+        if(_disposed)return;
+        foreach(var b in new[]{_btnCpuStart,_btnRunDisk,_btnRunRam})if(b!=null&&!b.IsDisposed)b.Enabled=!_performanceBusy;
+        if(!_performanceBusy)
+            foreach(var b in new[]{_btnCpuStop,_btnStopDisk,_btnStopRam})if(b!=null&&!b.IsDisposed)b.Enabled=false;
+    }
+    private bool BeginPerformance()
+    {
+        if(_performanceBusy||_disposed)return false;
+        _performanceBusy=true;SetPerformanceButtons();return true;
+    }
+    private void EndPerformance(){_performanceBusy=false;SetPerformanceButtons();}
+
     private async Task StartCpuStressAsync()
     {
         bool vi = _settings.IsVietnamese;
+        if(!BeginPerformance())return;
+        _lastCpuResult=null;
         _cpuCts?.Cancel();
         _cpuCts?.Dispose();
         _cpuCts = new CancellationTokenSource();
@@ -620,12 +650,15 @@ internal sealed class DiagnosticsPanel : Panel
                 _btnCpuStart.Enabled = true;
                 _btnCpuStop.Enabled = false;
             }
+            EndPerformance();
         }
     }
 
     private async Task RunDiskBenchAsync()
     {
         bool vi = _settings.IsVietnamese;
+        if(!BeginPerformance())return;
+        _lastDiskResult=null;
         _benchCts?.Cancel();
         _benchCts?.Dispose();
         _benchCts = new CancellationTokenSource();
@@ -633,20 +666,20 @@ internal sealed class DiagnosticsPanel : Panel
         string drive = _cmbDiskDrive.SelectedItem?.ToString() ?? "C:";
         int sizeMb = _cmbDiskSize.SelectedIndex switch { 0 => 64, 1 => 128, _ => 256 };
 
-        _btnRunDisk.Enabled = false;
+        _btnRunDisk.Enabled = false; _btnStopDisk.Enabled=true;
         _lblDiskResult.ForeColor = ThemePalette.AccentCyan;
         var prog = new Progress<string>(msg => { if (!_disposed && !_lblDiskResult.IsDisposed) _lblDiskResult.Text = msg; });
 
         try
         {
             var res = await DiagnosticsService.RunDiskBenchmarkAsync(
-                drive, sizeMb, () => _getSnapshot().HottestDriveTempC, prog, _benchCts.Token);
+                drive, sizeMb, () => _getSnapshot().HottestDriveTempC, prog, _benchCts.Token, _settings.DiskTempAlertC);
             _lastDiskResult = res;
             if (!_disposed && !_lblDiskResult.IsDisposed)
             {
                 _lblDiskResult.ForeColor = ThemePalette.AccentEmerald;
                 string tempDelta = res.StartTempC.HasValue && res.PeakTempC.HasValue
-                    ? $"  •  Temp: {FormattingHelper.FormatTemp(res.StartTempC, _settings.UseFahrenheit)} → {FormattingHelper.FormatTemp(res.PeakTempC, _settings.UseFahrenheit)}"
+                    ? $"  •  {(vi?"Nhiệt ổ cao nhất":"Hottest drive")}: {FormattingHelper.FormatTemp(res.StartTempC, _settings.UseFahrenheit)} → {FormattingHelper.FormatTemp(res.PeakTempC, _settings.UseFahrenheit)}"
                     : "";
                 _lblDiskResult.Text = vi
                     ? $"Seq Đọc: {res.SeqReadMbPerSec:0.0} MB/s  |  Ghi: {res.SeqWriteMbPerSec:0.0} MB/s\r\n4K Đọc: {res.Rand4KReadMbPerSec:0.0} MB/s ({res.Rand4KReadIops:N0} IOPS)  |  Ghi: {res.Rand4KWriteMbPerSec:0.0} MB/s{tempDelta}"
@@ -671,19 +704,28 @@ internal sealed class DiagnosticsPanel : Panel
         }
         finally
         {
-            if (!_disposed && !_btnRunDisk.IsDisposed) _btnRunDisk.Enabled = true;
+            EndPerformance();
         }
     }
 
     private async Task RunRamTestAsync()
     {
         bool vi = _settings.IsVietnamese;
+        int requestedMb = _cmbRamSize.SelectedIndex switch { 0 => 64, 1 => 128, _ => 256 };
+        var mem=_getSnapshot().Memory;
+        if(mem.TotalGb<=0 || mem.AvailableGb*1024 < requestedMb*2+512)
+        {
+            _lblRamResult.Text=vi?"RAM khả dụng chưa đủ cho khối kiểm tra và vùng dự phòng.":"Insufficient verified available RAM for test buffers and reserve.";
+            return;
+        }
+        if(!BeginPerformance())return;
+        _lastRamResult=null;
         _benchCts?.Cancel();
         _benchCts?.Dispose();
         _benchCts = new CancellationTokenSource();
 
         int sizeMb = _cmbRamSize.SelectedIndex switch { 0 => 64, 1 => 128, _ => 256 };
-        _btnRunRam.Enabled = false;
+        _btnRunRam.Enabled = false;_btnStopRam.Enabled=true;
         _lblRamResult.ForeColor = ThemePalette.AccentCyan;
         var prog = new Progress<string>(msg => { if (!_disposed && !_lblRamResult.IsDisposed) _lblRamResult.Text = msg; });
 
@@ -694,7 +736,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!_disposed && !_lblRamResult.IsDisposed)
             {
                 _lblRamResult.ForeColor = res.Passed ? ThemePalette.AccentEmerald : ThemePalette.AccentRose;
-                string verdict = res.Passed ? (vi ? "✓ 0 lỗi bit (Đạt)" : "✓ 0 bit errors (PASS)") : $"✕ {res.ErrorCount} errors!";
+                string verdict = res.Passed ? (vi ? "✓ Không thấy lỗi trong khối đã thử" : "✓ No errors in tested block") : $"✕ {res.ErrorCount} errors!";
                 _lblRamResult.Text = vi
                     ? $"{verdict} ({res.TestedMb} MB)\r\nGhi: {res.WriteGbPerSec:0.0} GB/s  |  Đọc: {res.ReadGbPerSec:0.0} GB/s  |  Copy: {res.CopyGbPerSec:0.0} GB/s"
                     : $"{verdict} ({res.TestedMb} MB)\r\nWrite: {res.WriteGbPerSec:0.0} GB/s  |  Read: {res.ReadGbPerSec:0.0} GB/s  |  Copy: {res.CopyGbPerSec:0.0} GB/s";
@@ -718,7 +760,7 @@ internal sealed class DiagnosticsPanel : Panel
         }
         finally
         {
-            if (!_disposed && !_btnRunRam.IsDisposed) _btnRunRam.Enabled = true;
+            EndPerformance();
         }
     }
 
@@ -775,10 +817,12 @@ internal sealed class DiagnosticsPanel : Panel
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            _errorsVerified=false;_lastErrors.Clear();
             _lastErrors = await DiagnosticsService.ScanWindowsHardwareErrorsAsync(cts.Token);
+            _errorsVerified=true;
             if (_disposed || _dgvErrors.IsDisposed) return;
             PopulateErrorGrid();
-            RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit));
+            RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
         }
         catch (Exception ex)
         {
@@ -827,19 +871,19 @@ internal sealed class DiagnosticsPanel : Panel
         if (sfd.ShowDialog() != DialogResult.OK) return;
 
         var snap = _getSnapshot();
-        var health = _lastHealthReport ?? DiagnosticsService.EvaluateSystemHealth(snap, _lastErrors, vi, _settings.UseFahrenheit);
+        var health = DiagnosticsService.EvaluateSystemHealth(snap, _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified);
         var sb = new StringBuilder();
         sb.AppendLine("============================================================");
         sb.AppendLine("  SysPulse Monitor - PC & Laptop Diagnostics Report");
         sb.AppendLine($"  Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss} | Machine: {snap.Motherboard.ComputerName}");
         sb.AppendLine("============================================================");
-        sb.AppendLine($"Overall Health Score: {health.Score}/100 (Grade {health.Grade}) — {health.Summary}");
+        sb.AppendLine($"Overall Health Score: {health.DisplayScore} — {health.Summary}");
         foreach (var it in health.Items)
             sb.AppendLine($"  [{it.Status}] {it.Component}: {it.Detail}");
         sb.AppendLine();
 
         if (_lastCpuResult != null)
-            sb.AppendLine($"[CPU Stress] Score: {_lastCpuResult.EstimatedScore:N0} | Duration: {_lastCpuResult.ElapsedSeconds}s | Peak Temp: {FormattingHelper.FormatTemp(_lastCpuResult.PeakTempC, _settings.UseFahrenheit)} | Max Clock: {FormattingHelper.FormatClock(_lastCpuResult.PeakClockMhz)} | Throttling: {_lastCpuResult.ThermalThrottlingDetected} | OverheatStop: {_lastCpuResult.OverheatStopped}");
+            sb.AppendLine($"[CPU Stress] Completed: {_lastCpuResult.Completed} | Cancelled: {_lastCpuResult.Cancelled} | SensorUnavailable: {_lastCpuResult.SensorUnavailable} | Score: {(_lastCpuResult.Completed?_lastCpuResult.EstimatedScore.ToString("N0"):"Not completed")} | Duration: {_lastCpuResult.ElapsedSeconds}s | Peak Temp: {FormattingHelper.FormatTemp(_lastCpuResult.PeakTempC, _settings.UseFahrenheit)} | Max Clock: {FormattingHelper.FormatClock(_lastCpuResult.PeakClockMhz)} | Throttling: {_lastCpuResult.ThermalThrottlingDetected} | OverheatStop: {_lastCpuResult.OverheatStopped}");
         if (_lastDiskResult != null)
             sb.AppendLine($"[Disk Bench {_lastDiskResult.DrivePath}] Seq Read: {_lastDiskResult.SeqReadMbPerSec:0.0} MB/s | Seq Write: {_lastDiskResult.SeqWriteMbPerSec:0.0} MB/s | 4K Read: {_lastDiskResult.Rand4KReadMbPerSec:0.0} MB/s ({_lastDiskResult.Rand4KReadIops:N0} IOPS)");
         if (_lastRamResult != null)
@@ -850,11 +894,12 @@ internal sealed class DiagnosticsPanel : Panel
             foreach (var n in _lastNetResults)
                 sb.AppendLine($"  - {n.Name} ({n.Host}): Avg={n.AvgMs?.ToString("0.#") ?? "Timeout"} ms, Jitter={n.JitterMs?.ToString("0.#") ?? "--"} ms, Loss={n.LossPercent:0}%");
         }
-        sb.AppendLine($"[Windows Hardware/Crash Events (30d)] Count: {_lastErrors.Count}");
+        sb.AppendLine($"[Windows Hardware/Crash Events (30d)] Count: {(_errorsVerified?_lastErrors.Count.ToString():"Not verified")}");
         foreach (var e in _lastErrors)
             sb.AppendLine($"  - {e.TimeText} | {e.Category} | {e.Source} ({e.EventId}) — {e.Summary}");
 
-        File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
+        try{AtomicJsonFile.Write(sfd.FileName,sb.ToString());}
+        catch(Exception ex){MessageBox.Show(this,(vi?"Không xuất được báo cáo: ":"Report export failed: ")+ex.Message,"SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
         MessageBox.Show(vi ? $"Đã xuất báo cáo chẩn đoán:\n{sfd.FileName}" : $"Diagnostics report exported:\n{sfd.FileName}",
             "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }

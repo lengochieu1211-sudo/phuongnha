@@ -741,5 +741,23 @@ try
     Assert(csvFail && !failLogger.IsLogging && failLogger.CurrentFilePath==null,"CSV start failure never reports active recording");
 }
 finally{Directory.Delete(auditDir,true);}
+Assert(ramRes.VerifiedBytes==16L*1024*1024*3,"RAM verifies every byte across both patterns and copied destination");
+string benchSafeDir=Path.Combine(Path.GetTempPath(),"syspulse-thermal-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(benchSafeDir);
+try
+{
+    var sentinel=Path.Combine(benchSafeDir,"keep.txt");File.WriteAllText(sentinel,"unchanged");
+    bool blockedHot=false;
+    try{await DiagnosticsService.RunDiskBenchmarkAsync(benchSafeDir,32,()=>70f,null,CancellationToken.None,60f);}catch(InvalidOperationException){blockedHot=true;}
+    Assert(blockedHot&&Directory.GetFiles(benchSafeDir).Length==1,"Hot storage benchmark blocked before creating any file");
+    bool hotStopped=false;int samples=0;
+    try{await DiagnosticsService.RunDiskBenchmarkAsync(benchSafeDir,32,()=>++samples==1?40f:70f,null,CancellationToken.None,60f);}catch(InvalidOperationException){hotStopped=true;}
+    Assert(hotStopped&&Directory.GetFiles(benchSafeDir).Length==1&&File.ReadAllText(sentinel)=="unchanged","Storage thermal stop removes own file, preserves existing file");
+}
+finally{Directory.Delete(benchSafeDir,true);}
+var dual=new HardwareSnapshot{Cpu=new CpuInfo{PackageTempC=93},Gpus=new List<GpuInfo>{new(){Name="Synthetic GPU",CoreTempC=92}}};
+var dualCfg=new AppSettings{EnableTempAlertNotification=true,TempCriticalC=88,EnableMung1RamAutoRemind=false};
+var dualAlerts=new ReminderService(Path.Combine(Path.GetTempPath(),"unused-rem-"+Guid.NewGuid().ToString("N"))).EvaluateDue(DateTime.Now,dual,dualCfg);
+Assert(dualAlerts.Any(x=>x.Id=="hw-cpu-temp")&&dualAlerts.Any(x=>x.Id=="hw-gpu-temp"),"CPU and GPU independent simultaneous overheating alerts");
+Assert(ReminderService.HasMatchingHardwareNotification(dualAlerts,"cpu-crit") && ReminderService.HasMatchingHardwareNotification(dualAlerts,"gpu-crit") && !ReminderService.HasMatchingHardwareNotification(dualAlerts,"disk-crit"),"Duplicate Pulse tray events filtered by exact event type only");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
