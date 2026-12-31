@@ -1808,6 +1808,19 @@ public sealed class WavSttAndServerTests : IDisposable
     }
 
     [Fact]
+    public void AudioCheckMonitor_PausesWithoutFinishingAndSeparatesSourceEvidence()
+    {
+        var m=new AudioCheckMonitor();
+        var s=new MeetingAI.Core.Interfaces.RecordingStatusSnapshot{IsRecording=true,IsAudioCheck=true,Mode=RecordingMode.Both,ActiveFilePath="fixture",SystemSourceActive=true,MicSourceActive=true,ElapsedSeconds=5,SystemLevel=.1f,MicLevel=.4f};
+        var first=m.Observe(s);Assert.Equal("system",first.Phase);Assert.Contains("Đã thấy tín hiệu",first.SystemStatus);Assert.DoesNotContain("Đã thấy tín hiệu",first.MicStatus);
+        s.ElapsedSeconds=12;s.SystemLevel=0;s.MicLevel=.1f;var second=m.Observe(s);Assert.Equal("mic",second.Phase);Assert.Contains("Đã thấy tín hiệu",second.MicStatus);
+        s.IsPaused=true;s.ElapsedSeconds=22;Assert.False(m.Observe(s).Complete);
+        s.IsPaused=false;Assert.True(m.Observe(s).Complete);
+        s.ActiveFilePath="new";s.Mode=RecordingMode.MicOnly;s.ElapsedSeconds=3;s.MicLevel=0;var next=m.Observe(s);Assert.Equal("Không chọn",next.SystemStatus);Assert.DoesNotContain("Đã thấy tín hiệu",next.MicStatus);
+        s.HasRecordingFault=true;s.ElapsedSeconds=12;Assert.False(m.Observe(s).Complete);
+    }
+
+    [Fact]
     public void AssistantMonitor_DoesNotTreatBriefSilenceAsFailure_TracksBothSourcesAndPause()
     {
         var monitor=new AssistantSignalMonitor();

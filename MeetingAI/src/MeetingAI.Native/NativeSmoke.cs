@@ -49,6 +49,10 @@ internal static class NativeSmoke
             checks.Add("Separate recording room, explicit Record; no auto-record");
             Check(window.SmokeRestoredRecordingControls(),"Restored recording feature controls not wired");
             checks.Add("Original segmented mode, auto-process preference, audio-level display and import zone");
+            Check(window.SmokeOnboardingMissingKey(),"Missing key onboarding or explicit offline switch failed");checks.Add("Original missing-cloud-key banner and explicit Offline action");
+            Check(window.SmokeAudioCheckView(),"Audio source check phases missing");await Capture(window,Path.Combine(dir,"12-native-audio-check-synthetic.png"));window.SmokeResetAudioCheckView();
+            checks.Add("Original two-step source check UI uses synthetic signal status, no physical audio claim");
+            window.SmokeLightTheme(true);await Capture(window,Path.Combine(dir,"13-native-light-theme.png"));window.SmokeLightTheme(false);
             var input=Environment.GetEnvironmentVariable("MEETINGAI_TEST_SPEECH_WAV")!;
             var model=Environment.GetEnvironmentVariable("MEETINGAI_TEST_WHISPER_MODEL")!;
             Check(File.Exists(input)&&File.Exists(model),"Synthetic fixture missing");
@@ -151,6 +155,12 @@ internal static class NativeSmoke
             window.Width=1220;window.Height=780;
             Check(window.SmokeTranscriptTimeline(),"Timeline or editable transcript mode missing");
             await Capture(window,Path.Combine(dir,"08-native-transcript.png"));
+            var originalReview=repo.GetById(done.Id)!.SummaryNeedsReview;
+            Check(await window.SmokeSegmentFlag(),"Per-segment flag failed or changed speaker evidence");
+            // Restore synthetic fixture's flag and review state after exercising the real mutation.
+            Check(await window.SmokeSegmentFlag(),"Second per-segment flag toggle failed");
+            repo.Update(done.Id,m=>m.SummaryNeedsReview=originalReview);await window.SmokeRefresh(done.Id);
+            checks.Add("Original per-row needs-review action preserves speaker and inferred label");
             checks.Add("Transcript timeline and explicit edit mode in same tab");
             Check(await window.SmokeTitleSave("CI cuộc họp kiểm thử"),"Inline title was not saved");
             Check(repo.GetById(done.Id)?.Title=="CI cuộc họp kiểm thử","Inline title persistence mismatch");
@@ -190,6 +200,7 @@ internal static class NativeSmoke
             Check(await window.SmokeAwaitAnalysisIdle(),"Text analysis controls stayed busy after completion");
             await window.SmokeRefresh(tm.Id);
             await Capture(window,Path.Combine(dir,"04-native-text.png"));
+            Check(await window.SmokeChatBubbles(),"Original chat bubble/real offline question failed");await Capture(window,Path.Combine(dir,"14-native-chat.png"));checks.Add("Actual Offline chat saved and rendered in separate role bubbles");
             var pasteJob=await window.SmokePasteAndSummarize("CI Paste direct","Đội thi công gửi báo cáo vào ngày mai.",true)??throw new InvalidOperationException("Paste did not start offline summary");
             var pasteClock=Stopwatch.StartNew();
             while(pasteJob.State=="running"&&pasteClock.Elapsed<TimeSpan.FromSeconds(30)){
