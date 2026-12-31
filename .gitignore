@@ -11,3 +11,5 @@ installer/payload-uninstall.nsh
 setup-parts/
 parts/
 portable/
+
+installer/payload-install.nsh

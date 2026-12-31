@@ -51,7 +51,7 @@ cp "$ROOT_DIR/publish/lite/SysPulseMonitor.TEST.exe" \
 
 echo "==> 4/4 Building NSIS Windows Installer EXE..."
 python3 "$ROOT_DIR/scripts/gen-nsis-uninstall.py" "$ROOT_DIR/publish/installer-payload" "$ROOT_DIR/installer/payload-uninstall.nsh"
-(cd "$ROOT_DIR/installer" && makensis SysPulseMonitor.nsi)
+(cd "$ROOT_DIR/installer" && makensis "-DOUTPUT_FILE=$ROOT_DIR/dist/SysPulseMonitor-Setup-${VERSION}-win-x64.exe" SysPulseMonitor.nsi)
 
 echo ""
 echo "==> Build complete! Artifacts in $ROOT_DIR/dist:"

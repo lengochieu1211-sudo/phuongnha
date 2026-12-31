@@ -1,4 +1,4 @@
-!include "MUI2.nsh"
+﻿!include "MUI2.nsh"
 !include "x64.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
@@ -8,7 +8,10 @@
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
 
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "../dist/SysPulseMonitor-Setup-${APP_VERSION}-win-x64.exe"
+!ifndef OUTPUT_FILE
+!define OUTPUT_FILE "../dist/SysPulseMonitor-Setup-${APP_VERSION}-win-x64.exe"
+!endif
+OutFile "${OUTPUT_FILE}"
 InstallDir "$PROGRAMFILES64\${APP_NAME}"
 InstallDirRegKey HKLM "${UNINSTALL_REG}" "InstallLocation"
 RequestExecutionLevel admin
@@ -81,7 +84,7 @@ Section "SysPulse Monitor (Core)" SecCore
   Call CheckRunning
 
   SetOutPath "$INSTDIR"
-  File /r "../publish/installer-payload/*.*"
+  !include "payload-install.nsh"
 
   ; CRITICAL: Reset Working Directory ($OUTDIR) back to $INSTDIR after File /r!
   SetOutPath "$INSTDIR"
