@@ -17,6 +17,7 @@ internal sealed class SettingsPanel : Panel
     private ComboBox? _cmbJarvisLang;
     private Label? _lblJarvisVoiceStatus;
     private bool _loading;
+    private readonly ToolTip _tips = new();
     private sealed class SettingsSection
     {
         public required string Title { get; init; }
@@ -80,6 +81,7 @@ internal sealed class SettingsPanel : Panel
         _onLanguageChanged = onLanguageChanged;
         _onThemeChanged = onThemeChanged;
         _onBackupRestored = onBackupRestored;
+        Disposed += (_, _) => _tips.Dispose();
 
         Dock = DockStyle.Fill;
         AutoScroll = true;
@@ -222,6 +224,7 @@ internal sealed class SettingsPanel : Panel
                 {
                     var body = section.Build();
                     body.Margin = Padding.Empty;
+                    body.Padding = new Padding(body.Padding.Left, body.Padding.Top, body.Padding.Right, body.Padding.Bottom + 12);
                     if (body.Controls["cardTitle"] is Control title) title.Visible = false;
                     ApplyOpaqueFormSurface(body);
                     section.Body = body;
@@ -350,10 +353,11 @@ internal sealed class SettingsPanel : Panel
         var chkStartup = CreateCheckBox(vi ? "Khởi động cùng Windows (Task Scheduler quyền Admin, không hiện UAC)" : "Start with Windows (Elevated Task Scheduler, no UAC prompt)", _settings.StartWithWindows);
         var chkStartMin = CreateCheckBox(vi ? "Khởi động thu gọn xuống khay hệ thống / Taskbar" : "Start minimized to System Tray / Taskbar", _settings.StartMinimized);
         var chkMinClose = CreateCheckBox(vi ? "Thu nhỏ xuống khay hệ thống khi bấm nút Đóng (X)" : "Minimize to tray when closing main window", _settings.MinimizeToTrayOnClose);
-        var chkHotkeys = CreateCheckBox(
-            vi ? "Bật phím tắt toàn cục: Ctrl+Alt+J (J.A.R.V.I.S.), Ctrl+Alt+F (Nổi), Ctrl+Alt+X (Xuyên chuột), Ctrl+Alt+T (Taskbar)"
-               : "Enable Global Hotkeys: Ctrl+Alt+J (J.A.R.V.I.S.), Ctrl+Alt+F (Floating), Ctrl+Alt+X (Click-through), Ctrl+Alt+T (Taskbar)",
-            _settings.EnableGlobalHotkeys);
+        var chkHotkeys = CreateCheckBox(vi ? "Bật phím tắt toàn cục" : "Enable global hotkeys", _settings.EnableGlobalHotkeys);
+        string hotkeyHelp = vi ? "Ctrl+Alt+J: J.A.R.V.I.S.; Ctrl+Alt+F: Nổi; Ctrl+Alt+X: Xuyên chuột; Ctrl+Alt+T: Taskbar"
+            : "Ctrl+Alt+J: J.A.R.V.I.S.; Ctrl+Alt+F: Floating; Ctrl+Alt+X: Click-through; Ctrl+Alt+T: Taskbar";
+        chkHotkeys.AccessibleDescription = hotkeyHelp;
+        _tips.SetToolTip(chkHotkeys, hotkeyHelp);
 
         chkStartup.CheckedChanged += (_, _) =>
         {

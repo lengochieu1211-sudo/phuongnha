@@ -40,6 +40,7 @@ internal sealed class ReminderToastForm : Form
         BackColor = ThemePalette.BgCard;
 
         BuildControls();
+        RoundedChrome.AttachTree(this);
 
         while (ActiveToasts.Count >= 5)
         {

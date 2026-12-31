@@ -683,5 +683,9 @@ Assert(themeSrc.Contains("g.Clear(ThemePalette.ResolveOpaqueSurface(Parent))")
     && setSrc.Contains("ApplyOpaqueFormSurface"), "Navigation uses opaque themed pixels; Settings interior avoids cascading transparent paints");
 Assert(setSrc.Contains("internal void ExpandSection") && setSrc.Contains("isOpen && section.Body == null")
     && setSrc.Contains("section.Body.Visible = isOpen"), "Settings lazily constructs controls with one expanded group");
+var roundedSrc = File.ReadAllText(Path.Combine(uiDir, "RoundedChrome.cs"));
+Assert(roundedSrc.Contains("ConditionalWeakTable") && roundedSrc.Contains("ControlAdded")
+    && roundedSrc.Contains("control.Region = new Region(path)")
+    && mainFormSrc.Contains("LayoutHeaderActions"), "Shared rounded chrome and responsive header alignment are wired");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

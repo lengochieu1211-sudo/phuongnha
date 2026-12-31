@@ -35,6 +35,7 @@ internal sealed class MainForm : Form
     private readonly List<NavItemControl> _navItems = new();
     private Panel _sidebar = null!;
     private Panel _topHeader = null!;
+    private FlowLayoutPanel _headerRightFlow = null!;
     private Panel _statusBar = null!;
     private Panel _contentHost = null!;
     private readonly Panel[] _pages = new Panel[10];
@@ -134,7 +135,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.3.9 TEST";
+        Text = "SysPulse Monitor 1.4.0 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -146,6 +147,7 @@ internal sealed class MainForm : Form
         DoubleBuffered = true;
 
         BuildLayout();
+        RoundedChrome.AttachTree(this);
         ApplyLocalizedText();
         SwitchTab(0);
     }
@@ -153,8 +155,15 @@ internal sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        LayoutHeaderActions();
         Win32Api.ApplyWindowBackdrop(Handle, dark: !ThemePalette.IsLightMode, liquidGlass: ThemePalette.IsLiquidGlass, transientOverlay: false);
         SyncGlobalHotkeys();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        LayoutHeaderActions();
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -439,7 +448,7 @@ internal sealed class MainForm : Form
     private void UpdateThemeButtonText()
     {
         bool vi = _settings.IsVietnamese;
-        _btnThemeSwitch.Text = _settings.ThemeMode switch
+        var text = _settings.ThemeMode switch
         {
             AppThemeMode.LiquidGlass => "💧 Liquid Glass",
             AppThemeMode.LiquidGlassDark => vi ? "🌌 Glass Tối" : "🌌 Glass Dark",
@@ -447,6 +456,9 @@ internal sealed class MainForm : Form
             AppThemeMode.SystemAuto => ThemePalette.IsLightMode ? "☀ Auto" : "☾ Auto",
             _ => vi ? "☾ Tối" : "☾ Dark"
         };
+        if (_btnThemeSwitch.Text != text)
+            _btnThemeSwitch.Text = text;
+        LayoutHeaderActions();
     }
 
     private void UpdateHeaderLunarPill()
@@ -455,10 +467,45 @@ internal sealed class MainForm : Form
         var now = DateTime.Now;
         var lunar = VietnameseLunarCalendar.FromSolar(now);
         string leap = lunar.IsLeapMonth ? (vi ? "N" : "L") : "";
-        _btnHeaderLunarPill.Text = vi
+        string text = vi
             ? $"{now:dd/MM/yyyy}  •  ÂL {lunar.Day}/{lunar.Month}{leap} ({lunar.YearCanChi})"
             : $"{now:yyyy-MM-dd}  •  Lunar {lunar.Day}/{lunar.Month}{leap} ({lunar.YearCanChi})";
+        if (_btnHeaderLunarPill.Text != text)
+        {
+            _btnHeaderLunarPill.Text = text;
+            LayoutHeaderActions();
+        }
         _btnHeaderLunarPill.ForeColor = lunar.IsMung1OrRam ? ThemePalette.AccentAmber : ThemePalette.TextPrimary;
+    }
+
+    private void LayoutHeaderActions()
+    {
+        if (_headerRightFlow == null || _btnLangSwitch == null || _btnThemeSwitch == null ||
+            _btnHeaderJarvis == null || _btnHeaderLunarPill == null) return;
+        int Scale(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
+        var buttons = new[] { _btnLangSwitch, _btnThemeSwitch, _btnHeaderJarvis, _btnHeaderLunarPill };
+        var minWidths = new[] { 78, 86, 104, 160 };
+        int height = Math.Max(Scale(32), buttons.Max(b => b.Font.Height) + Scale(12));
+        int headerHeight = Math.Max(Scale(52), height + Scale(16));
+        _headerRightFlow.SuspendLayout();
+        try
+        {
+            if (_topHeader.Height != headerHeight) _topHeader.Height = headerHeight;
+            var flowPadding = new Padding(0, (headerHeight - height) / 2, 0, 0);
+            if (_headerRightFlow.Padding != flowPadding) _headerRightFlow.Padding = flowPadding;
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                var button = buttons[i];
+                int textWidth = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+                int width = Math.Max(Scale(minWidths[i]), textWidth + Scale(22));
+                button.AutoSize = false;
+                var margin = new Padding(Scale(8), 0, 0, 0);
+                if (button.Margin != margin) button.Margin = margin;
+                if (button.Size != new Size(width, height)) button.Size = new Size(width, height);
+            }
+        }
+        finally { _headerRightFlow.ResumeLayout(true); }
     }
 
     private void UpdateCsvButtonState()
@@ -705,7 +752,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(0, 0, 8, 0)
         };
 
-        var headerRightFlow = new FlowLayoutPanel
+        _headerRightFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
             AutoSize = true,
@@ -719,7 +766,7 @@ internal sealed class MainForm : Form
         {
             Text = "VI  |  EN",
             Width = 78,
-            Height = 30,
+            Height = 32,
             Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
             Cursor = Cursors.Hand,
             Margin = new Padding(8, 0, 0, 0)
@@ -735,9 +782,9 @@ internal sealed class MainForm : Form
         _btnThemeSwitch = new Button
         {
             Text = "☾ Tối",
-            AutoSize = true,
-            MinimumSize = new Size(86, 30),
-            Height = 30,
+            AutoSize = false,
+            Width = 86,
+            Height = 32,
             Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
             Padding = new Padding(8, 0, 8, 0),
             Cursor = Cursors.Hand,
@@ -748,8 +795,10 @@ internal sealed class MainForm : Form
 
         _btnHeaderLunarPill = new Button
         {
-            AutoSize = true,
-            Height = 30,
+            AutoSize = false,
+            Width = 160,
+            Height = 32,
+            Margin = new Padding(8, 0, 0, 0),
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             Padding = new Padding(10, 0, 10, 0),
             Cursor = Cursors.Hand
@@ -761,7 +810,7 @@ internal sealed class MainForm : Form
         {
             Text = "⚡ J.A.R.V.I.S.",
             Width = 104,
-            Height = 30,
+            Height = 32,
             Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
             Cursor = Cursors.Hand,
             Margin = new Padding(8, 0, 0, 0)
@@ -769,13 +818,13 @@ internal sealed class MainForm : Form
         ThemePalette.StylePrimaryButton(_btnHeaderJarvis);
         _btnHeaderJarvis.Click += (_, _) => _onToggleJarvisHud();
 
-        headerRightFlow.Controls.Add(_btnLangSwitch);
-        headerRightFlow.Controls.Add(_btnThemeSwitch);
-        headerRightFlow.Controls.Add(_btnHeaderJarvis);
-        headerRightFlow.Controls.Add(_btnHeaderLunarPill);
+        _headerRightFlow.Controls.Add(_btnLangSwitch);
+        _headerRightFlow.Controls.Add(_btnThemeSwitch);
+        _headerRightFlow.Controls.Add(_btnHeaderJarvis);
+        _headerRightFlow.Controls.Add(_btnHeaderLunarPill);
 
         _topHeader.Controls.Add(_lblHeaderTitle);
-        _topHeader.Controls.Add(headerRightFlow);
+        _topHeader.Controls.Add(_headerRightFlow);
 
         _contentHost = new Panel
         {

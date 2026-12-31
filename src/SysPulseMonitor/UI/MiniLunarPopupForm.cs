@@ -40,6 +40,7 @@ internal sealed class MiniLunarPopupForm : Form
         Padding = new Padding(12);
 
         BuildUi();
+        RoundedChrome.AttachTree(this);
         Deactivate += (_, _) => Hide();
     }
 

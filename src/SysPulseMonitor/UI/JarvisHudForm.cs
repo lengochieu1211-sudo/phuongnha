@@ -97,6 +97,7 @@ internal sealed class JarvisHudForm : Form
         };
 
         BuildUi();
+        RoundedChrome.AttachTree(this);
         HookVoiceEvents();
     }
 

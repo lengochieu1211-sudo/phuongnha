@@ -45,6 +45,8 @@ internal static class Program
                 Application.DoEvents();
                 sw.Stop();
                 durations.Add(sw.Elapsed.TotalMilliseconds);
+                CheckHeader(form);
+                CheckRoundedControls(form);
                 if (!pages[i].Visible || pages.Where((p, j) => j != i).Any(p => p.Visible))
                     throw new Exception("Incorrect visible page " + i);
                 if (ThemePalette.IsLightMode)
@@ -96,7 +98,8 @@ internal static class Program
         {
             settingsPanel.ExpandSection(i);
             Application.DoEvents();
-            Console.WriteLine($"Settings group {i}: reachable");
+            CheckRoundedControls(form);
+            Console.WriteLine($"Settings group {i}: reachable; rounded controls PASS");
         }
         settingsPanel.ExpandSection(0);
         Application.DoEvents();
@@ -119,10 +122,55 @@ internal static class Program
             settingsTimes.Add(sw.Elapsed.TotalMilliseconds);
         }
         Console.WriteLine($"Settings warm median: {settingsTimes.OrderBy(x => x).ElementAt(2):F1}ms; samples={string.Join(", ", settingsTimes.Select(x => x.ToString("F1")))}");
+        settings.Language = "en";
+        form.RefreshLanguage();
+        form.Size = new Size(1050, 680);
+        Application.DoEvents();
+        CheckHeader(form);
+        CheckRoundedControls(form);
+        settings.Language = "vi";
+        form.RefreshLanguage();
+        Application.DoEvents();
+        CheckHeader(form);
+        Console.WriteLine("Header alignment: all 4 controls share top/bottom in all theme/tab passes and English/compact width.");
         durations.Sort();
         Console.WriteLine($"UI PASS: {durations.Count} real tab transitions, p95={durations[(int)Math.Ceiling(durations.Count * .95) - 1]:F1}ms (CI synthetic, includes event pump).");
         form.ForceClose();
         return 0;
+    }
+
+    private static void CheckHeader(MainForm form)
+    {
+        string[] names = { "_btnHeaderLunarPill", "_btnHeaderJarvis", "_btnThemeSwitch", "_btnLangSwitch" };
+        var buttons = names.Select(name => (Button)typeof(MainForm)
+            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!).ToArray();
+        if (buttons.Select(b => b.Top).Distinct().Count() != 1 ||
+            buttons.Select(b => b.Bottom).Distinct().Count() != 1 ||
+            buttons.Any(b => !b.Visible))
+            throw new Exception("Header actions are not aligned on the same row: " +
+                string.Join(", ", buttons.Select(b => $"{b.Text}: {b.Bounds}")));
+        for (int i = 1; i < buttons.Length; i++)
+            if (buttons[i-1].Right > buttons[i].Left)
+                throw new Exception("Header actions overlap");
+    }
+
+    private static void CheckRoundedControls(Control root)
+    {
+        foreach (var control in Descendants(root).Where(c => c.Visible && RoundedChrome.IsInteractive(c)
+                     && c.Width >= 12 && c.Height >= 12))
+        {
+            bool internalChild = false;
+            for (var parent = control.Parent; parent != null; parent = parent.Parent)
+                if (parent is DataGridView or ComboBox or NumericUpDown)
+                {
+                    internalChild = true;
+                    break;
+                }
+            if (internalChild) continue;
+            if (control.Region == null || control.Region.IsVisible(0, 0)
+                || !control.Region.IsVisible(control.Width / 2, control.Height / 2))
+                throw new Exception("Missing rounded geometry: " + control.GetType().Name + " " + control.Text);
+        }
     }
 
     private static IEnumerable<Control> Descendants(Control c)

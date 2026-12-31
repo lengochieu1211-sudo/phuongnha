@@ -228,6 +228,7 @@ internal sealed class KeyboardTestForm : Form
 
         Controls.Add(_canvas);
         Controls.Add(topBar);
+        RoundedChrome.AttachTree(this);
         UpdateStatus();
     }
 
