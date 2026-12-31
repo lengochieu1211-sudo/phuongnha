@@ -1,0 +1,241 @@
+namespace SysPulseMonitor.Models;
+
+public class SensorEntry
+{
+    public string HardwareName { get; set; } = "";
+    public string HardwareType { get; set; } = "";
+    public string SensorType { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Identifier { get; set; } = "";
+    public float? Value { get; set; }
+    public float? Min { get; set; }
+    public float? Max { get; set; }
+    public string Unit { get; set; } = "";
+}
+
+public class CpuCoreReading
+{
+    public int Index { get; set; }
+    public string Label { get; set; } = "";
+    public float? TempC { get; set; }
+    public float? ClockMhz { get; set; }
+    public float? LoadPercent { get; set; }
+}
+
+public class CpuInfo
+{
+    public string Name { get; set; } = "Unknown CPU";
+    public string Manufacturer { get; set; } = "";
+    public string Socket { get; set; } = "";
+    public string Architecture { get; set; } = "";
+    public string Description { get; set; } = "";
+    public int PhysicalCores { get; set; }
+    public int LogicalProcessors { get; set; }
+    public int BaseClockMhz { get; set; }
+    public int MaxClockMhz { get; set; }
+    public string L2Cache { get; set; } = "";
+    public string L3Cache { get; set; } = "";
+    public bool VirtualizationEnabled { get; set; }
+
+    // Live readings
+    public float? PackageTempC { get; set; }
+    public float? TotalLoadPercent { get; set; }
+    public float? CurrentClockMhz { get; set; }
+    public float? BusClockMhz { get; set; }
+    public float? PackagePowerW { get; set; }
+    public float? CoreVoltageV { get; set; }
+    public List<CpuCoreReading> Cores { get; set; } = new();
+}
+
+public class MotherboardInfo
+{
+    public string Manufacturer { get; set; } = "";
+    public string Product { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string SerialNumber { get; set; } = "";
+    public string BiosVendor { get; set; } = "";
+    public string BiosVersion { get; set; } = "";
+    public string BiosDate { get; set; } = "";
+    public string OsName { get; set; } = "";
+    public string OsVersion { get; set; } = "";
+    public string ComputerName { get; set; } = Environment.MachineName;
+    public TimeSpan Uptime { get; set; }
+    public List<SensorEntry> BoardSensors { get; set; } = new();
+}
+
+public class RamModuleInfo
+{
+    public string Slot { get; set; } = "";
+    public string Manufacturer { get; set; } = "";
+    public string PartNumber { get; set; } = "";
+    public string MemoryType { get; set; } = "";
+    public string FormFactor { get; set; } = "";
+    public double CapacityGb { get; set; }
+    public int SpeedMhz { get; set; }
+    public string Voltage { get; set; } = "";
+}
+
+public class MemoryInfo
+{
+    public double TotalGb { get; set; }
+    public double UsedGb { get; set; }
+    public double AvailableGb { get; set; }
+    public float LoadPercent { get; set; }
+    public double VirtualUsedGb { get; set; }
+    public double VirtualTotalGb { get; set; }
+    public List<RamModuleInfo> Modules { get; set; } = new();
+}
+
+public class GpuInfo
+{
+    public string Name { get; set; } = "";
+    public string Vendor { get; set; } = "";
+    public string DriverVersion { get; set; } = "";
+    public string Resolution { get; set; } = "";
+    public float? CoreTempC { get; set; }
+    public float? HotSpotTempC { get; set; }
+    public float? CoreLoadPercent { get; set; }
+    public float? MemoryLoadPercent { get; set; }
+    public float? CoreClockMhz { get; set; }
+    public float? MemoryClockMhz { get; set; }
+    public float? VramUsedMb { get; set; }
+    public float? VramTotalMb { get; set; }
+    public float? PowerW { get; set; }
+    public float? FanRpm { get; set; }
+    public float? FanPercent { get; set; }
+}
+
+public class DiskPartitionInfo
+{
+    public string DriveLetter { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string FileSystem { get; set; } = "";
+    public double TotalGb { get; set; }
+    public double FreeGb { get; set; }
+    public double UsedPercent => TotalGb > 0 ? ((TotalGb - FreeGb) / TotalGb) * 100.0 : 0;
+}
+
+public class StorageDriveInfo
+{
+    public string Name { get; set; } = "";
+    public string MediaType { get; set; } = "Disk"; // NVMe SSD / SATA SSD / HDD
+    public string InterfaceType { get; set; } = "";
+    public string Firmware { get; set; } = "";
+    public string SerialNumber { get; set; } = "";
+    public double SizeGb { get; set; }
+    public string HealthStatus { get; set; } = "";
+    public float? TempC { get; set; }
+    public float? RemainingLifePercent { get; set; }
+    public float? UsedSpacePercent { get; set; }
+    public float? ActivityPercent { get; set; }
+    public float? ReadRateMbPerSec { get; set; }
+    public float? WriteRateMbPerSec { get; set; }
+    public float? DataWrittenGb { get; set; }
+    public float? PowerOnHours { get; set; }
+}
+
+public class BatteryInfo
+{
+    public bool Present { get; set; }
+    public string Name { get; set; } = "";
+    public string Manufacturer { get; set; } = "";
+    public string Chemistry { get; set; } = "";
+    public string Status { get; set; } = "";
+    public bool IsPluggedIn { get; set; }
+    public bool IsCharging { get; set; }
+    public float? ChargePercent { get; set; }
+    public double? DesignCapacityMwh { get; set; }
+    public double? FullChargeCapacityMwh { get; set; }
+    public double? RemainingCapacityMwh { get; set; }
+
+    /// <summary>
+    /// Battery wear / degradation level in percent (0% = brand new, 100% = completely degraded).
+    /// Độ chai pin (%).
+    /// </summary>
+    public double? WearLevelPercent
+    {
+        get
+        {
+            if (ExplicitWearLevelPercent.HasValue)
+                return Math.Clamp(ExplicitWearLevelPercent.Value, 0.0, 100.0);
+            if (DesignCapacityMwh is > 0 && FullChargeCapacityMwh is >= 0)
+            {
+                double wear = (1.0 - (FullChargeCapacityMwh.Value / DesignCapacityMwh.Value)) * 100.0;
+                return Math.Clamp(wear, 0.0, 100.0);
+            }
+            return null;
+        }
+    }
+
+    public double? ExplicitWearLevelPercent { get; set; }
+
+    /// <summary>
+    /// Remaining battery health in percent (100% - WearLevelPercent).
+    /// Sức khỏe pin (%).
+    /// </summary>
+    public double? HealthPercent => WearLevelPercent.HasValue ? Math.Clamp(100.0 - WearLevelPercent.Value, 0.0, 100.0) : null;
+
+    public int? CycleCount { get; set; }
+    public float? VoltageV { get; set; }
+    public float? ChargeDischargeRateW { get; set; }
+    public TimeSpan? EstimatedRemaining { get; set; }
+}
+
+public class NetworkInfo
+{
+    public string ActiveAdapter { get; set; } = "";
+    public float DownloadBytesPerSec { get; set; }
+    public float UploadBytesPerSec { get; set; }
+    public double TotalDownloadedGb { get; set; }
+    public double TotalUploadedGb { get; set; }
+}
+
+public class FanInfo
+{
+    public string Source { get; set; } = "";
+    public string Name { get; set; } = "";
+    public float Rpm { get; set; }
+    public float? Percent { get; set; }
+}
+
+public class TopProcessInfo
+{
+    public int Pid { get; set; }
+    public string Name { get; set; } = "";
+    public float CpuPercent { get; set; }
+    public double MemoryMb { get; set; }
+}
+
+public class HardwareSnapshot
+{
+    public DateTime Timestamp { get; set; } = DateTime.Now;
+    public bool IsAdministrator { get; set; }
+    public CpuInfo Cpu { get; set; } = new();
+    public MotherboardInfo Motherboard { get; set; } = new();
+    public MemoryInfo Memory { get; set; } = new();
+    public List<GpuInfo> Gpus { get; set; } = new();
+    public List<StorageDriveInfo> Drives { get; set; } = new();
+    public List<DiskPartitionInfo> Partitions { get; set; } = new();
+    public BatteryInfo Battery { get; set; } = new();
+    public NetworkInfo Network { get; set; } = new();
+    public List<FanInfo> Fans { get; set; } = new();
+    public List<SensorEntry> AllSensors { get; set; } = new();
+    public List<TopProcessInfo> TopProcesses { get; set; } = new();
+
+    // Thread-safe immutable chart history snapshots
+    public float[] CpuTempHistory { get; set; } = Array.Empty<float>();
+    public float[] CpuLoadHistory { get; set; } = Array.Empty<float>();
+    public float[] GpuTempHistory { get; set; } = Array.Empty<float>();
+    public float[] DiskTempHistory { get; set; } = Array.Empty<float>();
+
+    public GpuInfo? PrimaryGpu =>
+        Gpus.OrderByDescending(g => g.CoreTempC.HasValue ? 2 : 0)
+            .ThenByDescending(g => g.VramTotalMb ?? 0)
+            .FirstOrDefault();
+
+    public float? HottestDriveTempC =>
+        Drives.Where(d => d.TempC.HasValue).Select(d => d.TempC!.Value).DefaultIfEmpty(float.NaN).Max() is var m && !float.IsNaN(m) ? m : null;
+
+    public float? PrimaryFanRpm =>
+        Fans.OrderByDescending(f => f.Rpm).Select(f => (float?)f.Rpm).FirstOrDefault();
+}

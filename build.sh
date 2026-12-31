@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJ="$ROOT_DIR/src/SysPulseMonitor/SysPulseMonitor.csproj"
+VERSION="1.3.5"
+
+echo "==> Cleaning previous publish/dist outputs..."
+rm -rf "$ROOT_DIR/publish" "$ROOT_DIR/dist"
+mkdir -p "$ROOT_DIR/publish/installer-payload" "$ROOT_DIR/publish/portable" "$ROOT_DIR/publish/lite" "$ROOT_DIR/dist"
+
+echo "==> 1/4 Publishing self-contained payload for Windows 10/11 Installer (win-x64)..."
+dotnet publish "$PROJ" \
+  -c Release \
+  -r win-x64 \
+  --self-contained true \
+  -p:PublishSingleFile=false \
+  -p:DebugType=none \
+  -p:DebugSymbols=false \
+  -o "$ROOT_DIR/publish/installer-payload"
+
+echo "==> 2/4 Publishing single-file Portable EXE (self-contained, zero prerequisites)..."
+dotnet publish "$PROJ" \
+  -c Release \
+  -r win-x64 \
+  --self-contained true \
+  -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true \
+  -p:DebugType=none \
+  -p:DebugSymbols=false \
+  -o "$ROOT_DIR/publish/portable"
+
+cp "$ROOT_DIR/publish/portable/SysPulseMonitor.TEST.exe" \
+   "$ROOT_DIR/dist/SysPulseMonitor-Portable-${VERSION}-win-x64.exe"
+
+echo "==> 3/4 Publishing ultra-lightweight Lite EXE (~2-3 MB, uses installed .NET 8 Desktop Runtime)..."
+dotnet publish "$PROJ" \
+  -c Release \
+  -r win-x64 \
+  --self-contained false \
+  -p:SelfContained=false \
+  -p:PublishSingleFile=true \
+  -p:DebugType=none \
+  -p:DebugSymbols=false \
+  --force \
+  -o "$ROOT_DIR/publish/lite"
+
+cp "$ROOT_DIR/publish/lite/SysPulseMonitor.TEST.exe" \
+   "$ROOT_DIR/dist/SysPulseMonitor-Lite-${VERSION}-win-x64.exe"
+
+echo "==> 4/4 Building NSIS Windows Installer EXE..."
+(cd "$ROOT_DIR/installer" && makensis SysPulseMonitor.nsi)
+
+echo ""
+echo "==> Build complete! Artifacts in $ROOT_DIR/dist:"
+ls -lh "$ROOT_DIR/dist"
+file "$ROOT_DIR/dist"/*.exe

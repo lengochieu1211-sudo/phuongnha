@@ -1,0 +1,259 @@
+using SysPulseMonitor.Models;
+
+namespace SysPulseMonitor.Services;
+
+public static class FormattingHelper
+{
+    public static float ToDisplayTemp(float tempC, bool useFahrenheit) =>
+        useFahrenheit ? (tempC * 9f / 5f) + 32f : tempC;
+
+    public static string FormatTemp(float? tempC, bool useFahrenheit, string fallback = "--")
+    {
+        if (!tempC.HasValue || float.IsNaN(tempC.Value) || float.IsInfinity(tempC.Value))
+            return fallback;
+        float val = ToDisplayTemp(tempC.Value, useFahrenheit);
+        string unit = useFahrenheit ? "°F" : "°C";
+        return $"{val:0.#}{unit}";
+    }
+
+    public static string FormatTempShort(float? tempC, bool useFahrenheit)
+    {
+        if (!tempC.HasValue || float.IsNaN(tempC.Value)) return "--";
+        float val = ToDisplayTemp(tempC.Value, useFahrenheit);
+        return $"{Math.Round(val):0}{(useFahrenheit ? "°F" : "°C")}";
+    }
+
+    public static string FormatPercent(float? pct, string fallback = "--")
+    {
+        if (!pct.HasValue || float.IsNaN(pct.Value)) return fallback;
+        return $"{pct.Value:0.#}%";
+    }
+
+    public static string FormatPercent(double? pct, string fallback = "--")
+    {
+        if (!pct.HasValue || double.IsNaN(pct.Value)) return fallback;
+        return $"{pct.Value:0.#}%";
+    }
+
+    public static string FormatClock(float? mhz)
+    {
+        if (!mhz.HasValue || mhz.Value <= 0) return "--";
+        return mhz.Value >= 1000f ? $"{mhz.Value / 1000f:0.00} GHz" : $"{mhz.Value:0} MHz";
+    }
+
+    public static string FormatNetSpeed(float bytesPerSec)
+    {
+        if (bytesPerSec < 1024f) return $"{bytesPerSec:0} B/s";
+        if (bytesPerSec < 1024f * 1024f) return $"{bytesPerSec / 1024f:0.#} KB/s";
+        if (bytesPerSec < 1024f * 1024f * 1024f) return $"{bytesPerSec / (1024f * 1024f):0.0} MB/s";
+        return $"{bytesPerSec / (1024f * 1024f * 1024f):0.00} GB/s";
+    }
+
+    public static Color GetTemperatureColor(float? tempC, AppSettings settings, Color normalColor, bool lightTheme = false)
+    {
+        if (!tempC.HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
+        if (tempC.Value >= settings.TempCriticalC) return lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113);
+        if (tempC.Value >= settings.TempWarningC) return lightTheme ? Color.FromArgb(217, 119, 6) : Color.FromArgb(251, 191, 36);
+        return normalColor;
+    }
+
+    public static Color GetDiskTemperatureColor(float? tempC, AppSettings settings, Color normalColor, bool lightTheme = false)
+    {
+        if (!tempC.HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
+        float crit = settings.DiskTempAlertC;
+        float warn = Math.Max(42f, crit - 8f);
+        if (tempC.Value >= crit) return lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113);
+        if (tempC.Value >= warn) return lightTheme ? Color.FromArgb(217, 119, 6) : Color.FromArgb(251, 191, 36);
+        return normalColor;
+    }
+
+    public static Color GetWearLevelColor(double? wearPercent, bool lightTheme = false)
+    {
+        if (!wearPercent.HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
+        if (wearPercent.Value >= 40.0) return lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113);
+        if (wearPercent.Value >= 20.0) return lightTheme ? Color.FromArgb(217, 119, 6) : Color.FromArgb(251, 191, 36);
+        return lightTheme ? Color.FromArgb(5, 150, 105) : Color.FromArgb(52, 211, 153);
+    }
+
+    public static string GetWearAssessment(double? wearPercent, bool vi)
+    {
+        if (!wearPercent.HasValue) return vi ? "Không xác định" : "Unknown";
+        if (wearPercent.Value < 10.0) return vi ? "Rất tốt (Gần như mới)" : "Excellent (Like New)";
+        if (wearPercent.Value < 20.0) return vi ? "Tốt (Hao mòn nhẹ)" : "Good (Light Wear)";
+        if (wearPercent.Value < 35.0) return vi ? "Trung bình (Đã chai vừa)" : "Fair (Moderate Wear)";
+        if (wearPercent.Value < 50.0) return vi ? "Chai nhiều (Nên cân nhắc thay pin)" : "Worn (Consider Replacement)";
+        return vi ? "Chai nghiêm trọng (Cần thay pin)" : "Critical Wear (Replace Soon)";
+    }
+
+    public static Color ParseHexColor(string? hex, Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        try
+        {
+            return ColorTranslator.FromHtml(hex);
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    public static List<(string Label, string Value, Color ValueColor)> BuildMetricTokens(
+        HardwareSnapshot snap,
+        MetricSelection sel,
+        AppSettings settings,
+        bool compactLabels,
+        bool lightTheme = false)
+    {
+        var items = new List<(string, string, Color)>();
+        Color normalVal = lightTheme ? Color.FromArgb(15, 23, 42) : Color.FromArgb(241, 245, 249);
+        Color accentCyan = lightTheme ? Color.FromArgb(2, 132, 199) : Color.FromArgb(56, 189, 248);
+        Color accentGreen = lightTheme ? Color.FromArgb(5, 150, 105) : Color.FromArgb(52, 211, 153);
+        Color accentPurple = lightTheme ? Color.FromArgb(124, 58, 237) : Color.FromArgb(167, 139, 250);
+
+        if (sel.CpuTemp)
+        {
+            items.Add((
+                "CPU",
+                FormatTempShort(snap.Cpu.PackageTempC, settings.UseFahrenheit),
+                GetTemperatureColor(snap.Cpu.PackageTempC, settings, accentCyan, lightTheme)));
+        }
+
+        if (sel.CpuLoad)
+        {
+            items.Add((
+                sel.CpuTemp ? (compactLabels ? (settings.IsVietnamese ? "Tải" : "Load") : "CPU%") : "CPU",
+                FormatPercent(snap.Cpu.TotalLoadPercent),
+                normalVal));
+        }
+
+        if (sel.CpuClock && snap.Cpu.CurrentClockMhz.HasValue)
+        {
+            items.Add(("CLK", FormatClock(snap.Cpu.CurrentClockMhz), accentCyan));
+        }
+
+        if (sel.CpuPower && snap.Cpu.PackagePowerW.HasValue)
+        {
+            items.Add(("PWR", $"{snap.Cpu.PackagePowerW.Value:0.#}W", accentPurple));
+        }
+
+        var gpu = snap.PrimaryGpu;
+        if (sel.GpuTemp && gpu != null)
+        {
+            items.Add((
+                "GPU",
+                FormatTempShort(gpu.CoreTempC, settings.UseFahrenheit),
+                GetTemperatureColor(gpu.CoreTempC, settings, accentGreen, lightTheme)));
+        }
+
+        if (sel.GpuLoad && gpu != null)
+        {
+            items.Add((
+                sel.GpuTemp ? "GPU%" : "GPU",
+                FormatPercent(gpu.CoreLoadPercent),
+                normalVal));
+        }
+
+        if (sel.RamUsage)
+        {
+            string val = compactLabels
+                ? $"{snap.Memory.LoadPercent:0}%"
+                : $"{snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.#}G ({snap.Memory.LoadPercent:0}%)";
+            items.Add(("RAM", val, accentPurple));
+        }
+
+        if (sel.DiskTemp)
+        {
+            if (sel.DiskAllDrives && snap.Drives.Any(d => d.TempC.HasValue))
+            {
+                int idx = 1;
+                foreach (var d in snap.Drives.Where(d => d.TempC.HasValue).Take(4))
+                {
+                    string tag = d.MediaType.Contains("NVMe", StringComparison.OrdinalIgnoreCase)
+                        ? $"NVMe{idx}"
+                        : d.MediaType.Contains("SSD", StringComparison.OrdinalIgnoreCase)
+                            ? $"SSD{idx}"
+                            : $"HDD{idx}";
+                    items.Add((
+                        tag,
+                        FormatTempShort(d.TempC, settings.UseFahrenheit),
+                        GetDiskTemperatureColor(d.TempC, settings, accentCyan, lightTheme)));
+                    idx++;
+                }
+            }
+            else
+            {
+                float? hottest = snap.HottestDriveTempC;
+                string label = snap.Drives.Any(d => d.MediaType.Contains("SSD", StringComparison.OrdinalIgnoreCase) || d.MediaType.Contains("NVMe", StringComparison.OrdinalIgnoreCase))
+                    ? "SSD"
+                    : "HDD";
+                items.Add((
+                    label,
+                    FormatTempShort(hottest, settings.UseFahrenheit),
+                    GetDiskTemperatureColor(hottest, settings, accentCyan, lightTheme)));
+            }
+        }
+
+        if (sel.BatteryPercent && snap.Battery.Present)
+        {
+            string chg = snap.Battery.IsCharging ? "⚡" : "";
+            items.Add((
+                settings.IsVietnamese ? "Pin" : "BAT",
+                $"{chg}{FormatPercent(snap.Battery.ChargePercent)}",
+                snap.Battery.ChargePercent is < 20f ? (lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113)) : accentGreen));
+        }
+
+        if (sel.BatteryWear && snap.Battery.Present)
+        {
+            items.Add((
+                settings.IsVietnamese ? "Chai" : "Wear",
+                FormatPercent(snap.Battery.WearLevelPercent),
+                GetWearLevelColor(snap.Battery.WearLevelPercent, lightTheme)));
+        }
+
+        if (sel.NetSpeed)
+        {
+            items.Add((
+                "↓",
+                FormatNetSpeed(snap.Network.DownloadBytesPerSec),
+                accentCyan));
+            items.Add((
+                "↑",
+                FormatNetSpeed(snap.Network.UploadBytesPerSec),
+                accentGreen));
+        }
+
+        if (sel.FanRpm && snap.PrimaryFanRpm.HasValue)
+        {
+            items.Add(("FAN", $"{snap.PrimaryFanRpm.Value:0} RPM", normalVal));
+        }
+
+        if (sel.LunarDate)
+        {
+            var lunar = VietnameseLunarCalendar.FromSolar(DateTime.Now);
+            Color lunarCol = lunar.IsMung1OrRam
+                ? Color.FromArgb(251, 191, 36)
+                : (lightTheme ? Color.FromArgb(180, 83, 9) : Color.FromArgb(253, 224, 71));
+            string leap = lunar.IsLeapMonth ? (settings.IsVietnamese ? "N" : "L") : "";
+            items.Add((
+                settings.IsVietnamese ? "ÂL" : "LUN",
+                $"{lunar.Day}/{lunar.Month}{leap}",
+                lunarCol));
+        }
+
+        if (sel.ClockTime)
+        {
+            items.Add((
+                "",
+                DateTime.Now.ToString("HH:mm"),
+                normalVal));
+        }
+
+        if (items.Count == 0)
+        {
+            items.Add(("CPU", FormatTempShort(snap.Cpu.PackageTempC, settings.UseFahrenheit), accentCyan));
+        }
+
+        return items;
+    }
+}

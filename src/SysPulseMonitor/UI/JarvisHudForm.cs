@@ -1,0 +1,950 @@
+using System.Drawing.Drawing2D;
+using SysPulseMonitor.Models;
+using SysPulseMonitor.Native;
+using SysPulseMonitor.Services;
+
+namespace SysPulseMonitor.UI;
+
+/// <summary>
+/// Holographic Iron Man J.A.R.V.I.S. Interactive Console (pure native WinForms + GDI+, ZERO WebView).
+/// Supports text & voice commands, live telemetry strip, animated voice waveform,
+/// proactive Sentinel warning cards, and 1-click guided actions.
+/// </summary>
+internal sealed class JarvisHudForm : Form
+{
+    private const int MaxMessages = 30;
+
+    private readonly AppSettings _settings;
+    private readonly JarvisAssistantService _brain;
+    private readonly JarvisVoiceService _voice;
+    private readonly Func<HardwareSnapshot> _getSnapshot;
+    private readonly ReminderService _reminders;
+    private readonly Action<JarvisActionType, int> _executeAction;
+    private readonly Action _onSettingsChanged;
+
+    private readonly List<string> _commandHistory = new();
+    private int _historyCursor = -1;
+    private bool _hasGreeted;
+
+    private Panel _headerPanel = null!;
+    private Panel _bottomArea = null!;
+    private Panel _wavePanel = null!;
+    private Label _lblTitle = null!;
+    private Label _lblSubtitle = null!;
+    private Label _lblTelemetryStrip = null!;
+    private Button _btnLang = null!;
+    private Button _btnMute = null!;
+    private Button _btnBrief = null!;
+    private Button _btnClose = null!;
+    private FlowLayoutPanel _chatFlow = null!;
+    private FlowLayoutPanel _chipsFlow = null!;
+    private TextBox _txtInput = null!;
+    private Button _btnMic = null!;
+    private Button _btnSend = null!;
+    private Label _lblMicStatus = null!;
+    private readonly System.Windows.Forms.Timer _waveTimer;
+
+    private bool _dragging;
+    private Point _dragMouse;
+    private Point _dragForm;
+    private float _wavePhase;
+    private bool _isSpeaking;
+    private bool _isListening;
+    private int _audioLevel;
+
+    public JarvisHudForm(
+        AppSettings settings,
+        JarvisAssistantService brain,
+        JarvisVoiceService voice,
+        Func<HardwareSnapshot> getSnapshot,
+        ReminderService reminders,
+        Action<JarvisActionType, int> executeAction,
+        Action onSettingsChanged)
+    {
+        _settings = settings;
+        _brain = brain;
+        _voice = voice;
+        _getSnapshot = getSnapshot;
+        _reminders = reminders;
+        _executeAction = executeAction;
+        _onSettingsChanged = onSettingsChanged;
+
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        DoubleBuffered = true;
+        Size = new Size(476, 594);
+        BackColor = ThemePalette.BgWindow;
+        ForeColor = ThemePalette.TextPrimary;
+        KeyPreview = true;
+
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                _voice.StopListening();
+                Hide();
+            }
+        };
+
+        _waveTimer = new System.Windows.Forms.Timer { Interval = 60 };
+        _waveTimer.Tick += (_, _) =>
+        {
+            if (!Visible || IsDisposed) return;
+            _wavePhase = (_wavePhase + 0.25f) % (float)(Math.PI * 2.0);
+            _wavePanel?.Invalidate();
+        };
+
+        BuildUi();
+        HookVoiceEvents();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= Win32Api.WS_EX_TOOLWINDOW | Win32Api.WS_EX_TOPMOST;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Win32Api.ApplyWindowBackdrop(Handle, dark: !ThemePalette.IsLightMode, liquidGlass: ThemePalette.IsLiquidGlass, transientOverlay: true);
+    }
+
+    private void HookVoiceEvents()
+    {
+        _voice.SpeakingStateChanged += speaking => SafeUi(() =>
+        {
+            _isSpeaking = speaking;
+            UpdateSubtitle();
+            _wavePanel.Invalidate();
+        });
+        _voice.ListeningStateChanged += listening => SafeUi(() =>
+        {
+            _isListening = listening;
+            UpdateMicButtonStyle();
+            UpdateSubtitle();
+            _wavePanel.Invalidate();
+        });
+        _voice.AudioLevelChanged += level => SafeUi(() =>
+        {
+            _audioLevel = level;
+            if (_isListening) _wavePanel.Invalidate();
+        });
+        _voice.CommandRecognized += cmd => SafeUi(() =>
+        {
+            _lblMicStatus.Text = _settings.UseJarvisVietnamese ? $"🎙 Nhận diện: \"{cmd}\"" : $"🎙 Heard: \"{cmd}\"";
+            SubmitUserQuery(cmd);
+        });
+    }
+
+    private void BuildUi()
+    {
+        // 1. Top HUD Header (Draggable)
+        _headerPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 58,
+            BackColor = ThemePalette.BgHeader,
+            Tag = "header",
+            Padding = new Padding(14, 8, 10, 8),
+            Cursor = Cursors.SizeAll
+        };
+        _headerPanel.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(90, ThemePalette.AccentCyan), 1f);
+            e.Graphics.DrawLine(pen, 0, _headerPanel.Height - 1, _headerPanel.Width, _headerPanel.Height - 1);
+        };
+        _headerPanel.MouseDown += OnHeaderMouseDown;
+        _headerPanel.MouseMove += OnHeaderMouseMove;
+        _headerPanel.MouseUp += (_, _) => _dragging = false;
+
+        _wavePanel = new BufferedPanel { Dock = DockStyle.Left, Width = 42, BackColor = Color.Transparent };
+        _wavePanel.Paint += OnWavePanelPaint;
+        _wavePanel.MouseDown += OnHeaderMouseDown;
+        _wavePanel.MouseMove += OnHeaderMouseMove;
+        _wavePanel.MouseUp += (_, _) => _dragging = false;
+
+        var titleStack = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(8, 0, 4, 0) };
+        _lblTitle = new Label
+        {
+            Text = "J.A.R.V.I.S.  //  SYSPULSE",
+            Dock = DockStyle.Top,
+            Height = 22,
+            Font = new Font("Segoe UI", 10.2f, FontStyle.Bold),
+            ForeColor = ThemePalette.AccentCyan,
+            Tag = "accent"
+        };
+        _lblSubtitle = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 18,
+            Font = new Font("Segoe UI", 8.0f),
+            ForeColor = ThemePalette.TextSecondary
+        };
+        _lblTitle.MouseDown += OnHeaderMouseDown;
+        _lblTitle.MouseMove += OnHeaderMouseMove;
+        _lblTitle.MouseUp += (_, _) => _dragging = false;
+        _lblSubtitle.MouseDown += OnHeaderMouseDown;
+        _lblSubtitle.MouseMove += OnHeaderMouseMove;
+        _lblSubtitle.MouseUp += (_, _) => _dragging = false;
+        titleStack.Controls.Add(_lblSubtitle);
+        titleStack.Controls.Add(_lblTitle);
+
+        var rightBtns = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Padding = new Padding(0, 6, 0, 0)
+        };
+
+        _btnLang = MakeHeaderBtn("VI", 38);
+        _btnLang.Click += (_, _) => ToggleJarvisLanguage();
+
+        _btnBrief = MakeHeaderBtn("📡", 32);
+        _btnBrief.Click += (_, _) => SubmitUserQuery(_settings.UseJarvisVietnamese ? "Tình trạng máy" : "System status");
+
+        _btnMute = MakeHeaderBtn("🔊", 32);
+        _btnMute.Click += (_, _) =>
+        {
+            _settings.JarvisVoiceEnabled = !_settings.JarvisVoiceEnabled;
+            if (!_settings.JarvisVoiceEnabled) _voice.StopSpeaking();
+            SettingsService.SaveAsync(_settings);
+            UpdateMuteButton();
+            _onSettingsChanged();
+        };
+
+        _btnClose = MakeHeaderBtn("✕", 32);
+        _btnClose.Click += (_, _) =>
+        {
+            _voice.StopListening();
+            Hide();
+        };
+
+        rightBtns.Controls.AddRange(new Control[] { _btnLang, _btnBrief, _btnMute, _btnClose });
+        _headerPanel.Controls.Add(titleStack);
+        _headerPanel.Controls.Add(_wavePanel);
+        _headerPanel.Controls.Add(rightBtns);
+
+        // 2. Live Telemetry Status Strip
+        _lblTelemetryStrip = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            BackColor = ThemePalette.BgAltRow,
+            ForeColor = ThemePalette.AccentCyan,
+            Font = new Font("Consolas", 8.2f, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(14, 0, 12, 0)
+        };
+
+        // 3. Bottom Input & Quick Chips Dock
+        _bottomArea = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 118,
+            BackColor = ThemePalette.BgSidebar,
+            Tag = "sidebar",
+            Padding = new Padding(12, 6, 12, 10)
+        };
+        _bottomArea.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(80, ThemePalette.AccentCyan), 1f);
+            e.Graphics.DrawLine(pen, 0, 0, _bottomArea.Width, 0);
+        };
+
+        _chipsFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 32,
+            WrapContents = false,
+            AutoScroll = false,
+            BackColor = Color.Transparent
+        };
+
+        _lblMicStatus = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 18,
+            Font = new Font("Segoe UI", 7.8f, FontStyle.Italic),
+            ForeColor = ThemePalette.TextSecondary,
+            Tag = "secondary",
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+
+        var inputRow = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = Color.Transparent };
+        _txtInput = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            BackColor = ThemePalette.BgInput,
+            ForeColor = ThemePalette.TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9.6f)
+        };
+        _txtInput.KeyDown += OnInputKeyDown;
+
+        var rightInputFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            Width = 136,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Padding = new Padding(6, 0, 0, 0)
+        };
+        _btnMic = new Button
+        {
+            Text = "🎙",
+            Width = 42,
+            Height = 30,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 6, 0)
+        };
+        ThemePalette.StyleNeutralButton(_btnMic, accentText: true);
+        _btnMic.Click += (_, _) => ToggleMicListening();
+
+        _btnSend = new Button
+        {
+            Text = "Gửi",
+            Width = 78,
+            Height = 30,
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            Cursor = Cursors.Hand
+        };
+        ThemePalette.StylePrimaryButton(_btnSend);
+        _btnSend.Click += (_, _) => SubmitCurrentInput();
+
+        rightInputFlow.Controls.Add(_btnMic);
+        rightInputFlow.Controls.Add(_btnSend);
+        inputRow.Controls.Add(_txtInput);
+        inputRow.Controls.Add(rightInputFlow);
+
+        _bottomArea.Controls.Add(inputRow);
+        _bottomArea.Controls.Add(_lblMicStatus);
+        _bottomArea.Controls.Add(_chipsFlow);
+
+        // 4. Scrollable Conversation Feed
+        _chatFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = ThemePalette.BgWindow,
+            Tag = "window",
+            Padding = new Padding(12, 10, 12, 10)
+        };
+
+        Controls.Add(_chatFlow);
+        Controls.Add(_bottomArea);
+        Controls.Add(_lblTelemetryStrip);
+        Controls.Add(_headerPanel);
+
+        RefreshLocalizedChrome();
+    }
+
+    public void RefreshLocalizedChrome()
+    {
+        bool vi = _settings.UseJarvisVietnamese;
+        _btnSend.Text = vi ? "Gửi" : "Send";
+        _txtInput.PlaceholderText = vi
+            ? "Hỏi J.A.R.V.I.S. bằng Tiếng Việt (hoặc Win+H để nói)..."
+            : "Ask J.A.R.V.I.S. (or press Win+H for Voice Typing)...";
+        _lblMicStatus.Text = vi
+            ? "💡 Bấm [VI] ở góc trên để đổi Tiếng Việt / English, hoặc nhấn Win+H để nói Tiếng Việt."
+            : "💡 Click [EN] in the header to switch VI / EN, or press Win+H for Windows Voice Typing.";
+
+        ApplyThemeOnly();
+        RebuildQuickChips();
+    }
+
+    private void ToggleJarvisLanguage()
+    {
+        bool nextVi = !_settings.UseJarvisVietnamese;
+        _settings.JarvisVoiceLanguage = nextVi ? "vi" : "en";
+        SettingsService.SaveAsync(_settings);
+        _voice.RefreshInstalledVoices();
+        RefreshLocalizedChrome();
+        UpdateTelemetry(_getSnapshot());
+        _onSettingsChanged();
+
+        var actions = new List<JarvisQuickAction>();
+        if (nextVi && !_voice.HasVietnameseVoice)
+            actions.Add(new("⬇ Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
+        actions.Add(new(nextVi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
+
+        string voiceNoteVi = _voice.HasVietnameseVoice
+            ? $"Đang dùng giọng Tiếng Việt bản địa: {_voice.ActiveVietnameseVoiceDisplayName}."
+            : "Máy chưa cài gói giọng Microsoft An (vi-VN) — bạn có thể bấm nút bên dưới để cài nhanh trong Windows Settings.";
+
+        var msg = new JarvisResponse(
+            nextVi
+                ? $"🇻🇳 Đã chuyển J.A.R.V.I.S. sang Tiếng Việt.\n• {voiceNoteVi}"
+                : "🇺🇸 Switched J.A.R.V.I.S. to English mode. Click [EN] anytime to return to Tiếng Việt.",
+            "Đã chuyển trợ lý ảo sang Tiếng Việt. Tôi sẵn sàng hỗ trợ bạn.",
+            "Switched J.A.R.V.I.S. to English mode, sir.",
+            JarvisSeverity.Nominal,
+            actions);
+        AppendJarvisMessage(msg);
+
+        if (_settings.JarvisVoiceEnabled)
+            _voice.Speak(msg.SpokenTextVi, msg.SpokenTextEn, nextVi, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+    }
+
+    private void UpdateLangButton()
+    {
+        if (_btnLang == null || _btnLang.IsDisposed) return;
+        bool vi = _settings.UseJarvisVietnamese;
+        _btnLang.Text = vi ? "VI" : "EN";
+        if (vi)
+            ThemePalette.StylePrimaryButton(_btnLang);
+        else
+            ThemePalette.StyleNeutralButton(_btnLang, accentText: true);
+    }
+
+    public void ApplyThemeOnly()
+    {
+        BackColor = ThemePalette.BgWindow;
+        ForeColor = ThemePalette.TextPrimary;
+        _headerPanel.BackColor = ThemePalette.BgHeader;
+        _bottomArea.BackColor = ThemePalette.BgSidebar;
+        _chatFlow.BackColor = ThemePalette.BgWindow;
+        _lblTelemetryStrip.BackColor = ThemePalette.BgAltRow;
+        _lblTelemetryStrip.ForeColor = ThemePalette.AccentCyan;
+        _lblTitle.ForeColor = ThemePalette.AccentCyan;
+        _lblMicStatus.ForeColor = ThemePalette.TextSecondary;
+        _txtInput.BackColor = ThemePalette.BgInput;
+        _txtInput.ForeColor = ThemePalette.TextPrimary;
+
+        ThemePalette.RefreshControlTree(this, invalidate: false);
+        ThemePalette.StyleNeutralButton(_btnBrief);
+        ThemePalette.StyleNeutralButton(_btnClose);
+        ThemePalette.StylePrimaryButton(_btnSend);
+        UpdateLangButton();
+        UpdateMuteButton();
+        UpdateMicButtonStyle();
+        UpdateSubtitle();
+
+        Opacity = ThemePalette.IsLiquidGlass ? 0.94 : 1.0;
+        if (IsHandleCreated)
+            Win32Api.ApplyWindowBackdrop(Handle, dark: !ThemePalette.IsLightMode, liquidGlass: ThemePalette.IsLiquidGlass, transientOverlay: true);
+        if (Visible) Invalidate(true);
+    }
+
+    private void RebuildQuickChips()
+    {
+        var old = _chipsFlow.Controls.Cast<Control>().ToList();
+        _chipsFlow.Controls.Clear();
+        foreach (var c in old) c.Dispose();
+
+        bool vi = _settings.UseJarvisVietnamese;
+        var chips = vi
+            ? new[]
+            {
+                ("Tổng quan", "Tình trạng máy"),
+                ("Nhiệt độ", "Nhiệt độ máy"),
+                ("Pin & Chai", "Kiểm tra pin"),
+                ("Máy lag?", "Sao máy lag"),
+                ("Âm lịch", "Âm lịch hôm nay"),
+                ("Kiểm tra", "Kiểm tra máy")
+            }
+            : new[]
+            {
+                ("Status", "System status"),
+                ("Temps", "Temperatures"),
+                ("Battery", "Battery wear"),
+                ("Lag?", "Why is PC slow"),
+                ("Lunar", "Lunar calendar"),
+                ("Check PC", "PC Diagnostics")
+            };
+
+        foreach (var (label, query) in chips)
+        {
+            var b = new Button
+            {
+                Text = label,
+                AutoSize = true,
+                Height = 24,
+                Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
+                Padding = new Padding(4, 0, 4, 0),
+                Margin = new Padding(0, 2, 5, 2),
+                Cursor = Cursors.Hand
+            };
+            ThemePalette.StyleNeutralButton(b, accentText: true);
+            string qCopy = query;
+            b.Click += (_, _) => SubmitUserQuery(qCopy);
+            _chipsFlow.Controls.Add(b);
+        }
+    }
+
+    public void UpdateTelemetry(HardwareSnapshot snap)
+    {
+        if (IsDisposed) return;
+        bool vi = _settings.UseJarvisVietnamese;
+        bool f = _settings.UseFahrenheit;
+        var lunar = VietnameseLunarCalendar.FromSolar(DateTime.Now);
+
+        string cpu = FormattingHelper.FormatTempShort(snap.Cpu.PackageTempC, f);
+        string gpu = FormattingHelper.FormatTempShort(snap.PrimaryGpu?.CoreTempC, f);
+        string ssd = FormattingHelper.FormatTempShort(snap.HottestDriveTempC, f);
+        string bat = snap.Battery.Present ? $" • {(vi ? "PIN" : "BAT")} {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)}" : "";
+        _lblTelemetryStrip.Text = $"CPU {cpu} • GPU {gpu} • RAM {snap.Memory.LoadPercent:0}% • SSD {ssd}{bat} • {lunar.ShortLabel(vi)}";
+    }
+
+    public void ShowAnchoredNear(Point orbLocation, Size orbSize)
+    {
+        _voice.RefreshInstalledVoices();
+        RefreshLocalizedChrome();
+        UpdateTelemetry(_getSnapshot());
+
+        if (!_hasGreeted)
+        {
+            _hasGreeted = true;
+            var greeting = _brain.BuildStartupGreeting(_getSnapshot(), _settings);
+            AppendJarvisMessage(greeting);
+            if (_settings.JarvisVoiceEnabled && _settings.JarvisStartupGreeting)
+                _voice.Speak(greeting.SpokenTextVi, greeting.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+        }
+
+        var wa = Screen.FromPoint(orbLocation).WorkingArea;
+        int x = orbLocation.X + orbSize.Width - Width;
+        if (x < wa.Left + 10) x = orbLocation.X;
+        x = Math.Clamp(x, wa.Left + 10, Math.Max(wa.Left + 10, wa.Right - Width - 10));
+
+        int y = orbLocation.Y - Height - 10;
+        if (y < wa.Top + 10) y = orbLocation.Y + orbSize.Height + 10;
+        y = Math.Clamp(y, wa.Top + 10, Math.Max(wa.Top + 10, wa.Bottom - Height - 10));
+
+        Location = new Point(x, y);
+        Show();
+        BringToFront();
+        Activate();
+        _waveTimer.Start();
+        _txtInput.Focus();
+    }
+
+    public void ToggleAnchoredNear(Point orbLocation, Size orbSize)
+    {
+        if (Visible)
+        {
+            _voice.StopListening();
+            _waveTimer.Stop();
+            Hide();
+        }
+        else
+        {
+            ShowAnchoredNear(orbLocation, orbSize);
+        }
+    }
+
+    public void PushSentinelAlert(JarvisSentinelAlert alert, bool speakNow)
+    {
+        if (IsDisposed) return;
+        _hasGreeted = true;
+        var resp = new JarvisResponse(
+            $"⚠ {alert.Title}\n{alert.Message}",
+            alert.SpokenTextVi,
+            alert.SpokenTextEn,
+            alert.Severity,
+            alert.Actions);
+        AppendJarvisMessage(resp);
+
+        if (speakNow && _settings.JarvisVoiceEnabled)
+            _voice.Speak(alert.SpokenTextVi, alert.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+    }
+
+    public void SpeakQuickBriefing()
+    {
+        var brief = _brain.ProcessQuery(_settings.UseJarvisVietnamese ? "Tình trạng máy" : "System status", _getSnapshot(), _settings, _reminders.Items);
+        _hasGreeted = true;
+        AppendJarvisMessage(brief);
+        if (_settings.JarvisVoiceEnabled)
+            _voice.Speak(brief.SpokenTextVi, brief.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+    }
+
+    private void ToggleMicListening()
+    {
+        if (_isListening)
+        {
+            _voice.StopListening();
+            _lblMicStatus.Text = _settings.UseJarvisVietnamese ? "Đã dừng lắng nghe." : "Listening stopped.";
+            return;
+        }
+        var (_, msg) = _voice.StartListening(_settings.UseJarvisVietnamese);
+        _lblMicStatus.Text = msg;
+    }
+
+    private void OnInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Enter)
+        {
+            e.SuppressKeyPress = true;
+            SubmitCurrentInput();
+        }
+        else if (e.KeyCode == Keys.Up && _commandHistory.Count > 0)
+        {
+            e.SuppressKeyPress = true;
+            _historyCursor = _historyCursor <= 0 ? _commandHistory.Count - 1 : _historyCursor - 1;
+            _txtInput.Text = _commandHistory[_historyCursor];
+            _txtInput.SelectionStart = _txtInput.Text.Length;
+        }
+        else if (e.KeyCode == Keys.Down && _commandHistory.Count > 0)
+        {
+            e.SuppressKeyPress = true;
+            _historyCursor = (_historyCursor + 1) % _commandHistory.Count;
+            _txtInput.Text = _commandHistory[_historyCursor];
+            _txtInput.SelectionStart = _txtInput.Text.Length;
+        }
+    }
+
+    private void SubmitCurrentInput()
+    {
+        string text = (_txtInput.Text ?? "").Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        _txtInput.Clear();
+        _commandHistory.Add(text);
+        if (_commandHistory.Count > 40) _commandHistory.RemoveAt(0);
+        _historyCursor = -1;
+        SubmitUserQuery(text);
+    }
+
+    private void SubmitUserQuery(string text)
+    {
+        AppendUserMessage(text);
+        var resp = _brain.ProcessQuery(text, _getSnapshot(), _settings, _reminders.Items);
+        AppendJarvisMessage(resp);
+
+        if (resp.DirectAction != JarvisActionType.None)
+            _executeAction(resp.DirectAction, resp.DirectTabIndex);
+
+        if (_settings.JarvisVoiceEnabled && (!string.IsNullOrWhiteSpace(resp.SpokenTextVi) || !string.IsNullOrWhiteSpace(resp.SpokenTextEn)))
+            _voice.Speak(resp.SpokenTextVi, resp.SpokenTextEn, _settings.UseJarvisVietnamese, _settings.JarvisVoiceRate, _settings.JarvisVoiceVolume);
+    }
+
+    private void AppendUserMessage(string text)
+    {
+        TrimOldMessages();
+        int cardW = Math.Max(260, _chatFlow.ClientSize.Width - 36);
+        var wrap = new Panel
+        {
+            Width = cardW,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        var bubble = new Panel
+        {
+            AutoSize = true,
+            MaximumSize = new Size(cardW - 36, 0),
+            BackColor = ThemePalette.AccentPrimaryBg,
+            Tag = "user-bubble",
+            Padding = new Padding(10, 7, 10, 7),
+            Dock = DockStyle.Right
+        };
+        var lbl = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            MaximumSize = new Size(cardW - 60, 0),
+            Font = new Font("Segoe UI", 9.0f, FontStyle.Bold),
+            ForeColor = Color.White
+        };
+        bubble.Controls.Add(lbl);
+        wrap.Controls.Add(bubble);
+        _chatFlow.Controls.Add(wrap);
+        ScrollChatToBottom();
+    }
+
+    private void AppendJarvisMessage(JarvisResponse resp)
+    {
+        TrimOldMessages();
+        int cardW = Math.Max(260, _chatFlow.ClientSize.Width - 36);
+        Color accent = resp.Severity switch
+        {
+            JarvisSeverity.Critical => ThemePalette.AccentRose,
+            JarvisSeverity.Warning => ThemePalette.AccentAmber,
+            JarvisSeverity.Info => ThemePalette.AccentEmerald,
+            _ => ThemePalette.AccentCyan
+        };
+
+        var card = new Panel
+        {
+            Width = cardW,
+            AutoSize = true,
+            BackColor = ThemePalette.BgCard,
+            Tag = "card",
+            Padding = new Padding(12, 8, 10, 8),
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        var sevCopy = resp.Severity;
+        card.Paint += (_, e) =>
+        {
+            Color a = sevCopy switch
+            {
+                JarvisSeverity.Critical => ThemePalette.AccentRose,
+                JarvisSeverity.Warning => ThemePalette.AccentAmber,
+                JarvisSeverity.Info => ThemePalette.AccentEmerald,
+                _ => ThemePalette.AccentCyan
+            };
+            using var stripe = new SolidBrush(a);
+            using var bd = new Pen(Color.FromArgb(80, a), 1f);
+            e.Graphics.FillRectangle(stripe, 0, 0, 4, card.Height);
+            e.Graphics.DrawRectangle(bd, 0, 0, card.Width - 1, card.Height - 1);
+        };
+
+        var stack = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            MaximumSize = new Size(cardW - 24, 0)
+        };
+
+        var hdr = new Label
+        {
+            Text = $"J.A.R.V.I.S.  •  {DateTime.Now:HH:mm:ss}",
+            AutoSize = true,
+            Font = new Font("Consolas", 7.6f, FontStyle.Bold),
+            ForeColor = accent,
+            Tag = resp.Severity switch
+            {
+                JarvisSeverity.Critical => "rose",
+                JarvisSeverity.Warning => "amber",
+                JarvisSeverity.Info => "emerald",
+                _ => "accent"
+            },
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        var body = new Label
+        {
+            Text = resp.Text,
+            AutoSize = true,
+            MaximumSize = new Size(cardW - 28, 0),
+            Font = new Font("Segoe UI", 8.8f),
+            ForeColor = ThemePalette.TextPrimary,
+            Tag = "primary",
+            Margin = new Padding(0, 0, 0, resp.Actions.Count > 0 ? 7 : 2)
+        };
+        stack.Controls.Add(hdr);
+        stack.Controls.Add(body);
+
+        if (resp.Actions.Count > 0)
+        {
+            var actFlow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                WrapContents = true,
+                MaximumSize = new Size(cardW - 26, 0),
+                BackColor = Color.Transparent,
+                Margin = Padding.Empty
+            };
+            foreach (var act in resp.Actions)
+            {
+                var btn = new Button
+                {
+                    Text = act.Label,
+                    AutoSize = true,
+                    Height = 25,
+                    Font = new Font("Segoe UI", 7.9f, FontStyle.Bold),
+                    Padding = new Padding(6, 0, 6, 0),
+                    Margin = new Padding(0, 0, 6, 4),
+                    Cursor = Cursors.Hand
+                };
+                ThemePalette.StyleNeutralButton(btn, accentText: true);
+                var captured = act;
+                btn.Click += (_, _) =>
+                {
+                    if (captured.Action == JarvisActionType.SendFollowUp && !string.IsNullOrWhiteSpace(captured.FollowUpPrompt))
+                        SubmitUserQuery(captured.FollowUpPrompt);
+                    else
+                        _executeAction(captured.Action, captured.TabIndex);
+                };
+                actFlow.Controls.Add(btn);
+            }
+            stack.Controls.Add(actFlow);
+        }
+
+        card.Controls.Add(stack);
+        _chatFlow.Controls.Add(card);
+        ScrollChatToBottom();
+    }
+
+    private void TrimOldMessages()
+    {
+        while (_chatFlow.Controls.Count >= MaxMessages)
+        {
+            var first = _chatFlow.Controls[0];
+            _chatFlow.Controls.RemoveAt(0);
+            first.Dispose();
+        }
+    }
+
+    private void ScrollChatToBottom()
+    {
+        if (_chatFlow.Controls.Count > 0)
+            _chatFlow.ScrollControlIntoView(_chatFlow.Controls[_chatFlow.Controls.Count - 1]);
+    }
+
+    private void UpdateSubtitle()
+    {
+        bool vi = _settings.UseJarvisVietnamese;
+        if (_isListening)
+            _lblSubtitle.Text = vi ? "● Đang nghe lệnh giọng nói..." : "● Listening for voice command...";
+        else if (_isSpeaking)
+            _lblSubtitle.Text = vi ? "● Đang phản hồi bằng giọng nói..." : "● Speaking telemetry briefing...";
+        else if (vi)
+        {
+            string voiceTag = _voice.HasVietnameseVoice
+                ? _voice.ActiveVietnameseVoiceDisplayName.Replace("Microsoft ", "", StringComparison.OrdinalIgnoreCase)
+                : "Cài giọng vi-VN trong Cài đặt";
+            _lblSubtitle.Text = $"● Tiếng Việt • {voiceTag}";
+        }
+        else
+            _lblSubtitle.Text = "● English • Sentinel Telemetry & Voice";
+
+        _lblSubtitle.ForeColor = (_isListening || _isSpeaking)
+            ? ThemePalette.AccentEmerald
+            : ThemePalette.TextSecondary;
+    }
+
+    private void UpdateMuteButton()
+    {
+        ThemePalette.StyleNeutralButton(_btnMute, accentText: _settings.JarvisVoiceEnabled);
+        _btnMute.Text = _settings.JarvisVoiceEnabled ? "🔊" : "🔇";
+        if (!_settings.JarvisVoiceEnabled)
+            _btnMute.ForeColor = ThemePalette.TextSecondary;
+    }
+
+    private void UpdateMicButtonStyle()
+    {
+        if (_isListening)
+        {
+            _btnMic.Tag = null;
+            _btnMic.BackColor = ThemePalette.AccentSuccessBg;
+            _btnMic.ForeColor = Color.White;
+            _btnMic.FlatAppearance.BorderSize = 0;
+        }
+        else
+        {
+            ThemePalette.StyleNeutralButton(_btnMic, accentText: true);
+        }
+    }
+
+    private void OnWavePanelPaint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int w = _wavePanel.Width, h = _wavePanel.Height;
+        int cx = w / 2, cy = h / 2;
+        Color col = (_isListening || _isSpeaking) ? ThemePalette.AccentEmerald : ThemePalette.AccentCyan;
+
+        using var ringPen = new Pen(col, 2f);
+        g.DrawArc(ringPen, cx - 15, cy - 15, 30, 30, _wavePhase * 57.3f, 220f);
+        using var innerPen = new Pen(Color.FromArgb(140, col), 1.3f);
+        g.DrawEllipse(innerPen, cx - 10, cy - 10, 20, 20);
+
+        int bars = 5;
+        float bw = 2.4f, gap = 1.6f;
+        float sx = cx - (bars * bw + (bars - 1) * gap) / 2f;
+        using var br = new SolidBrush(ThemePalette.IsLightMode ? ThemePalette.TextPrimary : Color.White);
+        for (int i = 0; i < bars; i++)
+        {
+            float amp = (_isSpeaking || _isListening)
+                ? (float)(0.3 + 0.7 * Math.Abs(Math.Sin(_wavePhase * 2f + i * 0.9f))) * (_isListening ? Math.Max(0.35f, _audioLevel / 65f) : 1f)
+                : (float)(0.25 + 0.25 * Math.Abs(Math.Sin(_wavePhase + i * 0.7f)));
+            float bh = Math.Clamp(14f * amp, 3f, 14f);
+            g.FillRectangle(br, sx + i * (bw + gap), cy - bh / 2f, bw, bh);
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        if (ThemePalette.IsLiquidGlass)
+        {
+            ThemePalette.DrawGlassOverlaySurface(g, ClientRectangle, 14, lightGlass: ThemePalette.IsLiquidGlassLight, accentBorder: Color.FromArgb(175, ThemePalette.AccentCyan));
+        }
+        else
+        {
+            using var border = new Pen(Color.FromArgb(120, ThemePalette.AccentCyan), 1.2f);
+            g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+        }
+
+        using var corner = new Pen(Color.FromArgb(ThemePalette.IsLiquidGlass ? 235 : 210, ThemePalette.AccentCyan), 2.2f);
+        int L = 16;
+        g.DrawLine(corner, 1, 1, L, 1); g.DrawLine(corner, 1, 1, 1, L);
+        g.DrawLine(corner, Width - L, 1, Width - 2, 1); g.DrawLine(corner, Width - 2, 1, Width - 2, L);
+        g.DrawLine(corner, 1, Height - 2, L, Height - 2); g.DrawLine(corner, 1, Height - L, 1, Height - 2);
+        g.DrawLine(corner, Width - L, Height - 2, Width - 2, Height - 2); g.DrawLine(corner, Width - 2, Height - L, Width - 2, Height - 2);
+    }
+
+    private void OnHeaderMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            _dragging = true;
+            _dragMouse = Cursor.Position;
+            _dragForm = Location;
+        }
+    }
+
+    private void OnHeaderMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        Point cur = Cursor.Position;
+        Location = new Point(_dragForm.X + (cur.X - _dragMouse.X), _dragForm.Y + (cur.Y - _dragMouse.Y));
+    }
+
+    private static Button MakeHeaderBtn(string text, int w)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Width = w,
+            Height = 28,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(4, 0, 0, 0)
+        };
+        ThemePalette.StyleNeutralButton(b);
+        return b;
+    }
+
+    private void SafeUi(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            if (InvokeRequired) BeginInvoke(action);
+            else action();
+        }
+        catch { }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _waveTimer.Stop();
+            _waveTimer.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private sealed class BufferedPanel : Panel
+    {
+        public BufferedPanel() => DoubleBuffered = true;
+    }
+}

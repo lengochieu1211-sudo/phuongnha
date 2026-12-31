@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\SysPulseMonitor\Models\AppSettings.cs" Link="Models\AppSettings.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Models\HardwareSnapshot.cs" Link="Models\HardwareSnapshot.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Models\ReminderItem.cs" Link="Models\ReminderItem.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\VietnameseLunarCalendar.cs" Link="Services\VietnameseLunarCalendar.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\ProcessMonitorService.cs" Link="Services\ProcessMonitorService.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\CsvLoggerService.cs" Link="Services\CsvLoggerService.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\ReminderService.cs" Link="Services\ReminderService.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\DiagnosticsService.cs" Link="Services\DiagnosticsService.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\SoftwareCatalogService.cs" Link="Services\SoftwareCatalogService.cs" />
+    <Compile Include="..\..\src\SysPulseMonitor\Services\JarvisAssistantService.cs" Link="Services\JarvisAssistantService.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/SettingsPersistence.cs" Link="Services/SettingsPersistence.cs" />
+  </ItemGroup>
+
+</Project>

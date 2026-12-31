@@ -1,0 +1,350 @@
+using System.Text.Json;
+using SysPulseMonitor.Models;
+
+namespace SysPulseMonitor.Services;
+
+public sealed class ReminderService
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly object _lock = new();
+    private readonly string _remindersPath;
+    private List<ReminderItem> _items = new();
+    private DateTime _lastTempAlertUtc = DateTime.MinValue;
+    private DateTime _lastDiskAlertUtc = DateTime.MinValue;
+    private DateTime _lastLowBatAlertUtc = DateTime.MinValue;
+    private DateTime _lastChargeLimitAlertUtc = DateTime.MinValue;
+    private string _lastAutoMung1RamKey = "";
+
+    public static string RemindersPath => Path.Combine(SettingsService.SettingsDirectory, "reminders.json");
+
+    public ReminderService(string? customPath = null)
+    {
+        _remindersPath = string.IsNullOrWhiteSpace(customPath) ? RemindersPath : customPath;
+    }
+
+    public IReadOnlyList<ReminderItem> Items
+    {
+        get
+        {
+            lock (_lock) return _items.ToList();
+        }
+    }
+
+    public void Load()
+    {
+        lock (_lock)
+        {
+            try
+            {
+                if (File.Exists(_remindersPath))
+                {
+                    var loaded = JsonSerializer.Deserialize<List<ReminderItem>>(File.ReadAllText(_remindersPath), JsonOptions);
+                    if (loaded != null)
+                    {
+                        _items = loaded;
+                        return;
+                    }
+                }
+            }
+            catch { }
+
+            _items = new List<ReminderItem>
+            {
+                new()
+                {
+                    Title = "Ngày Mùng 1 Âm lịch",
+                    Note = "Hôm nay là Mùng 1 Âm lịch hàng tháng.",
+                    ScheduleType = ReminderScheduleType.LunarMonthly,
+                    Day = 1,
+                    Hour = 8,
+                    Minute = 0,
+                    RemindDaysBefore = 1,
+                    Enabled = true
+                },
+                new()
+                {
+                    Title = "Ngày Rằm (15 Âm lịch)",
+                    Note = "Hôm nay là Ngày Rằm (15 Âm lịch hàng tháng).",
+                    ScheduleType = ReminderScheduleType.LunarMonthly,
+                    Day = 15,
+                    Hour = 8,
+                    Minute = 0,
+                    RemindDaysBefore = 1,
+                    Enabled = true
+                }
+            };
+            SaveLocked();
+        }
+    }
+
+    public void Save()
+    {
+        lock (_lock) SaveLocked();
+    }
+
+    public void ReplaceAll(IEnumerable<ReminderItem> newItems)
+    {
+        lock (_lock)
+        {
+            _items = newItems.ToList();
+            SaveLocked();
+        }
+    }
+
+    private void SaveLocked()
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(_remindersPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmpPath = _remindersPath + ".tmp";
+            File.WriteAllText(tmpPath, JsonSerializer.Serialize(_items, JsonOptions));
+            File.Move(tmpPath, _remindersPath, overwrite: true);
+        }
+        catch { }
+    }
+
+    public void AddOrUpdate(ReminderItem item)
+    {
+        lock (_lock)
+        {
+            int idx = _items.FindIndex(r => r.Id == item.Id);
+            if (idx >= 0) _items[idx] = item;
+            else _items.Add(item);
+            SaveLocked();
+        }
+    }
+
+    public void Delete(string id)
+    {
+        lock (_lock)
+        {
+            _items.RemoveAll(r => r.Id == id);
+            SaveLocked();
+        }
+    }
+
+    public void Snooze(string id, int minutes)
+    {
+        lock (_lock)
+        {
+            var r = _items.FirstOrDefault(x => x.Id == id);
+            if (r != null)
+            {
+                r.SnoozeUntilLocal = DateTime.Now.AddMinutes(minutes);
+                SaveLocked();
+            }
+        }
+    }
+
+    public bool MatchesDate(ReminderItem r, DateTime solarDate, LunarDate lunarDate)
+    {
+        if (!r.Enabled) return false;
+        return r.ScheduleType switch
+        {
+            ReminderScheduleType.SolarOnce => solarDate.Day == r.Day && solarDate.Month == r.Month && solarDate.Year == r.Year,
+            ReminderScheduleType.SolarDaily => true,
+            ReminderScheduleType.SolarMonthly => solarDate.Day == r.Day,
+            ReminderScheduleType.SolarYearly => solarDate.Day == r.Day && solarDate.Month == r.Month,
+            ReminderScheduleType.LunarOnce => lunarDate.Day == r.Day && lunarDate.Month == r.Month && lunarDate.Year == r.Year && !lunarDate.IsLeapMonth,
+            ReminderScheduleType.LunarMonthly => lunarDate.Day == r.Day,
+            ReminderScheduleType.LunarYearly => lunarDate.Day == r.Day && lunarDate.Month == r.Month && !lunarDate.IsLeapMonth,
+            _ => false
+        };
+    }
+
+    public List<ReminderItem> GetRemindersForDate(DateTime solarDate)
+    {
+        var lunar = VietnameseLunarCalendar.FromSolar(solarDate);
+        lock (_lock)
+        {
+            return _items.Where(r => MatchesDate(r, solarDate, lunar)).OrderBy(r => r.Hour).ThenBy(r => r.Minute).ToList();
+        }
+    }
+
+    public List<TriggeredReminder> EvaluateDue(DateTime nowLocal, HardwareSnapshot snap, AppSettings settings)
+    {
+        var triggered = new List<TriggeredReminder>();
+        var lunar = VietnameseLunarCalendar.FromSolar(nowLocal);
+        bool vi = settings.IsVietnamese;
+        bool changed = false;
+        bool hasCustomLunarDayReminder = false;
+
+        lock (_lock)
+        {
+            foreach (var r in _items)
+            {
+                if (!r.Enabled) continue;
+
+                if (r.ScheduleType == ReminderScheduleType.LunarMonthly && r.Day == lunar.Day)
+                    hasCustomLunarDayReminder = true;
+
+                // Snooze check
+                if (r.SnoozeUntilLocal.HasValue)
+                {
+                    if (nowLocal >= r.SnoozeUntilLocal.Value)
+                    {
+                        r.SnoozeUntilLocal = null;
+                        changed = true;
+                        triggered.Add(new TriggeredReminder(
+                            r.Id,
+                            r.Title,
+                            string.IsNullOrWhiteSpace(r.Note) ? r.FormatSchedule(vi) : r.Note));
+                    }
+                    continue;
+                }
+
+                if (r.ScheduleType == ReminderScheduleType.IntervalMinutes)
+                {
+                    int mins = Math.Clamp(r.IntervalMinutes, 1, 1440);
+                    if (!r.LastIntervalTriggerUtc.HasValue)
+                    {
+                        r.LastIntervalTriggerUtc = DateTime.UtcNow;
+                        changed = true;
+                    }
+                    else if ((DateTime.UtcNow - r.LastIntervalTriggerUtc.Value).TotalMinutes >= mins)
+                    {
+                        r.LastIntervalTriggerUtc = DateTime.UtcNow;
+                        changed = true;
+                        triggered.Add(new TriggeredReminder(
+                            r.Id,
+                            r.Title,
+                            string.IsNullOrWhiteSpace(r.Note) ? r.FormatSchedule(vi) : r.Note));
+                    }
+                    continue;
+                }
+
+                var scheduled = new DateTime(nowLocal.Year, nowLocal.Month, nowLocal.Day, Math.Clamp(r.Hour, 0, 23), Math.Clamp(r.Minute, 0, 59), 0);
+                double diffMin = (nowLocal - scheduled).TotalMinutes;
+                if (diffMin < 0 || diffMin > 15) continue;
+
+                // Check on-the-day match
+                bool matchToday = MatchesDate(r, nowLocal, lunar);
+                // Check advance notice (RemindDaysBefore) match
+                int earlyDays = Math.Clamp(r.RemindDaysBefore, 0, 7);
+                bool matchEarly = false;
+                if (!matchToday && earlyDays > 0 && r.ScheduleType != ReminderScheduleType.SolarDaily)
+                {
+                    var targetSolar = nowLocal.Date.AddDays(earlyDays);
+                    var targetLunar = VietnameseLunarCalendar.FromSolar(targetSolar);
+                    matchEarly = MatchesDate(r, targetSolar, targetLunar);
+                }
+
+                if (!matchToday && !matchEarly) continue;
+
+                string suffix = matchEarly ? $"-early{earlyDays}" : "";
+                string key = $"{nowLocal:yyyyMMdd}-{r.Hour:00}{r.Minute:00}{suffix}";
+                if (!string.Equals(r.LastTriggeredKey, key, StringComparison.Ordinal))
+                {
+                    r.LastTriggeredKey = key;
+                    changed = true;
+
+                    string title = matchEarly
+                        ? (vi ? $"[Sắp tới - còn {earlyDays} ngày] {r.Title}" : $"[Upcoming in {earlyDays}d] {r.Title}")
+                        : r.Title;
+                    string body = string.IsNullOrWhiteSpace(r.Note)
+                        ? $"{r.FormatSchedule(vi)} • {lunar.ShortLabel(vi)}"
+                        : r.Note;
+                    triggered.Add(new TriggeredReminder(r.Id, title, body));
+                }
+            }
+
+            if (changed) SaveLocked();
+
+            // Built-in auto Mùng 1 / Rằm notification (only if user has no enabled LunarMonthly reminder for today)
+            if (settings.EnableMung1RamAutoRemind && lunar.IsMung1OrRam && !hasCustomLunarDayReminder && nowLocal.Hour >= 8 && nowLocal.Hour <= 20)
+            {
+                string autoKey = $"{nowLocal:yyyyMMdd}";
+                if (_lastAutoMung1RamKey != autoKey)
+                {
+                    _lastAutoMung1RamKey = autoKey;
+                    string title = lunar.IsMung1
+                        ? (vi ? "Hôm nay là Mùng 1 Âm lịch" : "Today is Lunar 1st Day")
+                        : (vi ? "Hôm nay là Ngày Rằm (15 Âm lịch)" : "Today is Lunar Full Moon (15th)");
+                    triggered.Add(new TriggeredReminder("auto-lunar", title, lunar.FullLabel(vi)));
+                }
+            }
+
+            // Hardware Alert 1: CPU / GPU Critical Temperature (5 min cooldown)
+            if (settings.EnableTempAlertNotification && (DateTime.UtcNow - _lastTempAlertUtc).TotalMinutes >= 5)
+            {
+                if (snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC)
+                {
+                    _lastTempAlertUtc = DateTime.UtcNow;
+                    string critLabel = FormattingHelper.FormatTemp(settings.TempCriticalC, settings.UseFahrenheit);
+                    triggered.Add(new TriggeredReminder(
+                        "hw-cpu-temp",
+                        vi ? "Cảnh báo nhiệt độ CPU cao!" : "High CPU Temperature Alert!",
+                        vi ? $"CPU đang đạt {FormattingHelper.FormatTemp(ct, settings.UseFahrenheit)} (ngưỡng {critLabel})."
+                           : $"CPU reached {FormattingHelper.FormatTemp(ct, settings.UseFahrenheit)} (threshold {critLabel}).",
+                        IsHardwareAlert: true));
+                }
+                else if (snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC)
+                {
+                    _lastTempAlertUtc = DateTime.UtcNow;
+                    string critLabel = FormattingHelper.FormatTemp(settings.TempCriticalC, settings.UseFahrenheit);
+                    triggered.Add(new TriggeredReminder(
+                        "hw-gpu-temp",
+                        vi ? "Cảnh báo nhiệt độ GPU cao!" : "High GPU Temperature Alert!",
+                        vi ? $"GPU đang đạt {FormattingHelper.FormatTemp(gt, settings.UseFahrenheit)} (ngưỡng {critLabel})."
+                           : $"GPU reached {FormattingHelper.FormatTemp(gt, settings.UseFahrenheit)} (threshold {critLabel}).",
+                        IsHardwareAlert: true));
+                }
+            }
+
+            // Hardware Alert 2: Storage HDD/SSD/NVMe Overheat (10 min cooldown)
+            if (settings.EnableDiskTempAlertNotification && (DateTime.UtcNow - _lastDiskAlertUtc).TotalMinutes >= 10)
+            {
+                var hotDrive = snap.Drives.FirstOrDefault(d => d.TempC.HasValue && d.TempC.Value >= settings.DiskTempAlertC);
+                if (hotDrive != null)
+                {
+                    _lastDiskAlertUtc = DateTime.UtcNow;
+                    string diskCritLabel = FormattingHelper.FormatTemp(settings.DiskTempAlertC, settings.UseFahrenheit);
+                    triggered.Add(new TriggeredReminder(
+                        "hw-disk-temp",
+                        vi ? "Cảnh báo ổ cứng quá nóng!" : "Storage Drive Overheat Alert!",
+                        vi ? $"{hotDrive.Name} đang đạt {FormattingHelper.FormatTemp(hotDrive.TempC, settings.UseFahrenheit)} (ngưỡng {diskCritLabel})."
+                           : $"{hotDrive.Name} reached {FormattingHelper.FormatTemp(hotDrive.TempC, settings.UseFahrenheit)} (threshold {diskCritLabel}).",
+                        IsHardwareAlert: true));
+                }
+            }
+
+            // Hardware Alert 3: Low Battery Alert (10 min cooldown)
+            if (settings.EnableLowBatteryAlert && snap.Battery.Present && !snap.Battery.IsPluggedIn &&
+                snap.Battery.ChargePercent is float bp && bp <= 20f &&
+                (DateTime.UtcNow - _lastLowBatAlertUtc).TotalMinutes >= 10)
+            {
+                _lastLowBatAlertUtc = DateTime.UtcNow;
+                triggered.Add(new TriggeredReminder(
+                    "hw-low-bat",
+                    vi ? "Pin yếu — Hãy cắm sạc!" : "Low Battery — Plug In Soon!",
+                    vi ? $"Pin còn {bp:0}% • Độ chai pin: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}"
+                       : $"Battery at {bp:0}% • Wear Level: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}",
+                    IsHardwareAlert: true));
+            }
+
+            // Hardware Alert 4: Battery Charge Limit Anti-Wear Reminder (20 min cooldown)
+            // Trigger only when actively charging so laptops using BIOS 80% conservation mode (plugged in, not charging) are not spammed.
+            if (settings.EnableBatteryChargeLimitAlert && snap.Battery.Present &&
+                (snap.Battery.IsCharging || snap.Battery.ChargeDischargeRateW > 0.5f) &&
+                snap.Battery.ChargePercent is float curPct && curPct >= settings.BatteryChargeLimitPercent &&
+                (DateTime.UtcNow - _lastChargeLimitAlertUtc).TotalMinutes >= 20)
+            {
+                _lastChargeLimitAlertUtc = DateTime.UtcNow;
+                triggered.Add(new TriggeredReminder(
+                    "hw-bat-limit",
+                    vi ? $"Pin đã đạt {curPct:0}% — Nên rút sạc chống chai pin!" : $"Battery reached {curPct:0}% — Unplug to Reduce Wear!",
+                    vi ? $"Ngưỡng bảo vệ pin: {settings.BatteryChargeLimitPercent}% • Độ chai hiện tại: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}"
+                       : $"Charge limit: {settings.BatteryChargeLimitPercent}% • Current wear: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}",
+                    IsHardwareAlert: true));
+            }
+        }
+
+        return triggered;
+    }
+}

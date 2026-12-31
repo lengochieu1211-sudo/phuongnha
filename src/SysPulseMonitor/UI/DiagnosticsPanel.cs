@@ -1,0 +1,937 @@
+using System.Text;
+using SysPulseMonitor.Models;
+using SysPulseMonitor.Services;
+
+namespace SysPulseMonitor.UI;
+
+internal sealed class DiagnosticsPanel : Panel
+{
+    private readonly AppSettings _settings;
+    private readonly Func<HardwareSnapshot> _getSnapshot;
+    private FlowLayoutPanel? _flow;
+    private CancellationTokenSource? _cpuCts;
+    private CancellationTokenSource? _benchCts;
+    private bool _disposed;
+
+    // Live UI references updated during runs
+    private Label _lblHealthGrade = null!;
+    private Label _lblHealthSummary = null!;
+    private DataGridView _dgvHealth = null!;
+    private Button _btnRunHealth = null!;
+    private Button _btnExportDiag = null!;
+
+    private ComboBox _cmbCpuThreads = null!;
+    private ComboBox _cmbCpuDuration = null!;
+    private NumericUpDown _numCutoffTemp = null!;
+    private Button _btnCpuStart = null!;
+    private Button _btnCpuStop = null!;
+    private ProgressBar _pbCpu = null!;
+    private Label _lblCpuResult = null!;
+
+    private ComboBox _cmbDiskDrive = null!;
+    private ComboBox _cmbDiskSize = null!;
+    private Button _btnRunDisk = null!;
+    private Label _lblDiskResult = null!;
+
+    private ComboBox _cmbRamSize = null!;
+    private Button _btnRunRam = null!;
+    private Label _lblRamResult = null!;
+
+    private Button _btnRunNet = null!;
+    private DataGridView _dgvNet = null!;
+    private Button _btnScanErrors = null!;
+    private DataGridView _dgvErrors = null!;
+
+    private SystemHealthReport? _lastHealthReport;
+    private List<SystemErrorEntry> _lastErrors = new();
+    private CpuStressProgress? _lastCpuResult;
+    private DiskBenchResult? _lastDiskResult;
+    private RamTestResult? _lastRamResult;
+    private List<NetworkPingTargetResult> _lastNetResults = new();
+
+    public DiagnosticsPanel(AppSettings settings, Func<HardwareSnapshot> getSnapshot)
+    {
+        _settings = settings;
+        _getSnapshot = getSnapshot;
+
+        Dock = DockStyle.Fill;
+        AutoScroll = true;
+        BackColor = ThemePalette.BgWindow;
+        Tag = "window";
+        Padding = Padding.Empty;
+
+        Resize += (_, _) => AdjustCardWidths();
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible)
+            {
+                AdjustCardWidths();
+                Invalidate(true);
+            }
+        };
+        RebuildUi();
+    }
+
+    private void AdjustCardWidths()
+    {
+        if (_flow == null || _flow.IsDisposed) return;
+        int avail = ClientSize.Width > 0 ? ClientSize.Width : 900;
+        int w = Math.Max(600, avail - SystemInformation.VerticalScrollBarWidth - 36);
+        _flow.SuspendLayout();
+        foreach (Control c in _flow.Controls)
+        {
+            c.MinimumSize = new Size(w, 60);
+            c.MaximumSize = new Size(w, 0);
+            c.Width = w;
+            if (c.Controls["cardTitle"] is Control hdr)
+                hdr.SendToBack();
+        }
+        _flow.ResumeLayout(true);
+        PerformLayout();
+    }
+
+    public void RebuildUi()
+    {
+        SuspendLayout();
+        BackColor = ThemePalette.BgWindow;
+        var oldControls = Controls.Cast<Control>().ToList();
+        Controls.Clear();
+        _flow = null;
+        foreach (var c in oldControls)
+            c.Dispose();
+
+        bool vi = _settings.IsVietnamese;
+
+        var flow = new FlowLayoutPanel
+        {
+            Location = new Point(16, 16),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = ThemePalette.BgWindow,
+            Tag = "window",
+            Padding = new Padding(0, 0, 0, 24)
+        };
+
+        flow.Controls.Add(BuildHealthCard(vi));
+        flow.Controls.Add(BuildLaptopHardwareCard(vi));
+        flow.Controls.Add(BuildCpuStressCard(vi));
+        flow.Controls.Add(BuildDiskAndRamCard(vi));
+        flow.Controls.Add(BuildNetAndEventLogCard(vi));
+
+        _flow = flow;
+        Controls.Add(flow);
+        AdjustCardWidths();
+
+        // Populate initial Health summary from current snapshot without blocking UI
+        RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit));
+
+        ResumeLayout(true);
+    }
+
+    private Panel BuildHealthCard(bool vi)
+    {
+        var card = CreateCard(vi ? "1. Kiểm tra Tổng thể Sức khỏe PC & Laptop (1-Click Health Check)" : "1. 1-Click PC & Laptop Health Check");
+
+        var top = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Color.Transparent };
+
+        _lblHealthGrade = new Label
+        {
+            Text = "A+",
+            Width = 74,
+            Dock = DockStyle.Left,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 20f, FontStyle.Bold),
+            ForeColor = ThemePalette.AccentEmerald,
+            BackColor = ThemePalette.BgButton,
+            Tag = "badge-box"
+        };
+
+        _lblHealthSummary = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(14, 0, 10, 0),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = ThemePalette.TextPrimary,
+            BackColor = Color.Transparent,
+            Tag = "primary",
+            Text = vi ? "Nhấn 'Quét sức khỏe toàn diện' để chấm điểm phần cứng & lỗi Windows 30 ngày qua."
+                      : "Click 'Run Full Health Check' to evaluate thermals, storage, battery & 30-day Windows errors."
+        };
+
+        var btnPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            Padding = new Padding(0, 10, 0, 0),
+            BackColor = Color.Transparent
+        };
+
+        _btnExportDiag = MakeButton(vi ? "Xuất báo cáo TXT" : "Export Report", 128, accent: false);
+        _btnExportDiag.Click += (_, _) => ExportDiagnosticsReport();
+
+        _btnRunHealth = MakeButton(vi ? "Quét sức khỏe toàn diện" : "Run Full Health Check", 176, accent: true);
+        _btnRunHealth.Click += async (_, _) => await RunFullHealthCheckAsync();
+
+        btnPanel.Controls.Add(_btnExportDiag);
+        btnPanel.Controls.Add(_btnRunHealth);
+
+        top.Controls.Add(_lblHealthSummary);
+        top.Controls.Add(btnPanel);
+        top.Controls.Add(_lblHealthGrade);
+
+        _dgvHealth = new DataGridView { Dock = DockStyle.Top, Height = 162 };
+        ThemePalette.StyleDataGridView(_dgvHealth);
+        _dgvHealth.Columns.Add("Comp", vi ? "Thành phần" : "Component");
+        _dgvHealth.Columns.Add("Status", vi ? "Đánh giá" : "Status");
+        _dgvHealth.Columns.Add("Detail", vi ? "Chi tiết chẩn đoán" : "Diagnostic Details");
+        _dgvHealth.Columns[0].FillWeight = 22;
+        _dgvHealth.Columns[1].FillWeight = 14;
+        _dgvHealth.Columns[2].FillWeight = 64;
+
+        card.Controls.Add(_dgvHealth);
+        card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent });
+        card.Controls.Add(top);
+        return card;
+    }
+
+    private Panel BuildLaptopHardwareCard(bool vi)
+    {
+        var card = CreateCard(vi ? "2. Bộ Test Phần cứng Laptop / PC (Màn hình, Bàn phím, Chuột, Loa)" : "2. Interactive PC & Laptop Hardware Tests (Display, Keyboard, Mouse, Audio)");
+
+        var flow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = Color.Transparent
+        };
+
+        var btnPixel = MakeButton(vi ? "Test Màn hình (Điểm chết / Hở sáng)" : "Display Dead-Pixel Test", 232, accent: true);
+        btnPixel.Click += (_, _) =>
+        {
+            using var dlg = new DeadPixelTestForm(_settings.IsVietnamese);
+            dlg.ShowDialog(FindForm());
+        };
+
+        var btnKb = MakeButton(vi ? "Test Bàn phím (Liệt / Lặp phím)" : "Keyboard & Chatter Test", 214, accent: true);
+        btnKb.Click += (_, _) =>
+        {
+            using var dlg = new KeyboardTestForm(_settings.IsVietnamese);
+            dlg.ShowDialog(FindForm());
+        };
+
+        var btnMouse = MakeButton(vi ? "Test Chuột & Polling Rate (Hz)" : "Mouse & Polling Rate (Hz)", 208, accent: true);
+        btnMouse.Click += (_, _) =>
+        {
+            using var dlg = new MouseTestForm(_settings.IsVietnamese);
+            dlg.ShowDialog(FindForm());
+        };
+
+        var btnLeft = MakeButton(vi ? "Test Loa Trái (L)" : "Speaker Left (L)", 132, accent: false);
+        btnLeft.Click += async (_, _) =>
+        {
+            btnLeft.Enabled = false;
+            await AudioTestHelper.PlayChannelAsync(left: true, right: false);
+            if (!btnLeft.IsDisposed) btnLeft.Enabled = true;
+        };
+
+        var btnRight = MakeButton(vi ? "Test Loa Phải (R)" : "Speaker Right (R)", 136, accent: false);
+        btnRight.Click += async (_, _) =>
+        {
+            btnRight.Enabled = false;
+            await AudioTestHelper.PlayChannelAsync(left: false, right: true);
+            if (!btnRight.IsDisposed) btnRight.Enabled = true;
+        };
+
+        var btnSweep = MakeButton(vi ? "Test Loa Stereo (Sweep)" : "Stereo Audio Sweep", 164, accent: false);
+        btnSweep.Click += async (_, _) =>
+        {
+            btnSweep.Enabled = false;
+            await AudioTestHelper.PlayChannelAsync(left: true, right: true, sweep: true);
+            if (!btnSweep.IsDisposed) btnSweep.Enabled = true;
+        };
+
+        var btnBatReport = MakeButton(vi ? "Báo cáo Pin Windows (HTML)" : "Windows Battery Report (HTML)", 198, accent: false);
+        btnBatReport.Click += async (_, _) =>
+        {
+            btnBatReport.Enabled = false;
+            string outPath = Path.Combine(Path.GetTempPath(), $"SysPulse-BatteryReport-{DateTime.Now:yyyyMMdd-HHmm}.html");
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var (ok, msg) = await DiagnosticsService.GenerateWindowsBatteryReportAsync(outPath, cts.Token);
+            if (!btnBatReport.IsDisposed) btnBatReport.Enabled = true;
+            if (ok)
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(outPath) { UseShellExecute = true }); } catch { }
+            }
+            else
+            {
+                MessageBox.Show(
+                    vi ? $"Không thể tạo Battery Report (máy bàn không có pin hoặc thiếu quyền):\n{msg}" : $"Could not generate Battery Report:\n{msg}",
+                    "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+
+        var btnSmartDeep = MakeButton(vi ? "Quét S.M.A.R.T. Sâu (Giờ chạy/Lỗi)" : "Deep S.M.A.R.T. (Hours/Errors)", 224, accent: false);
+        btnSmartDeep.Click += async (_, _) =>
+        {
+            btnSmartDeep.Enabled = false;
+            var details = await Task.Run(HardwareMonitorService.ReadDeepSmartDetails);
+            if (!btnSmartDeep.IsDisposed) btnSmartDeep.Enabled = true;
+            if (details.Count == 0)
+            {
+                MessageBox.Show(
+                    vi ? "Không đọc được bộ đếm S.M.A.R.T. sâu (hãy chạy quyền Administrator để đọc đầy đủ)." : "No deep S.M.A.R.T. counters available (elevate to Administrator for full access).",
+                    "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var sb = new StringBuilder();
+            foreach (var d in details)
+            {
+                sb.AppendLine($"• {d.DriveName}");
+                sb.AppendLine(vi
+                    ? $"  Giờ hoạt động: {(d.PowerOnHours.HasValue ? $"{d.PowerOnHours:N0} giờ (~{d.PowerOnHours.Value / 24.0:0.#} ngày)" : "--")}  |  Nhiệt: {(d.TemperatureC.HasValue ? $"{d.TemperatureC}°C" : "--")}  |  Hao mòn: {(d.WearPercent.HasValue ? $"{d.WearPercent}%" : "--")}"
+                    : $"  Power-On Hours: {(d.PowerOnHours.HasValue ? $"{d.PowerOnHours:N0} h (~{d.PowerOnHours.Value / 24.0:0.#} d)" : "--")}  |  Temp: {(d.TemperatureC.HasValue ? $"{d.TemperatureC}°C" : "--")}  |  Wear: {(d.WearPercent.HasValue ? $"{d.WearPercent}%" : "--")}");
+                sb.AppendLine(vi
+                    ? $"  Lỗi đọc: {d.ReadErrorsTotal?.ToString("N0") ?? "--"}  |  Lỗi ghi: {d.WriteErrorsTotal?.ToString("N0") ?? "--"}  |  Lỗi không sửa được: {d.ReadErrorsUncorrected?.ToString("N0") ?? "--"}"
+                    : $"  Read Errors: {d.ReadErrorsTotal?.ToString("N0") ?? "--"}  |  Write Errors: {d.WriteErrorsTotal?.ToString("N0") ?? "--"}  |  Uncorrected: {d.ReadErrorsUncorrected?.ToString("N0") ?? "--"}");
+                sb.AppendLine();
+            }
+            MessageBox.Show(sb.ToString().TrimEnd(), vi ? "Chi tiết S.M.A.R.T. Ổ cứng" : "Deep Storage S.M.A.R.T. Reliability", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+
+        flow.Controls.AddRange(new Control[] { btnPixel, btnKb, btnMouse, btnLeft, btnRight, btnSweep, btnBatReport, btnSmartDeep });
+        card.Controls.Add(flow);
+        return card;
+    }
+
+    private Panel BuildCpuStressCard(bool vi)
+    {
+        var card = CreateCard(vi ? "3. Kiểm tra CPU Stress Test, Điểm chuẩn & Quá nhiệt (Thermal Throttling)" : "3. CPU Stress Test, Quick Benchmark & Thermal Safety Check");
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
+
+        int maxThreads = Math.Max(1, Environment.ProcessorCount);
+        _cmbCpuThreads = MakeCombo(new[] { $"1 ({(vi ? "Đơn nhân" : "Single")})", $"{Math.Max(1, maxThreads / 2)} {(vi ? "luồng" : "threads")}", $"{maxThreads} ({(vi ? "Toàn bộ luồng" : "All threads")})" }, 2, 165);
+        _cmbCpuDuration = MakeCombo(new[] { "15s", "30s", "60s", "180s" }, 1, 80);
+
+        _numCutoffTemp = new NumericUpDown
+        {
+            Minimum = 75,
+            Maximum = 105,
+            Value = 92,
+            Width = 62,
+            BackColor = ThemePalette.BgInput,
+            ForeColor = ThemePalette.TextPrimary,
+            Font = new Font("Segoe UI", 9f),
+            Margin = new Padding(4, 5, 10, 4)
+        };
+
+        _btnCpuStart = MakeButton(vi ? "▶ Bắt đầu Stress CPU" : "▶ Start CPU Stress", 154, accent: true);
+        _btnCpuStart.Click += async (_, _) => await StartCpuStressAsync();
+
+        _btnCpuStop = MakeButton(vi ? "■ Dừng ngay" : "■ Stop", 96, accent: false);
+        _btnCpuStop.Enabled = false;
+        _btnCpuStop.Click += (_, _) => _cpuCts?.Cancel();
+
+        bar.Controls.Add(MakeCaption(vi ? "Số luồng:" : "Threads:"));
+        bar.Controls.Add(_cmbCpuThreads);
+        bar.Controls.Add(MakeCaption(vi ? "Thời lượng:" : "Duration:"));
+        bar.Controls.Add(_cmbCpuDuration);
+        bar.Controls.Add(MakeCaption(vi ? "Tự ngắt nếu ≥ (°C):" : "Cutoff ≥ (°C):"));
+        bar.Controls.Add(_numCutoffTemp);
+        bar.Controls.Add(_btnCpuStart);
+        bar.Controls.Add(_btnCpuStop);
+
+        _pbCpu = new ProgressBar { Dock = DockStyle.Top, Height = 10, Maximum = 100, Style = ProgressBarStyle.Continuous };
+        _lblCpuResult = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 36,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+            ForeColor = ThemePalette.AccentCyan,
+            BackColor = Color.Transparent,
+            Tag = "accent",
+            Text = vi ? "Sẵn sàng kiểm tra độ ổn định CPU, phát hiện tụt xung (Thermal Throttling) & tự ngắt an toàn nếu quá nhiệt."
+                      : "Ready to test CPU stability, Thermal Throttling & cooling performance (automatic overheat cutoff)."
+        };
+
+        card.Controls.Add(_lblCpuResult);
+        card.Controls.Add(_pbCpu);
+        card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Color.Transparent });
+        card.Controls.Add(bar);
+        return card;
+    }
+
+    private Panel BuildDiskAndRamCard(bool vi)
+    {
+        var card = CreateCard(vi ? "4. Đo tốc độ Ổ cứng (SSD / NVMe / HDD) & Kiểm tra RAM" : "4. Storage Speed Benchmark (SSD / NVMe / HDD) & RAM Bandwidth Test");
+
+        var split = new TableLayoutPanel { Dock = DockStyle.Top, Height = 152, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
+
+        // Left: Disk Benchmark
+        var diskBox = new Panel { Dock = DockStyle.Fill, BackColor = ThemePalette.BgAltRow, Tag = "altrow", Padding = new Padding(12), Margin = new Padding(0, 0, 10, 0) };
+        var dBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
+
+        var drives = DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable).Select(d => d.Name.TrimEnd('\\')).ToArray();
+        if (drives.Length == 0) drives = new[] { "C:" };
+        _cmbDiskDrive = MakeCombo(drives, 0, 74);
+        _cmbDiskSize = MakeCombo(new[] { "64 MB", "128 MB", "256 MB" }, 1, 86);
+        _btnRunDisk = MakeButton(vi ? "Đo tốc độ ổ đĩa" : "Benchmark Drive", 136, accent: true);
+        _btnRunDisk.Click += async (_, _) => await RunDiskBenchAsync();
+
+        dBar.Controls.Add(MakeCaption(vi ? "Ổ:" : "Drive:"));
+        dBar.Controls.Add(_cmbDiskDrive);
+        dBar.Controls.Add(_cmbDiskSize);
+        dBar.Controls.Add(_btnRunDisk);
+
+        _lblDiskResult = new Label
+        {
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+            ForeColor = ThemePalette.TextPrimary,
+            BackColor = Color.Transparent,
+            Tag = "primary",
+            Padding = new Padding(0, 6, 0, 0),
+            Text = vi ? "Đo Sequential Read/Write (MB/s), Random 4K (IOPS) và nhiệt độ đỉnh của SSD/HDD."
+                      : "Measures Sequential Read/Write (MB/s), Random 4K (IOPS) & peak SSD/HDD temperature."
+        };
+
+        diskBox.Controls.Add(_lblDiskResult);
+        diskBox.Controls.Add(dBar);
+
+        // Right: RAM Test
+        var ramBox = new Panel { Dock = DockStyle.Fill, BackColor = ThemePalette.BgAltRow, Tag = "altrow", Padding = new Padding(12) };
+        var rBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
+
+        _cmbRamSize = MakeCombo(new[] { "64 MB", "128 MB", "256 MB" }, 1, 86);
+        _btnRunRam = MakeButton(vi ? "Kiểm tra RAM" : "Test RAM", 122, accent: true);
+        _btnRunRam.Click += async (_, _) => await RunRamTestAsync();
+
+        rBar.Controls.Add(MakeCaption(vi ? "Khối test:" : "Block:"));
+        rBar.Controls.Add(_cmbRamSize);
+        rBar.Controls.Add(_btnRunRam);
+
+        _lblRamResult = new Label
+        {
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+            ForeColor = ThemePalette.TextPrimary,
+            BackColor = Color.Transparent,
+            Tag = "primary",
+            Padding = new Padding(0, 6, 0, 0),
+            Text = vi ? "Kiểm tra mẫu bit 0xAA / 0x55 / XOR & đo băng thông Đọc / Ghi / Copy RAM (GB/s)."
+                      : "Runs 0xAA / 0x55 / XOR bit-integrity check & measures Read / Write / Copy bandwidth (GB/s)."
+        };
+
+        ramBox.Controls.Add(_lblRamResult);
+        ramBox.Controls.Add(rBar);
+
+        split.Controls.Add(diskBox, 0, 0);
+        split.Controls.Add(ramBox, 1, 0);
+        card.Controls.Add(split);
+        return card;
+    }
+
+    private Panel BuildNetAndEventLogCard(bool vi)
+    {
+        var card = CreateCard(vi ? "5. Test Độ ổn định Mạng (Ping / Jitter) & Quét lỗi Windows / BSOD (30 ngày)" : "5. Network Ping / Jitter Test & Windows Crash / Hardware Event Log (30d)");
+
+        var split = new TableLayoutPanel { Dock = DockStyle.Top, Height = 220, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
+
+        // Left: Network Ping
+        var netPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0, 0, 10, 0) };
+        var netHdr = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.Transparent };
+        _btnRunNet = MakeButton(vi ? "Chạy Test Ping & Jitter" : "Run Ping & Jitter Test", 168, accent: true);
+        _btnRunNet.Dock = DockStyle.Left;
+        _btnRunNet.Click += async (_, _) => await RunNetworkTestAsync();
+        netHdr.Controls.Add(_btnRunNet);
+
+        _dgvNet = new DataGridView { Dock = DockStyle.Fill };
+        ThemePalette.StyleDataGridView(_dgvNet);
+        _dgvNet.Columns.Add("Host", vi ? "Máy chủ" : "Target");
+        _dgvNet.Columns.Add("Avg", "Ping Avg");
+        _dgvNet.Columns.Add("Jitter", "Jitter");
+        _dgvNet.Columns.Add("Loss", "Loss");
+        _dgvNet.Columns[0].FillWeight = 42;
+        _dgvNet.Columns[1].FillWeight = 22;
+        _dgvNet.Columns[2].FillWeight = 20;
+        _dgvNet.Columns[3].FillWeight = 16;
+
+        netPanel.Controls.Add(_dgvNet);
+        netPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Color.Transparent });
+        netPanel.Controls.Add(netHdr);
+
+        // Right: Windows Event Log Crash / WHEA / Disk Errors
+        var errPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+        var errHdr = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.Transparent };
+        _btnScanErrors = MakeButton(vi ? "Quét lỗi BSOD / WHEA / Ổ cứng" : "Scan BSOD / WHEA / Disk Logs", 215, accent: true);
+        _btnScanErrors.Dock = DockStyle.Left;
+        _btnScanErrors.Click += async (_, _) => await RunErrorScanAsync();
+        errHdr.Controls.Add(_btnScanErrors);
+
+        _dgvErrors = new DataGridView { Dock = DockStyle.Fill };
+        ThemePalette.StyleDataGridView(_dgvErrors);
+        _dgvErrors.Columns.Add("Time", vi ? "Thời gian" : "Time");
+        _dgvErrors.Columns.Add("Cat", vi ? "Loại lỗi" : "Category");
+        _dgvErrors.Columns.Add("Desc", vi ? "Chi tiết" : "Detail");
+        _dgvErrors.Columns[0].FillWeight = 24;
+        _dgvErrors.Columns[1].FillWeight = 28;
+        _dgvErrors.Columns[2].FillWeight = 48;
+
+        errPanel.Controls.Add(_dgvErrors);
+        errPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Color.Transparent });
+        errPanel.Controls.Add(errHdr);
+
+        split.Controls.Add(netPanel, 0, 0);
+        split.Controls.Add(errPanel, 1, 0);
+        card.Controls.Add(split);
+        return card;
+    }
+
+    private async Task RunFullHealthCheckAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        _btnRunHealth.Enabled = false;
+        _lblHealthSummary.Text = vi ? "Đang quét cảm biến phần cứng & nhật ký lỗi Windows 30 ngày..." : "Scanning hardware sensors & 30-day Windows logs...";
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            _lastErrors = await DiagnosticsService.ScanWindowsHardwareErrorsAsync(cts.Token);
+            if (_disposed || _dgvHealth.IsDisposed) return;
+            PopulateErrorGrid();
+            var report = DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit);
+            RenderHealthReport(report);
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_lblHealthSummary.IsDisposed)
+                _lblHealthSummary.Text = (vi ? "Lỗi khi quét: " : "Scan error: ") + ex.Message;
+        }
+        finally
+        {
+            if (!_disposed && !_btnRunHealth.IsDisposed) _btnRunHealth.Enabled = true;
+        }
+    }
+
+    private void RenderHealthReport(SystemHealthReport report)
+    {
+        _lastHealthReport = report;
+        bool vi = _settings.IsVietnamese;
+        _lblHealthGrade.Text = report.Grade;
+        _lblHealthGrade.ForeColor = report.Score >= 85 ? ThemePalette.AccentEmerald : report.Score >= 70 ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
+        _lblHealthSummary.Text = $"{report.Score}/100  —  {report.Summary}";
+
+        _dgvHealth.Rows.Clear();
+        foreach (var item in report.Items)
+        {
+            string st = item.Status switch
+            {
+                "OK" => vi ? "✓ Tốt" : "✓ OK",
+                "Warn" => vi ? "⚠ Lưu ý" : "⚠ Warning",
+                _ => vi ? "✕ Cảnh báo" : "✕ Critical"
+            };
+            int idx = _dgvHealth.Rows.Add(item.Component, st, item.Detail);
+            _dgvHealth.Rows[idx].Cells[1].Style.ForeColor = item.Status == "OK" ? ThemePalette.AccentEmerald
+                : item.Status == "Warn" ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
+        }
+    }
+
+    private async Task StartCpuStressAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        _cpuCts?.Cancel();
+        _cpuCts?.Dispose();
+        _cpuCts = new CancellationTokenSource();
+
+        int maxT = Math.Max(1, Environment.ProcessorCount);
+        int threads = _cmbCpuThreads.SelectedIndex switch { 0 => 1, 1 => Math.Max(1, maxT / 2), _ => maxT };
+        int duration = _cmbCpuDuration.SelectedIndex switch { 0 => 15, 1 => 30, 2 => 60, _ => 180 };
+        float cutoff = (float)_numCutoffTemp.Value;
+
+        _btnCpuStart.Enabled = false;
+        _btnCpuStop.Enabled = true;
+        _pbCpu.Value = 0;
+
+        var prog = new Progress<CpuStressProgress>(p =>
+        {
+            if (_disposed || _pbCpu.IsDisposed) return;
+            _pbCpu.Value = Math.Clamp((int)Math.Round(p.ElapsedSeconds * 100.0 / Math.Max(1, p.TargetSeconds)), 0, 100);
+            string tempStr = FormattingHelper.FormatTemp(p.CurrentTempC, _settings.UseFahrenheit);
+            string peakStr = FormattingHelper.FormatTemp(p.PeakTempC, _settings.UseFahrenheit);
+            string clkStr = p.PeakClockMhz.HasValue ? $" • Max {FormattingHelper.FormatClock(p.PeakClockMhz)}" : "";
+            string pwrStr = p.PeakPowerW.HasValue ? $" • {p.PeakPowerW:0.#}W" : "";
+            string throtStr = p.ThermalThrottlingDetected
+                ? (vi ? " • ⚠ TỤT XUNG NHIỆT" : " • ⚠ THROTTLING")
+                : "";
+            _lblCpuResult.ForeColor = (p.OverheatStopped || p.ThermalThrottlingDetected) ? ThemePalette.AccentRose : ThemePalette.AccentCyan;
+            _lblCpuResult.Text = p.OverheatStopped
+                ? (vi ? $"⚠ ĐÃ TỰ NGẮT AN TOÀN! CPU chạm ngưỡng {tempStr} (Đỉnh: {peakStr}) • Điểm: {p.EstimatedScore:N0}"
+                      : $"⚠ THERMAL SAFETY STOP! CPU reached {tempStr} (Peak: {peakStr}) • Score: {p.EstimatedScore:N0}")
+                : (vi ? $"{(p.Completed ? "✓ Hoàn tất" : "Đang chạy")} {p.ElapsedSeconds}/{p.TargetSeconds}s ({threads} luồng) • Điểm: {p.EstimatedScore:N0} • Nhiệt: {tempStr} (Đỉnh: {peakStr}){clkStr}{pwrStr}{throtStr}"
+                      : $"{(p.Completed ? "✓ Completed" : "Running")} {p.ElapsedSeconds}/{p.TargetSeconds}s ({threads}T) • Score: {p.EstimatedScore:N0} • Temp: {tempStr} (Peak: {peakStr}){clkStr}{pwrStr}{throtStr}");
+        });
+
+        try
+        {
+            _lastCpuResult = await DiagnosticsService.RunCpuStressAsync(
+                threads,
+                duration,
+                () =>
+                {
+                    var cpu = _getSnapshot().Cpu;
+                    return (cpu.PackageTempC, cpu.CurrentClockMhz, cpu.PackagePowerW);
+                },
+                cutoff,
+                prog,
+                _cpuCts.Token);
+        }
+        finally
+        {
+            if (!_disposed && !_btnCpuStart.IsDisposed)
+            {
+                _btnCpuStart.Enabled = true;
+                _btnCpuStop.Enabled = false;
+            }
+        }
+    }
+
+    private async Task RunDiskBenchAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        _benchCts?.Cancel();
+        _benchCts?.Dispose();
+        _benchCts = new CancellationTokenSource();
+
+        string drive = _cmbDiskDrive.SelectedItem?.ToString() ?? "C:";
+        int sizeMb = _cmbDiskSize.SelectedIndex switch { 0 => 64, 1 => 128, _ => 256 };
+
+        _btnRunDisk.Enabled = false;
+        _lblDiskResult.ForeColor = ThemePalette.AccentCyan;
+        var prog = new Progress<string>(msg => { if (!_disposed && !_lblDiskResult.IsDisposed) _lblDiskResult.Text = msg; });
+
+        try
+        {
+            var res = await DiagnosticsService.RunDiskBenchmarkAsync(
+                drive, sizeMb, () => _getSnapshot().HottestDriveTempC, prog, _benchCts.Token);
+            _lastDiskResult = res;
+            if (!_disposed && !_lblDiskResult.IsDisposed)
+            {
+                _lblDiskResult.ForeColor = ThemePalette.AccentEmerald;
+                string tempDelta = res.StartTempC.HasValue && res.PeakTempC.HasValue
+                    ? $"  •  Temp: {FormattingHelper.FormatTemp(res.StartTempC, _settings.UseFahrenheit)} → {FormattingHelper.FormatTemp(res.PeakTempC, _settings.UseFahrenheit)}"
+                    : "";
+                _lblDiskResult.Text = vi
+                    ? $"Seq Đọc: {res.SeqReadMbPerSec:0.0} MB/s  |  Ghi: {res.SeqWriteMbPerSec:0.0} MB/s\r\n4K Đọc: {res.Rand4KReadMbPerSec:0.0} MB/s ({res.Rand4KReadIops:N0} IOPS)  |  Ghi: {res.Rand4KWriteMbPerSec:0.0} MB/s{tempDelta}"
+                    : $"Seq Read: {res.SeqReadMbPerSec:0.0} MB/s  |  Write: {res.SeqWriteMbPerSec:0.0} MB/s\r\n4K Read: {res.Rand4KReadMbPerSec:0.0} MB/s ({res.Rand4KReadIops:N0} IOPS)  |  Write: {res.Rand4KWriteMbPerSec:0.0} MB/s{tempDelta}";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_disposed && !_lblDiskResult.IsDisposed)
+            {
+                _lblDiskResult.ForeColor = ThemePalette.AccentAmber;
+                _lblDiskResult.Text = vi ? "Đã hủy đo tốc độ ổ đĩa." : "Drive benchmark cancelled.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_lblDiskResult.IsDisposed)
+            {
+                _lblDiskResult.ForeColor = ThemePalette.AccentRose;
+                _lblDiskResult.Text = ex.Message;
+            }
+        }
+        finally
+        {
+            if (!_disposed && !_btnRunDisk.IsDisposed) _btnRunDisk.Enabled = true;
+        }
+    }
+
+    private async Task RunRamTestAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        _benchCts?.Cancel();
+        _benchCts?.Dispose();
+        _benchCts = new CancellationTokenSource();
+
+        int sizeMb = _cmbRamSize.SelectedIndex switch { 0 => 64, 1 => 128, _ => 256 };
+        _btnRunRam.Enabled = false;
+        _lblRamResult.ForeColor = ThemePalette.AccentCyan;
+        var prog = new Progress<string>(msg => { if (!_disposed && !_lblRamResult.IsDisposed) _lblRamResult.Text = msg; });
+
+        try
+        {
+            var res = await DiagnosticsService.RunRamTestAsync(sizeMb, prog, _benchCts.Token);
+            _lastRamResult = res;
+            if (!_disposed && !_lblRamResult.IsDisposed)
+            {
+                _lblRamResult.ForeColor = res.Passed ? ThemePalette.AccentEmerald : ThemePalette.AccentRose;
+                string verdict = res.Passed ? (vi ? "✓ 0 lỗi bit (Đạt)" : "✓ 0 bit errors (PASS)") : $"✕ {res.ErrorCount} errors!";
+                _lblRamResult.Text = vi
+                    ? $"{verdict} ({res.TestedMb} MB)\r\nGhi: {res.WriteGbPerSec:0.0} GB/s  |  Đọc: {res.ReadGbPerSec:0.0} GB/s  |  Copy: {res.CopyGbPerSec:0.0} GB/s"
+                    : $"{verdict} ({res.TestedMb} MB)\r\nWrite: {res.WriteGbPerSec:0.0} GB/s  |  Read: {res.ReadGbPerSec:0.0} GB/s  |  Copy: {res.CopyGbPerSec:0.0} GB/s";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_disposed && !_lblRamResult.IsDisposed)
+            {
+                _lblRamResult.ForeColor = ThemePalette.AccentAmber;
+                _lblRamResult.Text = vi ? "Đã hủy kiểm tra RAM." : "RAM test cancelled.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_lblRamResult.IsDisposed)
+            {
+                _lblRamResult.ForeColor = ThemePalette.AccentRose;
+                _lblRamResult.Text = ex.Message;
+            }
+        }
+        finally
+        {
+            if (!_disposed && !_btnRunRam.IsDisposed) _btnRunRam.Enabled = true;
+        }
+    }
+
+    private async Task RunNetworkTestAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        _btnRunNet.Enabled = false;
+        _dgvNet.Rows.Clear();
+        _dgvNet.Rows.Add(vi ? "Đang đo Ping..." : "Pinging targets...", "...", "...", "...");
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            _lastNetResults = await DiagnosticsService.RunNetworkDiagnosticAsync(null, cts.Token);
+            if (_disposed || _dgvNet.IsDisposed) return;
+            _dgvNet.Rows.Clear();
+            foreach (var r in _lastNetResults)
+            {
+                int idx = _dgvNet.Rows.Add(
+                    $"{r.Name} ({r.Host})",
+                    r.AvgMs.HasValue ? $"{r.AvgMs:0.#} ms" : "Timeout",
+                    r.JitterMs.HasValue ? $"{r.JitterMs:0.#} ms" : "--",
+                    $"{r.LossPercent:0}%");
+                _dgvNet.Rows[idx].Cells[3].Style.ForeColor = r.LossPercent == 0 ? ThemePalette.AccentEmerald : ThemePalette.AccentRose;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_disposed && !_dgvNet.IsDisposed)
+            {
+                _dgvNet.Rows.Clear();
+                _dgvNet.Rows.Add(vi ? "Hết thời gian chờ (Timeout)" : "Timed out", "--", "--", "--");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_dgvNet.IsDisposed)
+            {
+                _dgvNet.Rows.Clear();
+                _dgvNet.Rows.Add(ex.Message, "--", "--", "--");
+            }
+        }
+        finally
+        {
+            if (!_disposed && !_btnRunNet.IsDisposed) _btnRunNet.Enabled = true;
+        }
+    }
+
+    private async Task RunErrorScanAsync()
+    {
+        bool vi = _settings.IsVietnamese;
+        _btnScanErrors.Enabled = false;
+        _dgvErrors.Rows.Clear();
+        _dgvErrors.Rows.Add("...", vi ? "Đang quét..." : "Scanning...", "wevtutil System Event Log");
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            _lastErrors = await DiagnosticsService.ScanWindowsHardwareErrorsAsync(cts.Token);
+            if (_disposed || _dgvErrors.IsDisposed) return;
+            PopulateErrorGrid();
+            RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit));
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_dgvErrors.IsDisposed)
+            {
+                _dgvErrors.Rows.Clear();
+                _dgvErrors.Rows.Add("--", vi ? "Lỗi quét" : "Scan Error", ex.Message);
+            }
+        }
+        finally
+        {
+            if (!_disposed && !_btnScanErrors.IsDisposed) _btnScanErrors.Enabled = true;
+        }
+    }
+
+    private void PopulateErrorGrid()
+    {
+        if (_disposed || _dgvErrors.IsDisposed) return;
+        bool vi = _settings.IsVietnamese;
+        _dgvErrors.Rows.Clear();
+        if (_lastErrors.Count == 0)
+        {
+            int idx = _dgvErrors.Rows.Add("--", vi ? "✓ Sạch lỗi" : "✓ Clean",
+                vi ? "Không có lỗi BSOD, sập nguồn 41, WHEA hay lỗi ổ cứng trong 30 ngày qua."
+                   : "No BSOD, Kernel-Power 41, WHEA or disk errors in the last 30 days.");
+            _dgvErrors.Rows[idx].Cells[1].Style.ForeColor = ThemePalette.AccentEmerald;
+            return;
+        }
+
+        foreach (var err in _lastErrors)
+        {
+            int idx = _dgvErrors.Rows.Add(err.TimeText, err.Category, err.Summary);
+            _dgvErrors.Rows[idx].Cells[1].Style.ForeColor = err.Category.Contains("BSOD") ? ThemePalette.AccentRose : ThemePalette.AccentAmber;
+        }
+    }
+
+    private void ExportDiagnosticsReport()
+    {
+        bool vi = _settings.IsVietnamese;
+        using var sfd = new SaveFileDialog
+        {
+            Title = vi ? "Xuất báo cáo Kiểm tra PC/Laptop" : "Export PC/Laptop Diagnostics Report",
+            Filter = "Text Report (*.txt)|*.txt",
+            FileName = $"SysPulse-Diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.txt"
+        };
+        if (sfd.ShowDialog() != DialogResult.OK) return;
+
+        var snap = _getSnapshot();
+        var health = _lastHealthReport ?? DiagnosticsService.EvaluateSystemHealth(snap, _lastErrors, vi, _settings.UseFahrenheit);
+        var sb = new StringBuilder();
+        sb.AppendLine("============================================================");
+        sb.AppendLine("  SysPulse Monitor - PC & Laptop Diagnostics Report");
+        sb.AppendLine($"  Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss} | Machine: {snap.Motherboard.ComputerName}");
+        sb.AppendLine("============================================================");
+        sb.AppendLine($"Overall Health Score: {health.Score}/100 (Grade {health.Grade}) — {health.Summary}");
+        foreach (var it in health.Items)
+            sb.AppendLine($"  [{it.Status}] {it.Component}: {it.Detail}");
+        sb.AppendLine();
+
+        if (_lastCpuResult != null)
+            sb.AppendLine($"[CPU Stress] Score: {_lastCpuResult.EstimatedScore:N0} | Duration: {_lastCpuResult.ElapsedSeconds}s | Peak Temp: {FormattingHelper.FormatTemp(_lastCpuResult.PeakTempC, _settings.UseFahrenheit)} | Max Clock: {FormattingHelper.FormatClock(_lastCpuResult.PeakClockMhz)} | Throttling: {_lastCpuResult.ThermalThrottlingDetected} | OverheatStop: {_lastCpuResult.OverheatStopped}");
+        if (_lastDiskResult != null)
+            sb.AppendLine($"[Disk Bench {_lastDiskResult.DrivePath}] Seq Read: {_lastDiskResult.SeqReadMbPerSec:0.0} MB/s | Seq Write: {_lastDiskResult.SeqWriteMbPerSec:0.0} MB/s | 4K Read: {_lastDiskResult.Rand4KReadMbPerSec:0.0} MB/s ({_lastDiskResult.Rand4KReadIops:N0} IOPS)");
+        if (_lastRamResult != null)
+            sb.AppendLine($"[RAM Test {_lastRamResult.TestedMb} MB] Passed: {_lastRamResult.Passed} (Errors: {_lastRamResult.ErrorCount}) | Write: {_lastRamResult.WriteGbPerSec:0.0} GB/s | Read: {_lastRamResult.ReadGbPerSec:0.0} GB/s | Copy: {_lastRamResult.CopyGbPerSec:0.0} GB/s");
+        if (_lastNetResults.Count > 0)
+        {
+            sb.AppendLine("[Network Ping]");
+            foreach (var n in _lastNetResults)
+                sb.AppendLine($"  - {n.Name} ({n.Host}): Avg={n.AvgMs?.ToString("0.#") ?? "Timeout"} ms, Jitter={n.JitterMs?.ToString("0.#") ?? "--"} ms, Loss={n.LossPercent:0}%");
+        }
+        sb.AppendLine($"[Windows Hardware/Crash Events (30d)] Count: {_lastErrors.Count}");
+        foreach (var e in _lastErrors)
+            sb.AppendLine($"  - {e.TimeText} | {e.Category} | {e.Source} ({e.EventId}) — {e.Summary}");
+
+        File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
+        MessageBox.Show(vi ? $"Đã xuất báo cáo chẩn đoán:\n{sfd.FileName}" : $"Diagnostics report exported:\n{sfd.FileName}",
+            "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private static Panel CreateCard(string title)
+    {
+        var card = new Panel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = ThemePalette.BgCard,
+            Tag = "card",
+            Padding = new Padding(16, 12, 16, 14),
+            Margin = new Padding(0, 0, 0, 12)
+        };
+        ThemePalette.ApplyCardSurfacePaint(card, 14);
+        var lbl = new Label
+        {
+            Name = "cardTitle",
+            Text = title,
+            Dock = DockStyle.Top,
+            Height = 28,
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            ForeColor = ThemePalette.AccentCyan,
+            BackColor = Color.Transparent,
+            Tag = "accent"
+        };
+        card.Controls.Add(lbl);
+        return card;
+    }
+
+    public void ApplyThemeInPlace()
+    {
+        if (_disposed) return;
+        BackColor = ThemePalette.BgWindow;
+        if (_lblHealthGrade != null && !_lblHealthGrade.IsDisposed)
+            _lblHealthGrade.BackColor = ThemePalette.BgButton;
+        if (_lblHealthSummary != null && !_lblHealthSummary.IsDisposed)
+            _lblHealthSummary.ForeColor = ThemePalette.TextPrimary;
+        if (_lastHealthReport != null && _dgvHealth != null && !_dgvHealth.IsDisposed)
+            RenderHealthReport(_lastHealthReport);
+    }
+
+    private static Label MakeCaption(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = ThemePalette.TextSecondary,
+        Tag = "secondary",
+        Font = new Font("Segoe UI", 9f),
+        Padding = new Padding(0, 7, 4, 0)
+    };
+
+    private static ComboBox MakeCombo(string[] items, int sel, int width)
+    {
+        var cb = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = width,
+            BackColor = ThemePalette.BgInput,
+            ForeColor = ThemePalette.TextPrimary,
+            Font = new Font("Segoe UI", 9f),
+            Margin = new Padding(2, 4, 8, 4)
+        };
+        cb.Items.AddRange(items);
+        if (sel >= 0 && sel < items.Length) cb.SelectedIndex = sel;
+        return cb;
+    }
+
+    private static Button MakeButton(string text, int width, bool accent)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Width = width,
+            Height = 32,
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 2, 8, 4)
+        };
+        if (accent) ThemePalette.StylePrimaryButton(b);
+        else ThemePalette.StyleNeutralButton(b);
+        return b;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _disposed = true;
+            _cpuCts?.Cancel();
+            _cpuCts?.Dispose();
+            _benchCts?.Cancel();
+            _benchCts?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

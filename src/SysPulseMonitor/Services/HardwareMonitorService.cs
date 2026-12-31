@@ -1,0 +1,1456 @@
+using System.Management;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using LibreHardwareMonitor.Hardware;
+using SysPulseMonitor.Models;
+using SysPulseMonitor.Native;
+
+namespace SysPulseMonitor.Services;
+
+public sealed class HardwareMonitorService : IDisposable
+{
+    private readonly Computer _computer;
+    private readonly UpdateVisitor _visitor = new();
+    private readonly ProcessMonitorService _processMonitor = new();
+    private readonly object _syncLock = new();
+    private readonly Dictionary<string, (float Min, float Max)> _minMax = new(StringComparer.OrdinalIgnoreCase);
+    private List<TopProcessInfo> _lastTopProcesses = new();
+    private int _pollCounter;
+    private ulong _prevSysIdle;
+    private ulong _prevSysKernel;
+    private ulong _prevSysUser;
+    private bool _hasPrevSysTimes;
+    private float? _cachedAcpiTempC;
+    private DateTime _lastAcpiReadUtc = DateTime.MinValue;
+    private Dictionary<string, (float? TempC, float? WearPct)> _cachedWmiDiskSmart = new(StringComparer.OrdinalIgnoreCase);
+    private DateTime _lastDiskSmartReadUtc = DateTime.MinValue;
+    private DateTime _lastWmiBatteryReadUtc = DateTime.MinValue;
+    private double? _cachedWmiBatDesign;
+    private double? _cachedWmiBatFull;
+    private int? _cachedWmiBatCycles;
+    private string? _cachedWmiBatName;
+    private string? _cachedWmiBatMfg;
+
+    // Static hardware info cached once at startup
+    private CpuInfo _staticCpu = new();
+    private MotherboardInfo _staticBoard = new();
+    private List<RamModuleInfo> _staticRamModules = new();
+    private List<GpuInfo> _staticGpus = new();
+    private List<StorageDriveInfo> _staticDrives = new();
+    private bool _staticLoaded;
+    private bool _isAdmin;
+    private bool _disposed;
+
+    // Rolling history (60 samples, guarded by _syncLock)
+    private const int HistoryCapacity = 60;
+    private readonly Queue<float> _cpuTempHistory = new(HistoryCapacity);
+    private readonly Queue<float> _cpuLoadHistory = new(HistoryCapacity);
+    private readonly Queue<float> _gpuTempHistory = new(HistoryCapacity);
+    private readonly Queue<float> _ramLoadHistory = new(HistoryCapacity);
+    private readonly Queue<float> _diskTempHistory = new(HistoryCapacity);
+
+    public HardwareSnapshot LatestSnapshot { get; private set; } = new();
+
+    public HardwareMonitorService()
+    {
+        _isAdmin = CheckIsAdministrator();
+        _computer = new Computer
+        {
+            IsCpuEnabled = true,
+            IsGpuEnabled = true,
+            IsMemoryEnabled = true,
+            IsMotherboardEnabled = true,
+            IsControllerEnabled = true,
+            IsNetworkEnabled = true,
+            IsStorageEnabled = true,
+            IsBatteryEnabled = true,
+            IsPsuEnabled = true
+        };
+    }
+
+    public void Initialize()
+    {
+        lock (_syncLock)
+        {
+            if (_disposed) return;
+            try
+            {
+                _computer.Open();
+            }
+            catch
+            {
+                // Continue gracefully with WMI/Win32 fallback if kernel driver is unavailable
+            }
+
+            if (!_staticLoaded)
+            {
+                LoadStaticWmiSpecs();
+                _staticLoaded = true;
+            }
+        }
+    }
+
+    public void ResetMinMax()
+    {
+        lock (_syncLock)
+        {
+            _minMax.Clear();
+        }
+    }
+
+    public HardwareSnapshot Poll()
+    {
+        lock (_syncLock)
+        {
+            if (_disposed) return LatestSnapshot;
+            var snap = new HardwareSnapshot
+            {
+                Timestamp = DateTime.Now,
+                IsAdministrator = _isAdmin,
+                Cpu = CloneCpu(_staticCpu),
+                Motherboard = CloneBoard(_staticBoard),
+                Memory = new MemoryInfo { Modules = _staticRamModules.ToList() }
+            };
+
+            try
+            {
+                _computer.Accept(_visitor);
+            }
+            catch
+            {
+                // Tolerate transient driver read exceptions
+            }
+
+            var coreMap = new Dictionary<int, CpuCoreReading>();
+            var lhmGpus = new List<GpuInfo>();
+            var lhmDrives = new List<StorageDriveInfo>();
+            var lhmBattery = new BatteryInfo();
+            float totalNetDown = 0;
+            float totalNetUp = 0;
+            double totalNetDownGb = 0;
+            double totalNetUpGb = 0;
+            string activeNic = "";
+            float maxNicRate = -1f;
+
+            foreach (IHardware hw in _computer.Hardware)
+            {
+                ProcessHardwareNode(hw, snap, coreMap, lhmGpus, lhmDrives, lhmBattery,
+                    ref totalNetDown, ref totalNetUp, ref totalNetDownGb, ref totalNetUpGb, ref activeNic, ref maxNicRate);
+            }
+
+            // Finalize CPU cores & zero-driver fallbacks
+            snap.Cpu.Cores = coreMap.Values.OrderBy(c => c.Index).ToList();
+            if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.Cores.Any(c => c.TempC.HasValue))
+                snap.Cpu.PackageTempC = snap.Cpu.Cores.Where(c => c.TempC.HasValue).Max(c => c.TempC!.Value);
+            if (!snap.Cpu.PackageTempC.HasValue)
+                snap.Cpu.PackageTempC = ReadAcpiThermalFallback();
+
+            if (!snap.Cpu.CurrentClockMhz.HasValue && snap.Cpu.Cores.Any(c => c.ClockMhz.HasValue))
+                snap.Cpu.CurrentClockMhz = snap.Cpu.Cores.Where(c => c.ClockMhz.HasValue).Average(c => c.ClockMhz!.Value);
+            if (!snap.Cpu.TotalLoadPercent.HasValue && snap.Cpu.Cores.Any(c => c.LoadPercent.HasValue))
+                snap.Cpu.TotalLoadPercent = snap.Cpu.Cores.Where(c => c.LoadPercent.HasValue).Average(c => c.LoadPercent!.Value);
+            if (!snap.Cpu.TotalLoadPercent.HasValue)
+                snap.Cpu.TotalLoadPercent = ReadWin32CpuLoadFallback();
+
+            // Finalize Memory via Win32 GlobalMemoryStatusEx (always accurate even without admin)
+            FillMemoryStatus(snap.Memory);
+
+            // Finalize GPUs (merge LHM live sensors with WMI static GPU specs)
+            snap.Gpus = MergeGpus(lhmGpus, _staticGpus);
+
+            // Finalize Storage drives (merge LHM SMART sensors with WMI static specs & MSFT_StorageReliabilityCounter fallback)
+            snap.Drives = MergeDrives(lhmDrives, _staticDrives);
+            SupplementDrivesFromWmiSmart(snap.Drives);
+            snap.Partitions = ReadLogicalPartitions();
+
+            // Finalize Battery (combine IOCTL + LHM + WMI + GetSystemPowerStatus)
+            snap.Battery = BuildBatteryInfo(lhmBattery);
+
+            // Finalize Network
+            snap.Network = new NetworkInfo
+            {
+                ActiveAdapter = activeNic,
+                DownloadBytesPerSec = totalNetDown,
+                UploadBytesPerSec = totalNetUp,
+                TotalDownloadedGb = totalNetDownGb,
+                TotalUploadedGb = totalNetUpGb
+            };
+
+            // Uptime
+            snap.Motherboard.Uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+
+            // Top 5 CPU / RAM processes (sampled every 2nd tick to keep CPU overhead minimal)
+            if (_pollCounter % 2 == 0 || _lastTopProcesses.Count == 0)
+            {
+                _lastTopProcesses = _processMonitor.SampleTop(5);
+            }
+            _pollCounter++;
+            snap.TopProcesses = _lastTopProcesses.ToList();
+
+            // Update rolling history (only push valid positive sensor readings so charts never dip to 0 on transient nulls)
+            if (snap.Cpu.PackageTempC.HasValue) PushHistory(_cpuTempHistory, snap.Cpu.PackageTempC.Value);
+            if (snap.Cpu.TotalLoadPercent.HasValue) PushHistory(_cpuLoadHistory, snap.Cpu.TotalLoadPercent.Value);
+            if (snap.PrimaryGpu?.CoreTempC is float gt) PushHistory(_gpuTempHistory, gt);
+            PushHistory(_ramLoadHistory, snap.Memory.LoadPercent);
+            if (snap.HottestDriveTempC is float dt) PushHistory(_diskTempHistory, dt);
+
+            // Attach thread-safe immutable copies for lock-free UI chart rendering
+            snap.CpuTempHistory = _cpuTempHistory.ToArray();
+            snap.CpuLoadHistory = _cpuLoadHistory.ToArray();
+            snap.GpuTempHistory = _gpuTempHistory.ToArray();
+            snap.DiskTempHistory = _diskTempHistory.ToArray();
+
+            LatestSnapshot = snap;
+            return snap;
+        }
+    }
+
+    private void ProcessHardwareNode(
+        IHardware hw,
+        HardwareSnapshot snap,
+        Dictionary<int, CpuCoreReading> coreMap,
+        List<GpuInfo> lhmGpus,
+        List<StorageDriveInfo> lhmDrives,
+        BatteryInfo lhmBattery,
+        ref float totalNetDown,
+        ref float totalNetUp,
+        ref double totalNetDownGb,
+        ref double totalNetUpGb,
+        ref string activeNic,
+        ref float maxNicRate)
+    {
+        var allSensors = new List<ISensor>(hw.Sensors);
+        foreach (var sub in hw.SubHardware)
+            allSensors.AddRange(sub.Sensors);
+
+        foreach (var s in allSensors)
+        {
+            string id = s.Identifier.ToString();
+            float? val = s.Value;
+            float? min = s.Min;
+            float? max = s.Max;
+
+            if (val.HasValue && !float.IsNaN(val.Value) && !float.IsInfinity(val.Value))
+            {
+                if (_minMax.TryGetValue(id, out var mm))
+                {
+                    mm = (Math.Min(mm.Min, val.Value), Math.Max(mm.Max, val.Value));
+                    _minMax[id] = mm;
+                }
+                else
+                {
+                    mm = (val.Value, val.Value);
+                    _minMax[id] = mm;
+                }
+                min = mm.Min;
+                max = mm.Max;
+            }
+
+            var entry = new SensorEntry
+            {
+                HardwareName = hw.Name,
+                HardwareType = hw.HardwareType.ToString(),
+                SensorType = s.SensorType.ToString(),
+                Name = s.Name,
+                Identifier = id,
+                Value = val,
+                Min = min,
+                Max = max,
+                Unit = GetUnit(s.SensorType)
+            };
+            snap.AllSensors.Add(entry);
+
+            if (hw.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO or HardwareType.Cooler or HardwareType.EmbeddedController)
+            {
+                snap.Motherboard.BoardSensors.Add(entry);
+                if (s.SensorType == SensorType.Fan && val is > 0)
+                {
+                    snap.Fans.Add(new FanInfo { Source = hw.Name, Name = s.Name, Rpm = val.Value });
+                }
+            }
+        }
+
+        switch (hw.HardwareType)
+        {
+            case HardwareType.Cpu:
+                if (string.IsNullOrWhiteSpace(snap.Cpu.Name) || snap.Cpu.Name == "Unknown CPU")
+                    snap.Cpu.Name = hw.Name;
+
+                foreach (var s in allSensors)
+                {
+                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value) || float.IsInfinity(s.Value.Value)) continue;
+                    string name = s.Name;
+                    float v = s.Value.Value;
+
+                    if (s.SensorType == SensorType.Temperature)
+                    {
+                        // Exclude Intel "Distance to TjMax" sensors (they report headroom, not temperature!)
+                        if (name.Contains("Distance", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("TjMax", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("Tctl/Tdie", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("Tdie", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("Core Average", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("Core Max", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (!snap.Cpu.PackageTempC.HasValue ||
+                                name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
+                                snap.Cpu.PackageTempC = v;
+                        }
+                        if (TryExtractCoreIndex(name, out int idx))
+                        {
+                            var cr = GetOrAddCore(coreMap, idx, name);
+                            cr.TempC = v;
+                        }
+                    }
+                    else if (s.SensorType == SensorType.Load)
+                    {
+                        if (name.Contains("CPU Total", StringComparison.OrdinalIgnoreCase))
+                            snap.Cpu.TotalLoadPercent = v;
+                        else if (TryExtractCoreIndex(name, out int idx))
+                        {
+                            var cr = GetOrAddCore(coreMap, idx, name);
+                            // If hyperthreaded (Thread #1 / Thread #2), keep max or average cleanly
+                            cr.LoadPercent = cr.LoadPercent.HasValue ? Math.Max(cr.LoadPercent.Value, v) : v;
+                        }
+                    }
+                    else if (s.SensorType == SensorType.Clock)
+                    {
+                        if (name.Contains("Effective", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (name.Contains("Bus", StringComparison.OrdinalIgnoreCase))
+                            snap.Cpu.BusClockMhz = v;
+                        else if (TryExtractCoreIndex(name, out int idx))
+                        {
+                            var cr = GetOrAddCore(coreMap, idx, name);
+                            cr.ClockMhz = v;
+                        }
+                        else if (!snap.Cpu.CurrentClockMhz.HasValue)
+                        {
+                            snap.Cpu.CurrentClockMhz = v;
+                        }
+                    }
+                    else if (s.SensorType == SensorType.Power)
+                    {
+                        if (name.Contains("Package", StringComparison.OrdinalIgnoreCase) || !snap.Cpu.PackagePowerW.HasValue)
+                            snap.Cpu.PackagePowerW = v;
+                    }
+                    else if (s.SensorType == SensorType.Voltage)
+                    {
+                        if (name.Contains("Core", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("VID", StringComparison.OrdinalIgnoreCase) ||
+                            !snap.Cpu.CoreVoltageV.HasValue)
+                        {
+                            if (v > 0.2f && v < 2.5f)
+                                snap.Cpu.CoreVoltageV = v;
+                        }
+                    }
+                }
+                break;
+
+            case HardwareType.GpuNvidia:
+            case HardwareType.GpuAmd:
+            case HardwareType.GpuIntel:
+                var gpu = new GpuInfo
+                {
+                    Name = hw.Name,
+                    Vendor = hw.HardwareType switch
+                    {
+                        HardwareType.GpuNvidia => "NVIDIA",
+                        HardwareType.GpuAmd => "AMD",
+                        HardwareType.GpuIntel => "Intel",
+                        _ => ""
+                    }
+                };
+                foreach (var s in allSensors)
+                {
+                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
+                    float v = s.Value.Value;
+                    string n = s.Name;
+
+                    switch (s.SensorType)
+                    {
+                        case SensorType.Temperature:
+                            if (n.Contains("Hot Spot", StringComparison.OrdinalIgnoreCase)) gpu.HotSpotTempC = v;
+                            else if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || !gpu.CoreTempC.HasValue) gpu.CoreTempC = v;
+                            break;
+                        case SensorType.Load:
+                            if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || n.Contains("D3D 3D", StringComparison.OrdinalIgnoreCase))
+                                gpu.CoreLoadPercent = Math.Max(gpu.CoreLoadPercent ?? 0, v);
+                            else if (n.Contains("Memory", StringComparison.OrdinalIgnoreCase))
+                                gpu.MemoryLoadPercent = v;
+                            break;
+                        case SensorType.Clock:
+                            if (n.Contains("Core", StringComparison.OrdinalIgnoreCase)) gpu.CoreClockMhz = v;
+                            else if (n.Contains("Memory", StringComparison.OrdinalIgnoreCase)) gpu.MemoryClockMhz = v;
+                            break;
+                        case SensorType.SmallData:
+                            if (n.Contains("Memory Used", StringComparison.OrdinalIgnoreCase)) gpu.VramUsedMb = v;
+                            else if (n.Contains("Memory Total", StringComparison.OrdinalIgnoreCase)) gpu.VramTotalMb = v;
+                            break;
+                        case SensorType.Power:
+                            if (!gpu.PowerW.HasValue || n.Contains("Package", StringComparison.OrdinalIgnoreCase)) gpu.PowerW = v;
+                            break;
+                        case SensorType.Fan:
+                            if (v > 0)
+                            {
+                                gpu.FanRpm = v;
+                                snap.Fans.Add(new FanInfo { Source = hw.Name, Name = n, Rpm = v });
+                            }
+                            break;
+                        case SensorType.Control:
+                            if (n.Contains("Fan", StringComparison.OrdinalIgnoreCase)) gpu.FanPercent = v;
+                            break;
+                    }
+                }
+                lhmGpus.Add(gpu);
+                break;
+
+            case HardwareType.Storage:
+                var drive = new StorageDriveInfo
+                {
+                    Name = hw.Name,
+                    MediaType = InferMediaType(hw.Name, "")
+                };
+                foreach (var s in allSensors)
+                {
+                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
+                    float v = s.Value.Value;
+                    string n = s.Name;
+
+                    switch (s.SensorType)
+                    {
+                        case SensorType.Temperature:
+                            if (!drive.TempC.HasValue || n.Equals("Temperature", StringComparison.OrdinalIgnoreCase) || n.Contains("Composite", StringComparison.OrdinalIgnoreCase))
+                                drive.TempC = v;
+                            break;
+                        case SensorType.Level:
+                            if (n.Contains("Remaining Life", StringComparison.OrdinalIgnoreCase) || n.Contains("Available Spare", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (!drive.RemainingLifePercent.HasValue || n.Contains("Remaining Life", StringComparison.OrdinalIgnoreCase))
+                                    drive.RemainingLifePercent = v;
+                            }
+                            else if (n.Contains("Percentage Used", StringComparison.OrdinalIgnoreCase))
+                            {
+                                drive.RemainingLifePercent = Math.Clamp(100f - v, 0f, 100f);
+                            }
+                            break;
+                        case SensorType.Load:
+                            if (n.Contains("Used Space", StringComparison.OrdinalIgnoreCase)) drive.UsedSpacePercent = v;
+                            else if (n.Contains("Total Activity", StringComparison.OrdinalIgnoreCase)) drive.ActivityPercent = v;
+                            break;
+                        case SensorType.Throughput:
+                            if (n.Contains("Read Rate", StringComparison.OrdinalIgnoreCase)) drive.ReadRateMbPerSec = v / (1024f * 1024f);
+                            else if (n.Contains("Write Rate", StringComparison.OrdinalIgnoreCase)) drive.WriteRateMbPerSec = v / (1024f * 1024f);
+                            break;
+                        case SensorType.Data:
+                            if (n.Contains("Data Written", StringComparison.OrdinalIgnoreCase)) drive.DataWrittenGb = v;
+                            break;
+                        case SensorType.Factor:
+                            if (n.Contains("Power On Hours", StringComparison.OrdinalIgnoreCase)) drive.PowerOnHours = v;
+                            break;
+                    }
+                }
+                lhmDrives.Add(drive);
+                break;
+
+            case HardwareType.Battery:
+                lhmBattery.Present = true;
+                if (string.IsNullOrWhiteSpace(lhmBattery.Name)) lhmBattery.Name = hw.Name;
+                foreach (var s in allSensors)
+                {
+                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
+                    float v = s.Value.Value;
+                    string n = s.Name;
+
+                    if (s.SensorType == SensorType.Level)
+                    {
+                        if (n.Contains("Degradation", StringComparison.OrdinalIgnoreCase))
+                            lhmBattery.ExplicitWearLevelPercent = v;
+                        else if (n.Contains("Charge", StringComparison.OrdinalIgnoreCase))
+                            lhmBattery.ChargePercent = v;
+                    }
+                    else if (s.SensorType == SensorType.Energy)
+                    {
+                        if (n.Contains("Designed", StringComparison.OrdinalIgnoreCase)) lhmBattery.DesignCapacityMwh = v;
+                        else if (n.Contains("Fully-Charged", StringComparison.OrdinalIgnoreCase) || n.Contains("Full", StringComparison.OrdinalIgnoreCase)) lhmBattery.FullChargeCapacityMwh = v;
+                        else if (n.Contains("Remaining", StringComparison.OrdinalIgnoreCase)) lhmBattery.RemainingCapacityMwh = v;
+                    }
+                    else if (s.SensorType == SensorType.Voltage && v > 0)
+                    {
+                        lhmBattery.VoltageV = v;
+                    }
+                    else if (s.SensorType == SensorType.Power)
+                    {
+                        if (n.Contains("Charge", StringComparison.OrdinalIgnoreCase) && v > 0)
+                        {
+                            lhmBattery.ChargeDischargeRateW = v;
+                            lhmBattery.IsCharging = true;
+                        }
+                        else if (n.Contains("Discharge", StringComparison.OrdinalIgnoreCase) && v > 0)
+                        {
+                            lhmBattery.ChargeDischargeRateW = -v;
+                        }
+                    }
+                    else if (s.SensorType == SensorType.TimeSpan && v > 0)
+                    {
+                        lhmBattery.EstimatedRemaining = TimeSpan.FromSeconds(v);
+                    }
+                }
+                break;
+
+            case HardwareType.Network:
+                float nicDown = 0, nicUp = 0;
+                foreach (var s in allSensors)
+                {
+                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
+                    float v = s.Value.Value;
+                    if (s.SensorType == SensorType.Throughput)
+                    {
+                        if (s.Name.Contains("Download", StringComparison.OrdinalIgnoreCase)) nicDown += v;
+                        else if (s.Name.Contains("Upload", StringComparison.OrdinalIgnoreCase)) nicUp += v;
+                    }
+                    else if (s.SensorType == SensorType.Data)
+                    {
+                        if (s.Name.Contains("Downloaded", StringComparison.OrdinalIgnoreCase)) totalNetDownGb += v;
+                        else if (s.Name.Contains("Uploaded", StringComparison.OrdinalIgnoreCase)) totalNetUpGb += v;
+                    }
+                }
+                totalNetDown += nicDown;
+                totalNetUp += nicUp;
+                if (nicDown + nicUp > maxNicRate)
+                {
+                    maxNicRate = nicDown + nicUp;
+                    activeNic = hw.Name;
+                }
+                break;
+        }
+    }
+
+    private void LoadStaticWmiSpecs()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // 1. CPU
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT Name, Manufacturer, SocketDesignation, Description, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, L2CacheSize, L3CacheSize, VirtualizationFirmwareEnabled, Architecture FROM Win32_Processor");
+            using var results = searcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    _staticCpu = new CpuInfo
+                    {
+                        Name = (obj["Name"]?.ToString() ?? "Unknown CPU").Trim(),
+                        Manufacturer = (obj["Manufacturer"]?.ToString() ?? "").Trim(),
+                        Socket = (obj["SocketDesignation"]?.ToString() ?? "").Trim(),
+                        Description = (obj["Description"]?.ToString() ?? "").Trim(),
+                        PhysicalCores = Convert.ToInt32(obj["NumberOfCores"] ?? Environment.ProcessorCount),
+                        LogicalProcessors = Convert.ToInt32(obj["NumberOfLogicalProcessors"] ?? Environment.ProcessorCount),
+                        BaseClockMhz = Convert.ToInt32(obj["MaxClockSpeed"] ?? 0),
+                        MaxClockMhz = Convert.ToInt32(obj["MaxClockSpeed"] ?? 0),
+                        L2Cache = FormatCacheKb(obj["L2CacheSize"]),
+                        L3Cache = FormatCacheKb(obj["L3CacheSize"]),
+                        VirtualizationEnabled = Convert.ToBoolean(obj["VirtualizationFirmwareEnabled"] ?? false),
+                        Architecture = DecodeCpuArchitecture(obj["Architecture"])
+                    };
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        // 2. Motherboard + BIOS + OS
+        try
+        {
+            using var boardSearcher = new ManagementObjectSearcher("SELECT Manufacturer, Product, Version, SerialNumber FROM Win32_BaseBoard");
+            using var results = boardSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    _staticBoard.Manufacturer = (obj["Manufacturer"]?.ToString() ?? "").Trim();
+                    _staticBoard.Product = (obj["Product"]?.ToString() ?? "").Trim();
+                    _staticBoard.Version = (obj["Version"]?.ToString() ?? "").Trim();
+                    _staticBoard.SerialNumber = (obj["SerialNumber"]?.ToString() ?? "").Trim();
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var biosSearcher = new ManagementObjectSearcher("SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS");
+            using var results = biosSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    _staticBoard.BiosVendor = (obj["Manufacturer"]?.ToString() ?? "").Trim();
+                    _staticBoard.BiosVersion = (obj["SMBIOSBIOSVersion"]?.ToString() ?? "").Trim();
+                    string rawDate = obj["ReleaseDate"]?.ToString() ?? "";
+                    _staticBoard.BiosDate = rawDate.Length >= 8
+                        ? $"{rawDate[..4]}-{rawDate[4..6]}-{rawDate[6..8]}"
+                        : rawDate;
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var osSearcher = new ManagementObjectSearcher("SELECT Caption, Version, BuildNumber, OSArchitecture FROM Win32_OperatingSystem");
+            using var results = osSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    _staticBoard.OsName = $"{obj["Caption"]?.ToString()?.Trim()} ({obj["OSArchitecture"]})";
+                    _staticBoard.OsVersion = $"{obj["Version"]} (Build {obj["BuildNumber"]})";
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        // 3. RAM Modules
+        var modules = new List<RamModuleInfo>();
+        try
+        {
+            using var ramSearcher = new ManagementObjectSearcher("SELECT DeviceLocator, Manufacturer, PartNumber, Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType, MemoryType, FormFactor, ConfiguredVoltage FROM Win32_PhysicalMemory");
+            using var results = ramSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    ulong capBytes = Convert.ToUInt64(obj["Capacity"] ?? 0UL);
+                    int cfgSpeed = Convert.ToInt32(obj["ConfiguredClockSpeed"] ?? 0);
+                    int speed = cfgSpeed > 0 ? cfgSpeed : Convert.ToInt32(obj["Speed"] ?? 0);
+                    int smbiosType = Convert.ToInt32(obj["SMBIOSMemoryType"] ?? 0);
+                    int legacyType = Convert.ToInt32(obj["MemoryType"] ?? 0);
+                    int mv = Convert.ToInt32(obj["ConfiguredVoltage"] ?? 0);
+
+                    modules.Add(new RamModuleInfo
+                    {
+                        Slot = (obj["DeviceLocator"]?.ToString() ?? "DIMM").Trim(),
+                        Manufacturer = (obj["Manufacturer"]?.ToString() ?? "Unknown").Trim(),
+                        PartNumber = (obj["PartNumber"]?.ToString() ?? "").Trim(),
+                        CapacityGb = capBytes / (1024.0 * 1024.0 * 1024.0),
+                        SpeedMhz = speed,
+                        MemoryType = DecodeDdrType(smbiosType > 0 ? smbiosType : legacyType),
+                        FormFactor = DecodeRamFormFactor(Convert.ToInt32(obj["FormFactor"] ?? 0)),
+                        Voltage = mv > 0 ? $"{mv / 1000.0:0.00} V" : "--"
+                    });
+                }
+            }
+        }
+        catch { }
+        _staticRamModules = modules;
+
+        // 4. GPUs
+        var gpus = new List<GpuInfo>();
+        try
+        {
+            using var gpuSearcher = new ManagementObjectSearcher("SELECT Name, AdapterCompatibility, DriverVersion, AdapterRAM, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController");
+            using var results = gpuSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    string name = (obj["Name"]?.ToString() ?? "").Trim();
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    ulong ramBytes = Convert.ToUInt64(obj["AdapterRAM"] ?? 0UL);
+                    string res = "";
+                    if (obj["CurrentHorizontalResolution"] != null && obj["CurrentVerticalResolution"] != null)
+                    {
+                        res = $"{obj["CurrentHorizontalResolution"]}×{obj["CurrentVerticalResolution"]}";
+                        if (obj["CurrentRefreshRate"] != null) res += $" @ {obj["CurrentRefreshRate"]}Hz";
+                    }
+                    gpus.Add(new GpuInfo
+                    {
+                        Name = name,
+                        Vendor = (obj["AdapterCompatibility"]?.ToString() ?? "").Trim(),
+                        DriverVersion = (obj["DriverVersion"]?.ToString() ?? "").Trim(),
+                        VramTotalMb = ramBytes > 0 ? ramBytes / (1024f * 1024f) : null,
+                        Resolution = res
+                    });
+                }
+            }
+        }
+        catch { }
+        _staticGpus = gpus;
+
+        // 5. Storage Drives (Win32_DiskDrive + MSFT_PhysicalDisk for NVMe/SSD/HDD type & health)
+        var drives = new List<StorageDriveInfo>();
+        var mediaByModel = new Dictionary<string, (string Media, string Bus, string Health)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var msftSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+                "SELECT FriendlyName, Model, MediaType, BusType, HealthStatus FROM MSFT_PhysicalDisk");
+            using var results = msftSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    string model = (obj["Model"]?.ToString() ?? obj["FriendlyName"]?.ToString() ?? "").Trim();
+                    int media = Convert.ToInt32(obj["MediaType"] ?? 0);
+                    int bus = Convert.ToInt32(obj["BusType"] ?? 0);
+                    int health = Convert.ToInt32(obj["HealthStatus"] ?? 0);
+
+                    string busStr = bus switch
+                    {
+                        17 => "NVMe",
+                        11 => "SATA",
+                        7 => "USB",
+                        10 => "SAS",
+                        8 => "RAID",
+                        _ => "SATA/PCIe"
+                    };
+                    string mediaStr = media switch
+                    {
+                        4 => bus == 17 ? "NVMe SSD" : "SATA SSD",
+                        3 => "HDD",
+                        5 => "SCM",
+                        _ => bus == 17 ? "NVMe SSD" : "Disk"
+                    };
+                    string healthStr = health switch
+                    {
+                        0 => "Healthy",
+                        1 => "Warning",
+                        2 => "Unhealthy",
+                        _ => "Unknown"
+                    };
+                    if (!string.IsNullOrWhiteSpace(model))
+                        mediaByModel[model] = (mediaStr, busStr, healthStr);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var diskSearcher = new ManagementObjectSearcher("SELECT Model, InterfaceType, FirmwareRevision, SerialNumber, Size, Status FROM Win32_DiskDrive");
+            using var results = diskSearcher.Get();
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    string model = (obj["Model"]?.ToString() ?? "Disk Drive").Trim();
+                    string iface = (obj["InterfaceType"]?.ToString() ?? "").Trim();
+                    ulong sizeBytes = Convert.ToUInt64(obj["Size"] ?? 0UL);
+                    string status = (obj["Status"]?.ToString() ?? "OK").Trim();
+
+                    string mediaType = InferMediaType(model, iface);
+                    string health = status;
+
+                    foreach (var kv in mediaByModel)
+                    {
+                        if (model.Contains(kv.Key, StringComparison.OrdinalIgnoreCase) || kv.Key.Contains(model, StringComparison.OrdinalIgnoreCase))
+                        {
+                            mediaType = kv.Value.Media;
+                            iface = kv.Value.Bus;
+                            health = kv.Value.Health;
+                            break;
+                        }
+                    }
+
+                    drives.Add(new StorageDriveInfo
+                    {
+                        Name = model,
+                        MediaType = mediaType,
+                        InterfaceType = iface,
+                        Firmware = (obj["FirmwareRevision"]?.ToString() ?? "").Trim(),
+                        SerialNumber = (obj["SerialNumber"]?.ToString() ?? "").Trim(),
+                        SizeGb = sizeBytes / (1024.0 * 1024.0 * 1024.0),
+                        HealthStatus = health
+                    });
+                }
+            }
+        }
+        catch { }
+        _staticDrives = drives;
+    }
+
+    private BatteryInfo BuildBatteryInfo(BatteryInfo lhm)
+    {
+        var bat = new BatteryInfo
+        {
+            Present = lhm.Present,
+            Name = lhm.Name,
+            ChargePercent = lhm.ChargePercent,
+            DesignCapacityMwh = lhm.DesignCapacityMwh,
+            FullChargeCapacityMwh = lhm.FullChargeCapacityMwh,
+            RemainingCapacityMwh = lhm.RemainingCapacityMwh,
+            ExplicitWearLevelPercent = lhm.ExplicitWearLevelPercent,
+            VoltageV = lhm.VoltageV,
+            ChargeDischargeRateW = lhm.ChargeDischargeRateW,
+            EstimatedRemaining = lhm.EstimatedRemaining,
+            IsCharging = lhm.IsCharging
+        };
+
+        // 1. Direct Windows Kernel IOCTL (most authoritative for Design/Full/CycleCount)
+        var raw = BatteryIoctlReader.ReadPrimaryBattery();
+        if (raw is { Present: true })
+        {
+            bat.Present = true;
+            if (!string.IsNullOrWhiteSpace(raw.DeviceName)) bat.Name = raw.DeviceName;
+            if (!string.IsNullOrWhiteSpace(raw.Manufacturer)) bat.Manufacturer = raw.Manufacturer;
+            if (!string.IsNullOrWhiteSpace(raw.Chemistry)) bat.Chemistry = raw.Chemistry;
+            if (raw.DesignCapacityMwh.HasValue) bat.DesignCapacityMwh = raw.DesignCapacityMwh;
+            if (raw.FullChargeCapacityMwh.HasValue) bat.FullChargeCapacityMwh = raw.FullChargeCapacityMwh;
+            if (raw.RemainingCapacityMwh.HasValue) bat.RemainingCapacityMwh = raw.RemainingCapacityMwh;
+            if (raw.CycleCount.HasValue) bat.CycleCount = raw.CycleCount;
+            if (raw.VoltageV.HasValue) bat.VoltageV = raw.VoltageV;
+            if (raw.RateW.HasValue) bat.ChargeDischargeRateW = raw.RateW;
+            if (raw.ChargePercent.HasValue) bat.ChargePercent = raw.ChargePercent;
+            bat.IsCharging = raw.IsCharging;
+            bat.IsPluggedIn = raw.IsPowerOnline;
+            if (bat.DesignCapacityMwh is > 0 && bat.FullChargeCapacityMwh is > 0)
+                bat.ExplicitWearLevelPercent = null; // Prefer exact Design vs Full formula when available
+        }
+
+        // 2. Win32 GetSystemPowerStatus (always available for AC status, %, estimated time)
+        if (OperatingSystem.IsWindows() && Win32Api.GetSystemPowerStatus(out var pwr))
+        {
+            bool hasBat = (pwr.BatteryFlag & 128) == 0 && pwr.BatteryFlag != 255;
+            if (hasBat)
+            {
+                bat.Present = true;
+                bat.IsPluggedIn = pwr.ACLineStatus == 1;
+                if ((pwr.BatteryFlag & 8) != 0) bat.IsCharging = true;
+                if (pwr.BatteryLifePercent <= 100 && !bat.ChargePercent.HasValue)
+                    bat.ChargePercent = pwr.BatteryLifePercent;
+                if (pwr.BatteryLifeTime > 0 && !bat.EstimatedRemaining.HasValue)
+                    bat.EstimatedRemaining = TimeSpan.FromSeconds(pwr.BatteryLifeTime);
+            }
+        }
+
+        // 3. WMI root\WMI fallback if Design/Full still missing (throttled every 30s)
+        if (bat.Present && (!bat.DesignCapacityMwh.HasValue || !bat.FullChargeCapacityMwh.HasValue))
+        {
+            TrySupplementBatteryFromWmi(bat);
+        }
+
+        if (bat.Present)
+        {
+            bat.Status = bat.IsCharging
+                ? "Charging"
+                : bat.IsPluggedIn
+                    ? (bat.ChargePercent >= 99 ? "Full / AC" : "Plugged in")
+                    : "Discharging";
+        }
+        else
+        {
+            bat.Status = "No Battery (Desktop PC)";
+        }
+
+        return bat;
+    }
+
+    private void TrySupplementBatteryFromWmi(BatteryInfo bat)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        if ((DateTime.UtcNow - _lastWmiBatteryReadUtc).TotalSeconds >= 30.0)
+        {
+            _lastWmiBatteryReadUtc = DateTime.UtcNow;
+
+            try
+            {
+                using var staticS = new ManagementObjectSearcher(@"\\.\root\WMI", "SELECT DesignedCapacity, DeviceName, ManufactureName FROM BatteryStaticData");
+                using var results = staticS.Get();
+                foreach (ManagementObject obj in results)
+                {
+                    using (obj)
+                    {
+                        double dc = Convert.ToDouble(obj["DesignedCapacity"] ?? 0);
+                        if (dc > 0) _cachedWmiBatDesign = dc;
+                        string? dn = obj["DeviceName"]?.ToString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(dn)) _cachedWmiBatName = dn;
+                        string? mn = obj["ManufactureName"]?.ToString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(mn)) _cachedWmiBatMfg = mn;
+                        break;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using var fullS = new ManagementObjectSearcher(@"\\.\root\WMI", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
+                using var results = fullS.Get();
+                foreach (ManagementObject obj in results)
+                {
+                    using (obj)
+                    {
+                        double fc = Convert.ToDouble(obj["FullChargedCapacity"] ?? 0);
+                        if (fc > 0) _cachedWmiBatFull = fc;
+                        break;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using var cycS = new ManagementObjectSearcher(@"\\.\root\WMI", "SELECT CycleCount FROM BatteryCycleCount");
+                using var results = cycS.Get();
+                foreach (ManagementObject obj in results)
+                {
+                    using (obj)
+                    {
+                        int cc = Convert.ToInt32(obj["CycleCount"] ?? 0);
+                        if (cc > 0) _cachedWmiBatCycles = cc;
+                        break;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        if (_cachedWmiBatDesign.HasValue && !bat.DesignCapacityMwh.HasValue) bat.DesignCapacityMwh = _cachedWmiBatDesign;
+        if (_cachedWmiBatFull.HasValue && !bat.FullChargeCapacityMwh.HasValue) bat.FullChargeCapacityMwh = _cachedWmiBatFull;
+        if (_cachedWmiBatCycles.HasValue && !bat.CycleCount.HasValue) bat.CycleCount = _cachedWmiBatCycles;
+        if (!string.IsNullOrWhiteSpace(_cachedWmiBatName) && string.IsNullOrWhiteSpace(bat.Name)) bat.Name = _cachedWmiBatName;
+        if (!string.IsNullOrWhiteSpace(_cachedWmiBatMfg) && string.IsNullOrWhiteSpace(bat.Manufacturer)) bat.Manufacturer = _cachedWmiBatMfg;
+    }
+
+    private static void FillMemoryStatus(MemoryInfo mem)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var ms = new Win32Api.MEMORYSTATUSEX { dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Win32Api.MEMORYSTATUSEX>() };
+        if (Win32Api.GlobalMemoryStatusEx(ref ms))
+        {
+            const double gb = 1024.0 * 1024.0 * 1024.0;
+            mem.TotalGb = ms.ullTotalPhys / gb;
+            mem.AvailableGb = ms.ullAvailPhys / gb;
+            mem.UsedGb = Math.Max(0, mem.TotalGb - mem.AvailableGb);
+            mem.LoadPercent = ms.dwMemoryLoad;
+            mem.VirtualTotalGb = ms.ullTotalPageFile / gb;
+            mem.VirtualUsedGb = Math.Max(0, (ms.ullTotalPageFile - ms.ullAvailPageFile) / gb);
+        }
+    }
+
+    private float? ReadWin32CpuLoadFallback()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        if (!Win32Api.GetSystemTimes(out var idleFt, out var kernelFt, out var userFt))
+            return null;
+
+        ulong idle = idleFt.ToUInt64();
+        ulong kernel = kernelFt.ToUInt64();
+        ulong user = userFt.ToUInt64();
+
+        if (!_hasPrevSysTimes)
+        {
+            _prevSysIdle = idle;
+            _prevSysKernel = kernel;
+            _prevSysUser = user;
+            _hasPrevSysTimes = true;
+            return null;
+        }
+
+        ulong idleDelta = idle - _prevSysIdle;
+        ulong totalDelta = (kernel - _prevSysKernel) + (user - _prevSysUser);
+        _prevSysIdle = idle;
+        _prevSysKernel = kernel;
+        _prevSysUser = user;
+
+        if (totalDelta == 0) return 0f;
+        double busy = (1.0 - (double)idleDelta / totalDelta) * 100.0;
+        return (float)Math.Clamp(busy, 0.0, 100.0);
+    }
+
+    private float? ReadAcpiThermalFallback()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        if ((DateTime.UtcNow - _lastAcpiReadUtc).TotalSeconds < 2.0)
+            return _cachedAcpiTempC;
+
+        _lastAcpiReadUtc = DateTime.UtcNow;
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(@"\\.\root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+            using var results = searcher.Get();
+            float? maxValid = null;
+            foreach (ManagementObject obj in results)
+            {
+                using (obj)
+                {
+                    double raw = Convert.ToDouble(obj["CurrentTemperature"] ?? 0);
+                    double celsius = (raw / 10.0) - 273.15;
+                    if (celsius >= 15.0 && celsius <= 115.0)
+                    {
+                        float c = (float)celsius;
+                        maxValid = maxValid.HasValue ? Math.Max(maxValid.Value, c) : c;
+                    }
+                }
+            }
+            _cachedAcpiTempC = maxValid;
+        }
+        catch
+        {
+            // ACPI thermal zone unavailable on some desktops
+        }
+        return _cachedAcpiTempC;
+    }
+
+    private void SupplementDrivesFromWmiSmart(List<StorageDriveInfo> drives)
+    {
+        if (!OperatingSystem.IsWindows() || drives.Count == 0) return;
+        if (drives.All(d => d.TempC.HasValue && d.RemainingLifePercent.HasValue)) return;
+
+        if ((DateTime.UtcNow - _lastDiskSmartReadUtc).TotalSeconds >= 5.0)
+        {
+            _lastDiskSmartReadUtc = DateTime.UtcNow;
+            var map = new Dictionary<string, (float? TempC, float? WearPct)>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using var diskSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+                    "SELECT DeviceId, FriendlyName, Model FROM MSFT_PhysicalDisk");
+                using var diskResults = diskSearcher.Get();
+                var idToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (ManagementObject d in diskResults)
+                {
+                    using (d)
+                    {
+                        string id = (d["DeviceId"]?.ToString() ?? "").Trim();
+                        string nm = (d["Model"]?.ToString() ?? d["FriendlyName"]?.ToString() ?? "").Trim();
+                        if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(nm))
+                            idToName[id] = nm;
+                    }
+                }
+
+                using var relSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+                    "SELECT DeviceId, Temperature, Wear FROM MSFT_StorageReliabilityCounter");
+                using var relResults = relSearcher.Get();
+                foreach (ManagementObject r in relResults)
+                {
+                    using (r)
+                    {
+                        string id = (r["DeviceId"]?.ToString() ?? "").Trim();
+                        if (!idToName.TryGetValue(id, out string? name)) continue;
+                        float? temp = r["Temperature"] != null ? Convert.ToSingle(r["Temperature"]) : null;
+                        if (temp is <= 0 or > 110) temp = null;
+                        float? wear = r["Wear"] != null ? Convert.ToSingle(r["Wear"]) : null;
+                        float? life = wear is >= 0 and <= 100 ? Math.Clamp(100f - wear.Value, 0f, 100f) : null;
+                        map[name] = (temp, life);
+                    }
+                }
+            }
+            catch { }
+            _cachedWmiDiskSmart = map;
+        }
+
+        foreach (var drive in drives)
+        {
+            foreach (var kv in _cachedWmiDiskSmart)
+            {
+                if (NamesLooselyMatch(drive.Name, kv.Key))
+                {
+                    drive.TempC ??= kv.Value.TempC;
+                    drive.RemainingLifePercent ??= kv.Value.WearPct;
+                    break;
+                }
+            }
+        }
+    }
+
+    public static List<SmartDeepDriveInfo> ReadDeepSmartDetails()
+    {
+        var list = new List<SmartDeepDriveInfo>();
+        if (!OperatingSystem.IsWindows()) return list;
+
+        try
+        {
+            var idToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using (var diskSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+                "SELECT DeviceId, FriendlyName, Model FROM MSFT_PhysicalDisk"))
+            using (var diskResults = diskSearcher.Get())
+            {
+                foreach (ManagementObject d in diskResults)
+                {
+                    using (d)
+                    {
+                        string id = (d["DeviceId"]?.ToString() ?? "").Trim();
+                        string nm = (d["Model"]?.ToString() ?? d["FriendlyName"]?.ToString() ?? "").Trim();
+                        if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(nm))
+                            idToName[id] = nm;
+                    }
+                }
+            }
+
+            using var relSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+                "SELECT DeviceId, PowerOnHours, Temperature, Wear, ReadErrorsTotal, WriteErrorsTotal, ReadErrorsUncorrected FROM MSFT_StorageReliabilityCounter");
+            using var relResults = relSearcher.Get();
+            foreach (ManagementObject r in relResults)
+            {
+                using (r)
+                {
+                    string id = (r["DeviceId"]?.ToString() ?? "").Trim();
+                    string name = idToName.TryGetValue(id, out string? n) ? n : $"Disk #{id}";
+                    ulong? poh = r["PowerOnHours"] != null ? Convert.ToUInt64(r["PowerOnHours"]) : null;
+                    int? temp = r["Temperature"] != null ? Convert.ToInt32(r["Temperature"]) : null;
+                    if (temp is <= 0 or > 110) temp = null;
+                    int? wear = r["Wear"] != null ? Convert.ToInt32(r["Wear"]) : null;
+                    ulong? rErr = r["ReadErrorsTotal"] != null ? Convert.ToUInt64(r["ReadErrorsTotal"]) : null;
+                    ulong? wErr = r["WriteErrorsTotal"] != null ? Convert.ToUInt64(r["WriteErrorsTotal"]) : null;
+                    ulong? uncorr = r["ReadErrorsUncorrected"] != null ? Convert.ToUInt64(r["ReadErrorsUncorrected"]) : null;
+                    list.Add(new SmartDeepDriveInfo(name, poh, temp, wear, rErr, wErr, uncorr));
+                }
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    private static List<GpuInfo> MergeGpus(List<GpuInfo> live, List<GpuInfo> wmi)
+    {
+        var result = new List<GpuInfo>();
+        var usedWmi = new HashSet<int>();
+
+        foreach (var g in live)
+        {
+            for (int i = 0; i < wmi.Count; i++)
+            {
+                if (usedWmi.Contains(i)) continue;
+                if (NamesLooselyMatch(g.Name, wmi[i].Name))
+                {
+                    g.DriverVersion = wmi[i].DriverVersion;
+                    g.Resolution = wmi[i].Resolution;
+                    g.VramTotalMb ??= wmi[i].VramTotalMb;
+                    usedWmi.Add(i);
+                    break;
+                }
+            }
+            result.Add(g);
+        }
+
+        for (int i = 0; i < wmi.Count; i++)
+        {
+            if (!usedWmi.Contains(i))
+            {
+                var w = wmi[i];
+                result.Add(new GpuInfo
+                {
+                    Name = w.Name,
+                    Vendor = w.Vendor,
+                    DriverVersion = w.DriverVersion,
+                    Resolution = w.Resolution,
+                    VramTotalMb = w.VramTotalMb
+                });
+            }
+        }
+        return result;
+    }
+
+    private static List<StorageDriveInfo> MergeDrives(List<StorageDriveInfo> live, List<StorageDriveInfo> wmi)
+    {
+        var result = new List<StorageDriveInfo>();
+        var usedWmi = new HashSet<int>();
+
+        foreach (var d in live)
+        {
+            for (int i = 0; i < wmi.Count; i++)
+            {
+                if (usedWmi.Contains(i)) continue;
+                if (NamesLooselyMatch(d.Name, wmi[i].Name))
+                {
+                    d.MediaType = wmi[i].MediaType;
+                    d.InterfaceType = wmi[i].InterfaceType;
+                    d.Firmware = wmi[i].Firmware;
+                    d.SerialNumber = wmi[i].SerialNumber;
+                    d.SizeGb = wmi[i].SizeGb;
+                    d.HealthStatus = wmi[i].HealthStatus;
+                    usedWmi.Add(i);
+                    break;
+                }
+            }
+            result.Add(d);
+        }
+
+        for (int i = 0; i < wmi.Count; i++)
+        {
+            if (!usedWmi.Contains(i))
+            {
+                var w = wmi[i];
+                result.Add(new StorageDriveInfo
+                {
+                    Name = w.Name,
+                    MediaType = w.MediaType,
+                    InterfaceType = w.InterfaceType,
+                    Firmware = w.Firmware,
+                    SerialNumber = w.SerialNumber,
+                    SizeGb = w.SizeGb,
+                    HealthStatus = w.HealthStatus
+                });
+            }
+        }
+        return result;
+    }
+
+    private static List<DiskPartitionInfo> ReadLogicalPartitions()
+    {
+        var list = new List<DiskPartitionInfo>();
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                if (!d.IsReady || d.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+                const double gb = 1024.0 * 1024.0 * 1024.0;
+                list.Add(new DiskPartitionInfo
+                {
+                    DriveLetter = d.Name.TrimEnd('\\'),
+                    Label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "Local Disk" : d.VolumeLabel,
+                    FileSystem = d.DriveFormat,
+                    TotalGb = d.TotalSize / gb,
+                    FreeGb = d.AvailableFreeSpace / gb
+                });
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    public string GenerateTextReport(HardwareSnapshot snap, AppSettings settings)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("============================================================");
+        sb.AppendLine("  SysPulse Monitor - Hardware & Sensor Report");
+        sb.AppendLine($"  Generated: {snap.Timestamp:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"  Machine:   {snap.Motherboard.ComputerName} | Admin: {snap.IsAdministrator}");
+        sb.AppendLine("============================================================");
+        sb.AppendLine();
+        sb.AppendLine("[CPU]");
+        sb.AppendLine($"  Model:        {snap.Cpu.Name}");
+        sb.AppendLine($"  Cores/Threads:{snap.Cpu.PhysicalCores}C / {snap.Cpu.LogicalProcessors}T | Socket: {snap.Cpu.Socket}");
+        sb.AppendLine($"  Temp / Load:  {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, settings.UseFahrenheit)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
+        sb.AppendLine($"  Clock / Power:{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--")}");
+        sb.AppendLine();
+        sb.AppendLine("[MOTHERBOARD & OS]");
+        sb.AppendLine($"  Board:        {snap.Motherboard.Manufacturer} {snap.Motherboard.Product} ({snap.Motherboard.Version})");
+        sb.AppendLine($"  BIOS:         {snap.Motherboard.BiosVendor} {snap.Motherboard.BiosVersion} ({snap.Motherboard.BiosDate})");
+        sb.AppendLine($"  OS:           {snap.Motherboard.OsName} {snap.Motherboard.OsVersion}");
+        sb.AppendLine();
+        sb.AppendLine("[MEMORY]");
+        sb.AppendLine($"  Usage:        {snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB ({snap.Memory.LoadPercent:0.#}%)");
+        foreach (var m in snap.Memory.Modules)
+            sb.AppendLine($"  - {m.Slot}: {m.CapacityGb:0.#} GB {m.MemoryType} @ {m.SpeedMhz} MHz ({m.Manufacturer} {m.PartNumber})");
+        sb.AppendLine();
+        sb.AppendLine("[GPU]");
+        foreach (var g in snap.Gpus)
+            sb.AppendLine($"  - {g.Name} | Temp: {FormattingHelper.FormatTemp(g.CoreTempC, settings.UseFahrenheit)} | Load: {FormattingHelper.FormatPercent(g.CoreLoadPercent)} | Driver: {g.DriverVersion}");
+        sb.AppendLine();
+        sb.AppendLine("[STORAGE (HDD / SSD / NVMe)]");
+        foreach (var d in snap.Drives)
+            sb.AppendLine($"  - {d.Name} [{d.MediaType}] | {d.SizeGb:0.#} GB | Temp: {FormattingHelper.FormatTemp(d.TempC, settings.UseFahrenheit)} | Life: {FormattingHelper.FormatPercent(d.RemainingLifePercent)} | Health: {d.HealthStatus}");
+        sb.AppendLine();
+        sb.AppendLine("[BATTERY]");
+        if (snap.Battery.Present)
+        {
+            sb.AppendLine($"  Model:        {snap.Battery.Manufacturer} {snap.Battery.Name} ({snap.Battery.Chemistry})");
+            sb.AppendLine($"  Charge:       {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)} ({snap.Battery.Status})");
+            sb.AppendLine($"  Design Cap:   {(snap.Battery.DesignCapacityMwh.HasValue ? $"{snap.Battery.DesignCapacityMwh:0} mWh" : "--")}");
+            sb.AppendLine($"  Full Charge:  {(snap.Battery.FullChargeCapacityMwh.HasValue ? $"{snap.Battery.FullChargeCapacityMwh:0} mWh" : "--")}");
+            sb.AppendLine($"  Wear Level:   {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)} (Health: {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)})");
+            sb.AppendLine($"  Cycle Count:  {(snap.Battery.CycleCount.HasValue ? snap.Battery.CycleCount.Value.ToString() : "--")}");
+        }
+        else
+        {
+            sb.AppendLine("  No battery detected.");
+        }
+        sb.AppendLine();
+        sb.AppendLine("[ALL SENSORS]");
+        foreach (var s in snap.AllSensors)
+        {
+            string valStr = s.Value.HasValue ? $"{s.Value:0.##} {s.Unit}" : "--";
+            string minStr = s.Min.HasValue ? $"{s.Min:0.##}" : "--";
+            string maxStr = s.Max.HasValue ? $"{s.Max:0.##}" : "--";
+            sb.AppendLine($"  [{s.HardwareName}] {s.SensorType,-12} {s.Name,-32} Cur: {valStr,-14} Min: {minStr,-10} Max: {maxStr}");
+        }
+        return sb.ToString();
+    }
+
+    public string GenerateJsonReport(HardwareSnapshot snap) =>
+        JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true });
+
+    private static bool TryExtractCoreIndex(string sensorName, out int index)
+    {
+        var m = Regex.Match(sensorName, @"Core\s*#?(\d+)", RegexOptions.IgnoreCase);
+        if (m.Success && int.TryParse(m.Groups[1].Value, out index))
+            return true;
+        index = -1;
+        return false;
+    }
+
+    private static CpuCoreReading GetOrAddCore(Dictionary<int, CpuCoreReading> map, int idx, string name)
+    {
+        if (!map.TryGetValue(idx, out var cr))
+        {
+            string prefix = name.Contains("E-Core", StringComparison.OrdinalIgnoreCase)
+                ? "E-Core"
+                : name.Contains("P-Core", StringComparison.OrdinalIgnoreCase)
+                    ? "P-Core"
+                    : "Core";
+            cr = new CpuCoreReading { Index = idx, Label = $"{prefix} #{idx}" };
+            map[idx] = cr;
+        }
+        return cr;
+    }
+
+    private static bool NamesLooselyMatch(string a, string b)
+    {
+        string na = Regex.Replace(a ?? "", @"[^a-zA-Z0-9]", "").ToLowerInvariant();
+        string nb = Regex.Replace(b ?? "", @"[^a-zA-Z0-9]", "").ToLowerInvariant();
+        if (na.Length < 4 || nb.Length < 4) return false;
+        return na.Contains(nb) || nb.Contains(na);
+    }
+
+    private static string InferMediaType(string model, string iface)
+    {
+        string m = (model + " " + iface).ToUpperInvariant();
+        if (m.Contains("NVME") || m.Contains("PCIE")) return "NVMe SSD";
+        if (m.Contains("SSD") || m.Contains("SOLID") || m.Contains("EVO") || m.Contains("PRO") && m.Contains("SAMSUNG") || m.Contains("SN5") || m.Contains("SN7") || m.Contains("SN8"))
+            return "SSD";
+        return "HDD / Disk";
+    }
+
+    private static string DecodeDdrType(int code) => code switch
+    {
+        20 => "DDR",
+        21 => "DDR2",
+        24 => "DDR3",
+        26 => "DDR4",
+        27 => "LPDDR",
+        28 => "LPDDR2",
+        29 => "LPDDR3",
+        30 => "LPDDR4",
+        34 => "DDR5",
+        35 => "LPDDR5",
+        _ => "RAM"
+    };
+
+    private static string DecodeRamFormFactor(int code) => code switch
+    {
+        8 => "DIMM",
+        12 => "SO-DIMM",
+        13 => "Row of Chips",
+        _ => "DIMM"
+    };
+
+    private static string DecodeCpuArchitecture(object? val) => Convert.ToInt32(val ?? 9) switch
+    {
+        0 => "x86",
+        5 => "ARM",
+        9 => "x64 (AMD64)",
+        12 => "ARM64",
+        _ => "x64"
+    };
+
+    private static string FormatCacheKb(object? kbObj)
+    {
+        if (kbObj == null) return "--";
+        long kb = Convert.ToInt64(kbObj);
+        if (kb <= 0) return "--";
+        return kb >= 1024 ? $"{kb / 1024.0:0.#} MB" : $"{kb} KB";
+    }
+
+    private static string GetUnit(SensorType type) => type switch
+    {
+        SensorType.Temperature => "°C",
+        SensorType.Load or SensorType.Control or SensorType.Level => "%",
+        SensorType.Clock => "MHz",
+        SensorType.Voltage => "V",
+        SensorType.Current => "A",
+        SensorType.Power => "W",
+        SensorType.Fan => "RPM",
+        SensorType.Data => "GB",
+        SensorType.SmallData => "MB",
+        SensorType.Throughput => "B/s",
+        SensorType.Energy => "mWh",
+        SensorType.TimeSpan => "s",
+        _ => ""
+    };
+
+    private static void PushHistory(Queue<float> q, float value)
+    {
+        if (q.Count >= HistoryCapacity) q.Dequeue();
+        q.Enqueue(value);
+    }
+
+    private static CpuInfo CloneCpu(CpuInfo s) => new()
+    {
+        Name = s.Name,
+        Manufacturer = s.Manufacturer,
+        Socket = s.Socket,
+        Architecture = s.Architecture,
+        Description = s.Description,
+        PhysicalCores = s.PhysicalCores,
+        LogicalProcessors = s.LogicalProcessors,
+        BaseClockMhz = s.BaseClockMhz,
+        MaxClockMhz = s.MaxClockMhz,
+        L2Cache = s.L2Cache,
+        L3Cache = s.L3Cache,
+        VirtualizationEnabled = s.VirtualizationEnabled
+    };
+
+    private static MotherboardInfo CloneBoard(MotherboardInfo s) => new()
+    {
+        Manufacturer = s.Manufacturer,
+        Product = s.Product,
+        Version = s.Version,
+        SerialNumber = s.SerialNumber,
+        BiosVendor = s.BiosVendor,
+        BiosVersion = s.BiosVersion,
+        BiosDate = s.BiosDate,
+        OsName = s.OsName,
+        OsVersion = s.OsVersion,
+        ComputerName = s.ComputerName
+    };
+
+    private static bool CheckIsAdministrator()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            using var id = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_syncLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _computer.Close(); } catch { }
+        }
+    }
+
+    private sealed class UpdateVisitor : IVisitor
+    {
+        public void VisitComputer(IComputer computer) => computer.Traverse(this);
+        public void VisitHardware(IHardware hardware)
+        {
+            hardware.Update();
+            foreach (IHardware sub in hardware.SubHardware)
+                sub.Accept(this);
+        }
+        public void VisitSensor(ISensor sensor) { }
+        public void VisitParameter(IParameter parameter) { }
+    }
+}

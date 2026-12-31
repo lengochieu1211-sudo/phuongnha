@@ -1,10 +1,8 @@
-node_modules/
-build/
+**/bin/
+**/obj/
+publish/
 dist/
-coverage/
-.DS_Store
-*.log
-.env*
-!.env.example
-# V5.34: very large FBX masters stay in the downloadable source ZIP but are not pushed to GitHub Pages repo.
-assets-source-heavy/
+portable/
+*.user
+*.suo
+regression.log

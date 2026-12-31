@@ -1,0 +1,528 @@
+using System.Diagnostics;
+using SysPulseMonitor.Models;
+using SysPulseMonitor.Services;
+using SysPulseMonitor.UI;
+
+namespace SysPulseMonitor;
+
+internal static class Program
+{
+    private const string MutexName = "Local\\SysPulseMonitor_SingleInstance_v2";
+    private const string WakeEventName = "Local\\SysPulseMonitor_ShowWindow_v2";
+
+    private static string LogDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SysPulseMonitor-TEST");
+
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        WriteStartupLog("Launch started.");
+
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => HandleFatalException("UI Thread Exception", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            HandleFatalException("Unhandled AppDomain Exception", e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()));
+
+        bool waitExit = args.Any(a => a.Equals("--wait-exit", StringComparison.OrdinalIgnoreCase));
+        Mutex? mutex = null;
+        bool isNewInstance = true;
+        try
+        {
+            int attempts = waitExit ? 25 : 1;
+            for (int i = 0; i < attempts; i++)
+            {
+                mutex?.Dispose();
+                mutex = new Mutex(true, MutexName, out isNewInstance);
+                if (isNewInstance) break;
+                if (i < attempts - 1) Thread.Sleep(150);
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStartupLog($"Mutex warning (continuing): {ex.Message}");
+            isNewInstance = true;
+        }
+
+        if (!isNewInstance)
+        {
+            WriteStartupLog("Existing instance detected — signaling ShowWindow event.");
+            try
+            {
+                using var wake = EventWaitHandle.OpenExisting(WakeEventName);
+                wake.Set();
+            }
+            catch
+            {
+                MessageBox.Show(
+                    "SysPulse Monitor đang chạy (kiểm tra Khay hệ thống / Taskbar).\nSysPulse Monitor is already running (check System Tray / Taskbar).",
+                    "SysPulse Monitor",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            mutex?.Dispose();
+            return;
+        }
+
+        try
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            bool startMinimizedArg = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+            var settings = SettingsService.Load();
+            ThemePalette.ApplyTheme(settings.ThemeMode);
+            WriteStartupLog("Settings and theme initialized.");
+
+            using var wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeEventName);
+            using var context = new SysPulseAppContext(settings, startMinimizedArg || settings.StartMinimized, wakeEvent);
+            WriteStartupLog("Entering Application.Run message loop.");
+            Application.Run(context);
+        }
+        catch (Exception ex)
+        {
+            HandleFatalException("Startup Crash", ex);
+        }
+        finally
+        {
+            try { mutex?.ReleaseMutex(); } catch { }
+            mutex?.Dispose();
+        }
+    }
+
+    internal static void WriteStartupLog(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(LogDir);
+            string logFile = Path.Combine(LogDir, "startup.log");
+            if (File.Exists(logFile) && new FileInfo(logFile).Length > 256 * 1024)
+                File.WriteAllText(logFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [Log rotated]{Environment.NewLine}");
+            File.AppendAllText(logFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}{Environment.NewLine}");
+        }
+        catch { }
+    }
+
+    private static void HandleFatalException(string context, Exception ex)
+    {
+        string logPath = Path.Combine(LogDir, "crash.log");
+        try
+        {
+            Directory.CreateDirectory(LogDir);
+            File.AppendAllText(logPath,
+                $"=== [{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {context} ==={Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { }
+
+        try
+        {
+            MessageBox.Show(
+                $"SysPulse Monitor gặp lỗi khi khởi chạy ({context}):\n\n{ex.Message}\n\nChi tiết đã lưu tại:\n{logPath}",
+                "SysPulse Monitor — Lỗi / Error",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        catch { }
+    }
+
+    internal static void RestartAsAdministrator(Action exitCurrent)
+    {
+        try
+        {
+            string? exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            if (string.IsNullOrWhiteSpace(exe)) return;
+
+            var psi = new ProcessStartInfo(exe)
+            {
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            psi.ArgumentList.Add("--wait-exit");
+            Process.Start(psi);
+            exitCurrent();
+        }
+        catch
+        {
+            // User cancelled UAC prompt — stay running normally
+        }
+    }
+}
+
+internal sealed class SysPulseAppContext : ApplicationContext
+{
+    private readonly AppSettings _settings;
+    private readonly HardwareMonitorService _monitor;
+    private readonly ReminderService _reminders;
+    private readonly CsvLoggerService _csvLogger;
+    private readonly JarvisAssistantService _jarvisBrain;
+    private readonly JarvisVoiceService _jarvisVoice;
+    private readonly MainForm _mainForm;
+    private readonly FloatingOverlayForm _floatingForm;
+    private readonly TaskbarOverlayForm _taskbarForm;
+    private readonly MiniLunarPopupForm _miniLunarForm;
+    private readonly JarvisFloatingOrbForm _jarvisOrb;
+    private readonly JarvisHudForm _jarvisHud;
+    private readonly TrayIconManager _trayManager;
+    private readonly System.Windows.Forms.Timer _pollTimer;
+    private readonly CancellationTokenSource _wakeCts = new();
+    private bool _isPolling;
+    private bool _exiting;
+
+    public SysPulseAppContext(AppSettings settings, bool startMinimized, EventWaitHandle wakeEvent)
+    {
+        _settings = settings;
+        _monitor = new HardwareMonitorService();
+        _reminders = new ReminderService();
+        _reminders.Load();
+        _csvLogger = new CsvLoggerService();
+        _jarvisBrain = new JarvisAssistantService();
+        _jarvisVoice = new JarvisVoiceService();
+
+        _mainForm = new MainForm(
+            _settings,
+            _monitor,
+            _reminders,
+            _csvLogger,
+            _jarvisVoice,
+            OnSettingsChanged,
+            OnThemeChanged,
+            ShowReminderNotification,
+            ToggleJarvisHud,
+            () => Program.RestartAsAdministrator(ExitApplication),
+            ExitApplication);
+
+        _miniLunarForm = new MiniLunarPopupForm(
+            _settings,
+            _reminders,
+            () => _mainForm.OpenCalendarTab());
+
+        _floatingForm = new FloatingOverlayForm(
+            _settings,
+            () => _mainForm.RestoreAndFocus(),
+            () => _miniLunarForm.ShowNearTaskbar(),
+            OnSettingsChanged);
+
+        _taskbarForm = new TaskbarOverlayForm(
+            _settings,
+            () => _mainForm.RestoreAndFocus(),
+            () => _miniLunarForm.ShowNearTaskbar(),
+            OnSettingsChanged);
+
+        _jarvisHud = new JarvisHudForm(
+            _settings,
+            _jarvisBrain,
+            _jarvisVoice,
+            () => _monitor.LatestSnapshot,
+            _reminders,
+            ExecuteJarvisAction,
+            OnSettingsChanged);
+
+        _jarvisOrb = new JarvisFloatingOrbForm(
+            _settings,
+            onToggleHud: ToggleJarvisHud,
+            onQuickVoiceBrief: () =>
+            {
+                if (!_jarvisHud.Visible && _jarvisOrb is not null)
+                    _jarvisHud.ShowAnchoredNear(_jarvisOrb.Location, _jarvisOrb.Size);
+                _jarvisHud.SpeakQuickBriefing();
+            },
+            onSettingsChanged: OnSettingsChanged);
+
+        // Reflect live voice/mic state on floating Arc-Reactor orb
+        _jarvisVoice.SpeakingStateChanged += speaking => SafeMainInvoke(() => _jarvisOrb.SetVoiceState(speaking, _jarvisVoice.IsListening));
+        _jarvisVoice.ListeningStateChanged += listening => SafeMainInvoke(() => _jarvisOrb.SetVoiceState(_jarvisVoice.IsSpeaking, listening));
+        _jarvisVoice.AudioLevelChanged += level => SafeMainInvoke(() => _jarvisOrb.SetVoiceState(_jarvisVoice.IsSpeaking, _jarvisVoice.IsListening, level));
+
+        _trayManager = new TrayIconManager(
+            _settings,
+            onOpenMain: () => _mainForm.RestoreAndFocus(),
+            onOpenMiniLunar: () => _miniLunarForm.ShowNearTaskbar(),
+            onToggleJarvisHud: ToggleJarvisHud,
+            onToggleJarvisOrb: () =>
+            {
+                _settings.ShowJarvisOrb = !_settings.ShowJarvisOrb;
+                SettingsService.Save(_settings);
+                OnSettingsChanged();
+            },
+            onToggleFloating: () =>
+            {
+                _settings.ShowFloatingOverlay = !_settings.ShowFloatingOverlay;
+                SettingsService.Save(_settings);
+                OnSettingsChanged();
+            },
+            onToggleTaskbar: () =>
+            {
+                _settings.ShowTaskbarOverlay = !_settings.ShowTaskbarOverlay;
+                SettingsService.Save(_settings);
+                OnSettingsChanged();
+            },
+            onExit: ExitApplication);
+
+        _pollTimer = new System.Windows.Forms.Timer
+        {
+            Interval = Math.Clamp(_settings.RefreshIntervalMs, 500, 10000)
+        };
+        _pollTimer.Tick += async (_, _) => await PollOnceAsync();
+
+        // Ensure Win32 handle exists for global hotkeys, wake-up listener & BeginInvoke
+        _ = _mainForm.Handle;
+        if (!startMinimized)
+        {
+            _mainForm.Show();
+            _mainForm.BringToFront();
+            _mainForm.Activate();
+        }
+
+        // Background wake-up listener: clicking Desktop shortcut again immediately restores MainForm
+        _ = Task.Run(() =>
+        {
+            var handles = new WaitHandle[] { wakeEvent, _wakeCts.Token.WaitHandle };
+            while (!_exiting && !_wakeCts.IsCancellationRequested)
+            {
+                int signaled = WaitHandle.WaitAny(handles);
+                if (signaled != 0) break;
+                try
+                {
+                    if (!_exiting && _mainForm.IsHandleCreated)
+                        _mainForm.BeginInvoke(() => _mainForm.RestoreAndFocus());
+                }
+                catch { }
+            }
+        });
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _monitor.Initialize();
+                var initial = _monitor.Poll();
+                if (!_exiting && _mainForm.IsHandleCreated)
+                {
+                    _mainForm.BeginInvoke(() =>
+                    {
+                        if (_exiting) return;
+                        ApplySnapshotToUi(initial);
+                        _pollTimer.Start();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                Program.WriteStartupLog($"Initial hardware poll warning: {ex.Message}");
+                if (!_exiting && _mainForm.IsHandleCreated)
+                {
+                    _mainForm.BeginInvoke(() =>
+                    {
+                        if (!_exiting) _pollTimer.Start();
+                    });
+                }
+            }
+        });
+    }
+
+    private void ToggleJarvisHud()
+    {
+        if (_exiting) return;
+        _jarvisOrb.SetUnreadAlert(false);
+        _jarvisHud.ToggleAnchoredNear(_jarvisOrb.Location, _jarvisOrb.Size);
+    }
+
+    private void ExecuteJarvisAction(JarvisActionType action, int tabIndex)
+    {
+        if (_exiting) return;
+        switch (action)
+        {
+            case JarvisActionType.OpenTab when tabIndex >= 0:
+                _mainForm.OpenTab(tabIndex);
+                break;
+            case JarvisActionType.ToggleFloating:
+                _settings.ShowFloatingOverlay = !_settings.ShowFloatingOverlay;
+                SettingsService.Save(_settings);
+                OnSettingsChanged();
+                break;
+            case JarvisActionType.ToggleTaskbar:
+                _settings.ShowTaskbarOverlay = !_settings.ShowTaskbarOverlay;
+                SettingsService.Save(_settings);
+                OnSettingsChanged();
+                break;
+            case JarvisActionType.ToggleCsvLogging:
+                _mainForm.TriggerToggleCsv();
+                break;
+            case JarvisActionType.ToggleTheme:
+                _mainForm.TriggerToggleTheme();
+                break;
+            case JarvisActionType.SetLiquidGlass:
+                _mainForm.SetThemeMode(AppThemeMode.LiquidGlass);
+                break;
+            case JarvisActionType.SetLiquidGlassDark:
+                _mainForm.SetThemeMode(AppThemeMode.LiquidGlassDark);
+                break;
+            case JarvisActionType.ToggleLanguage:
+                _mainForm.TriggerToggleLanguage();
+                break;
+            case JarvisActionType.SetJarvisVietnamese:
+                _settings.JarvisVoiceLanguage = "vi";
+                SettingsService.SaveAsync(_settings);
+                _jarvisVoice.RefreshInstalledVoices();
+                OnSettingsChanged();
+                break;
+            case JarvisActionType.SetJarvisEnglish:
+                _settings.JarvisVoiceLanguage = "en";
+                SettingsService.SaveAsync(_settings);
+                OnSettingsChanged();
+                break;
+            case JarvisActionType.OpenWindowsSpeechSettings:
+                JarvisVoiceService.OpenWindowsVietnameseVoiceSettings();
+                break;
+            case JarvisActionType.ToggleVoice:
+                _settings.JarvisVoiceEnabled = !_settings.JarvisVoiceEnabled;
+                if (!_settings.JarvisVoiceEnabled) _jarvisVoice.StopSpeaking();
+                SettingsService.SaveAsync(_settings);
+                _jarvisHud.RefreshLocalizedChrome();
+                OnSettingsChanged();
+                break;
+            case JarvisActionType.ExportReport:
+                _mainForm.TriggerExportTxt();
+                break;
+            case JarvisActionType.RunDeadPixelTest:
+            case JarvisActionType.RunKeyboardTest:
+            case JarvisActionType.RunMouseTest:
+                _mainForm.TriggerHardwareTester(action);
+                break;
+            case JarvisActionType.ElevateAdmin:
+                Program.RestartAsAdministrator(ExitApplication);
+                break;
+        }
+    }
+
+    private async Task PollOnceAsync()
+    {
+        if (_isPolling || _exiting) return;
+        _isPolling = true;
+        try
+        {
+            var snap = await Task.Run(() => _monitor.Poll());
+            if (!_exiting)
+            {
+                if (_csvLogger.IsLogging)
+                    _csvLogger.Append(snap);
+
+                ApplySnapshotToUi(snap);
+
+                var due = _reminders.EvaluateDue(DateTime.Now, snap, _settings);
+                foreach (var trig in due)
+                    ShowReminderNotification(trig);
+
+                // Proactive J.A.R.V.I.S. Sentinel alerts (with root-cause guidance & spoken warnings)
+                var sentinelAlerts = _jarvisBrain.EvaluateProactiveAlerts(snap, _settings, DateTime.UtcNow);
+                foreach (var alert in sentinelAlerts)
+                {
+                    _jarvisHud.PushSentinelAlert(alert, speakNow: true);
+                    if (!_jarvisHud.Visible)
+                    {
+                        _jarvisOrb.SetUnreadAlert(true);
+                        _trayManager.ShowBalloon($"J.A.R.V.I.S. — {alert.Title}", alert.Message, alert.Severity >= JarvisSeverity.Warning);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep resilient across sleep/resume and driver changes
+        }
+        finally
+        {
+            _isPolling = false;
+        }
+    }
+
+    private void ShowReminderNotification(TriggeredReminder trig)
+    {
+        if (_exiting) return;
+
+        _trayManager.ShowBalloon(trig.Title, trig.Message, trig.IsHardwareAlert);
+
+        if (_settings.EnableReminderToasts)
+        {
+            var toast = new ReminderToastForm(
+                trig,
+                _settings.IsVietnamese,
+                _settings.EnableReminderSound,
+                _settings.TaskbarMonitorIndex,
+                (id, mins) => _reminders.Snooze(id, mins));
+            toast.Show();
+        }
+    }
+
+    private void ApplySnapshotToUi(HardwareSnapshot snap)
+    {
+        if (_mainForm.Visible)
+            _mainForm.UpdateSnapshot(snap);
+        _floatingForm.UpdateSnapshot(snap);
+        _taskbarForm.UpdateSnapshot(snap);
+        _jarvisOrb.UpdateTelemetry(snap, _jarvisBrain.ComputeOrbSeverity(snap, _settings));
+        if (_jarvisHud.Visible)
+            _jarvisHud.UpdateTelemetry(snap);
+        _trayManager.UpdateSnapshot(snap);
+    }
+
+    private void OnThemeChanged()
+    {
+        ThemePalette.ApplyTheme(_settings.ThemeMode);
+        _mainForm.ApplyCurrentTheme();
+        _floatingForm.ApplyThemeOnly();
+        _taskbarForm.ApplyThemeOnly();
+        _jarvisOrb.ApplyThemeOnly();
+        _jarvisHud.ApplyThemeOnly();
+    }
+
+    private void OnSettingsChanged()
+    {
+        _pollTimer.Interval = Math.Clamp(_settings.RefreshIntervalMs, 500, 10000);
+        _mainForm.SyncGlobalHotkeys();
+        _floatingForm.ApplySettings();
+        _taskbarForm.ApplySettings();
+        _jarvisOrb.ApplySettings();
+        _jarvisHud.RefreshLocalizedChrome();
+        _trayManager.RebuildMenus();
+        _mainForm.UpdateQuickToggleButtons();
+
+        var snap = _monitor.LatestSnapshot;
+        ApplySnapshotToUi(snap);
+    }
+
+    private void SafeMainInvoke(Action action)
+    {
+        if (_exiting || !_mainForm.IsHandleCreated || _mainForm.IsDisposed) return;
+        try { _mainForm.BeginInvoke(action); } catch { }
+    }
+
+    private void ExitApplication()
+    {
+        if (_exiting) return;
+        _exiting = true;
+        try { _wakeCts.Cancel(); } catch { }
+        _pollTimer.Stop();
+        // Flush the latest UI settings before the process exits.
+        SettingsService.Save(_settings);
+        _pollTimer.Dispose();
+        _csvLogger.Dispose();
+        _jarvisVoice.Dispose();
+        _trayManager.Dispose();
+        _jarvisHud.Close();
+        _jarvisHud.Dispose();
+        _jarvisOrb.Close();
+        _jarvisOrb.Dispose();
+        _miniLunarForm.Close();
+        _miniLunarForm.Dispose();
+        _floatingForm.Close();
+        _floatingForm.Dispose();
+        _taskbarForm.Close();
+        _taskbarForm.Dispose();
+        _mainForm.ForceClose();
+        _mainForm.Dispose();
+        _monitor.Dispose();
+        _wakeCts.Dispose();
+        ExitThread();
+    }
+}
