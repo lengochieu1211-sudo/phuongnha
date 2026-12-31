@@ -33,6 +33,13 @@ internal static class NativeSmoke
         {
             Check(api.Port==0,"Native allocated a TCP port");checks.Add("No TCP port; in-process commands");
             Check(window.SmokeNativeChrome(),"Native system title bar/minimize/maximize style missing");
+            Check(WindowWorkArea.FitsMonitor(window),"Initial real window frame exceeds current monitor work area");
+            foreach(double scale in new[]{1d,1.25,1.5,2d})
+            {
+                var work=new Rect(0,0,1366/scale,728/scale);var fit=WindowWorkArea.FitRect(work,1220,780);
+                Check(work.Contains(fit)&&fit.Width<work.Width&&fit.Height<work.Height,"Scaled work area fit failed");
+            }
+            checks.Add("Initial real HWND frame fits monitor; 1366x728 at 100/125/150/200% bounds");
             Check(window.SmokeBuildLabel,"Sidebar/displayed version differs from compiled build");checks.Add("Sidebar shows actual compiled version");
             var table=MinutesDocument.Build("| Người phụ trách | Hạn |\n| --- | --- |\n| **Nam** | *Thứ Sáu* |",Brushes.Black,Brushes.DarkBlue,Brushes.AliceBlue);
             var rendered=table.Blocks.OfType<System.Windows.Documents.Table>().Single();
@@ -44,6 +51,11 @@ internal static class NativeSmoke
             var pasteDefault=new PasteMeetingWindow(window);Check(pasteDefault.SmokeSelect(false),"Default paste action failed");
             checks.Add("Paste dialog two original actions route explicitly");
             checks.Add("Win32 native title bar, system close, minimize, maximize and resize styles");
+            window.WindowState=WindowState.Maximized;await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+            Check(window.WindowState==WindowState.Maximized,"Maximize failed");
+            window.WindowState=WindowState.Normal;await window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+            Check(WindowWorkArea.FitsMonitor(window),"Restored window title bar off-screen");
+            checks.Add("Real maximize and restore preserve visible title bar");
             await Capture(window,Path.Combine(dir,"01-native-home.png"));
             Check(window.SmokeStudioVisible&&window.SmokeRecordIdle,"Old-style studio must be default, ready; no auto-record");
             checks.Add("Separate recording room, explicit Record; no auto-record");

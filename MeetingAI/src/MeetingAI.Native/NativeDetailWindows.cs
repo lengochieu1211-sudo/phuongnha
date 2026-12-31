@@ -10,7 +10,7 @@ internal abstract class ThemedDetailWindow : Window
     protected ThemedDetailWindow(Window owner,string title,double width,double height)
     {
         Owner=owner;Title=title;Width=width;Height=height;MinWidth=420;MinHeight=260;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;WindowWorkArea.Configure(this);
         Resources.MergedDictionaries.Add(owner.Resources);
         SetResourceReference(BackgroundProperty,"Surface");SetResourceReference(ForegroundProperty,"TextColor");
         FontFamily=new FontFamily("Segoe UI");FontSize=13;

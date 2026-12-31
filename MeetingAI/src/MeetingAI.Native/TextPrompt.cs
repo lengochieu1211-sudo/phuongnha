@@ -7,7 +7,7 @@ internal sealed class TextPrompt : Window
     public string Value => _box.Text;
     public TextPrompt(string title,string label,string value,bool multiline=false)
     {
-        Title=title; Width=multiline?650:440; Height=multiline?430:190; WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Title=title; Width=multiline?650:440; Height=multiline?430:190; WindowStartupLocation=WindowStartupLocation.CenterOwner;WindowWorkArea.Configure(this);
         var root=new DockPanel{Margin=new Thickness(16)};
         var text=new TextBlock{Text=label,Margin=new Thickness(0,0,0,8)};DockPanel.SetDock(text,Dock.Top);root.Children.Add(text);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};

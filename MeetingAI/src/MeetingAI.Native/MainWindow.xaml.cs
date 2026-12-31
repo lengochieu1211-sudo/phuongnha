@@ -67,6 +67,7 @@ public partial class MainWindow : Window
     {
         _command = command; _store = store; _repo = repo; _whisper = whisper; _root = root;
         InitializeComponent();
+        WindowWorkArea.Configure(this);
         _gainDebounce.Tick+=async(_,_)=>await ApplyLiveGains();
         SystemGain.ValueChanged+=(_,_)=>ScheduleLiveGains();MicGain.ValueChanged+=(_,_)=>ScheduleLiveGains();
         _assistantNoticeTimer.Tick+=(_,_)=>{_assistantNoticeTimer.Stop();AssistantNoticePopup.IsOpen=false;};
