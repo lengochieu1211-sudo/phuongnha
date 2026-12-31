@@ -153,13 +153,13 @@ public sealed class JarvisAssistantService
         if (snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC) return JarvisSeverity.Critical;
         if (snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC) return JarvisSeverity.Critical;
         if (snap.HottestDriveTempC is float dt && dt >= settings.DiskTempAlertC) return JarvisSeverity.Critical;
-        if (snap.Battery.Present && !snap.Battery.IsPluggedIn && snap.Battery.ChargePercent is <= 15f) return JarvisSeverity.Critical;
+        if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is <= 15f) return JarvisSeverity.Critical;
 
         if (snap.Cpu.PackageTempC is float ctW && ctW >= settings.TempWarningC) return JarvisSeverity.Warning;
         if (snap.PrimaryGpu?.CoreTempC is float gtW && gtW >= settings.TempWarningC) return JarvisSeverity.Warning;
         if (snap.HottestDriveTempC is float dtW && dtW >= Math.Max(42f, settings.DiskTempAlertC - 8f)) return JarvisSeverity.Warning;
         if (snap.Memory.LoadPercent >= 90f) return JarvisSeverity.Warning;
-        if (snap.Battery.Present && !snap.Battery.IsPluggedIn && snap.Battery.ChargePercent is <= 25f) return JarvisSeverity.Warning;
+        if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is <= 25f) return JarvisSeverity.Warning;
 
         return JarvisSeverity.Nominal;
     }
@@ -292,7 +292,7 @@ public sealed class JarvisAssistantService
             }
 
             // 6. Battery Critical Low (<= 15% unplugged)
-            if (snap.Battery.Present && !snap.Battery.IsPluggedIn && snap.Battery.ChargePercent is float bp && bp <= 15f && CanFire("bat-low", 10.0))
+            if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is float bp && bp <= 15f && CanFire("bat-low", 10.0))
             {
                 alerts.Add(new JarvisSentinelAlert(
                     "bat-low",
@@ -311,18 +311,18 @@ public sealed class JarvisAssistantService
 
             // 7. Anti-Wear Charge Limit Guidance (actively charging >= limit)
             if (settings.EnableBatteryChargeLimitAlert && snap.Battery.Present &&
-                (snap.Battery.IsCharging || snap.Battery.ChargeDischargeRateW > 0.5f) &&
+                snap.Battery.ConfirmedCharging &&
                 snap.Battery.ChargePercent is float curPct && curPct >= settings.BatteryChargeLimitPercent &&
                 CanFire("bat-limit", 25.0))
             {
                 alerts.Add(new JarvisSentinelAlert(
                     "bat-limit",
-                    vi ? $"Pin đạt {curPct:0}% — Nên rút sạc chống chai" : $"Battery at {curPct:0}% — Anti-Wear Limit",
-                    vi ? $"Pin đã sạc tới ngưỡng bảo vệ {settings.BatteryChargeLimitPercent}% (độ chai hiện tại: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}). Rút sạc hoặc bật giới hạn sạc BIOS giúp tăng gấp đôi tuổi thọ pin."
-                       : $"Battery reached your {settings.BatteryChargeLimitPercent}% anti-wear target (current wear: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}). Unplugging preserves long-term cell health.",
-                    vi ? $"Nhắc nhở bảo vệ pin: Pin đã đạt {Math.Round(curPct)} phần trăm, bạn nên rút sạc để chống chai pin."
-                       : $"Battery advisory. Charge has reached {Math.Round(curPct)} percent. Unplugging is advised to reduce wear.",
-                    $"Battery advisory, sir. Charge has reached {Math.Round(curPct)} percent. Recommend unplugging to reduce wear.",
+                    vi ? $"Pin đang sạc ở {curPct:0}%" : $"Battery charging at {curPct:0}%",
+                    vi ? $"Đã đạt ngưỡng nhắc {settings.BatteryChargeLimitPercent}%. Nếu thường dùng nguồn AC, bật giới hạn sạc của hãng nếu máy hỗ trợ. SysPulse chưa xác minh giới hạn phần cứng."
+                       : $"Battery reached your {settings.BatteryChargeLimitPercent}% advisory threshold. Use the manufacturer's charge limit if supported; hardware limit is unverified.",
+                    vi ? $"Pin đang sạc ở {Math.Round(curPct)} phần trăm. Có thể dùng giới hạn sạc của hãng nếu máy hỗ trợ."
+                       : $"Battery charging at {Math.Round(curPct)} percent. Consider the manufacturer's charge limit if supported.",
+                    $"Battery charging at {Math.Round(curPct)} percent. Consider the manufacturer's charge limit if supported.",
                     JarvisSeverity.Info,
                     new List<JarvisQuickAction>
                     {
@@ -474,7 +474,7 @@ public sealed class JarvisAssistantService
         if (ContainsAny(q, "am lich", "ngay may", "lich", "hoang dao", "mung 1", "ngay ram", "tet", "lunar", "calendar", "nhac nho", "reminder", "reminders") ||
             rawInput.Normalize(NormalizationForm.FormC).Contains("rằm", StringComparison.OrdinalIgnoreCase))
             return BuildLunarResponse(settings, reminders);
-        if (ContainsAny(q, "pin", "chai", "sac", "battery", "wear", "charge", "cycle"))
+        if (ContainsAny(q, "pin", "chai", "sac", "battery", "wear", "charge", "cycle", "nguon ac", "smart charging", "ac power"))
             return BuildBatteryResponse(snap, settings);
         if (ContainsAny(q, "o cung", "ssd", "hdd", "nvme", "dung luong o", "disk", "storage", "smart", "o c", "day o"))
             return BuildStorageResponse(snap, settings);
@@ -672,11 +672,11 @@ public sealed class JarvisAssistantService
         }
 
         double? wear = b.WearLevelPercent;
-        var sev = wear is >= 40 || (!b.IsPluggedIn && b.ChargePercent is <= 20f) ? JarvisSeverity.Warning : JarvisSeverity.Nominal;
+        var sev = wear is >= 40 || (b.ConfirmedOnBattery && b.ChargePercent is <= 20f) ? JarvisSeverity.Warning : JarvisSeverity.Nominal;
 
         var sb = new StringBuilder();
         sb.AppendLine(vi ? "🔋 CHẨN ĐOÁN PIN & ĐỘ CHAI PIN" : "🔋 BATTERY HEALTH & WEAR DIAGNOSTICS");
-        sb.AppendLine($"• {(vi ? "Mức pin" : "Charge")}: {FormattingHelper.FormatPercent(b.ChargePercent)} ({(b.IsCharging ? (vi ? "Đang sạc" : "Charging") : b.IsPluggedIn ? (vi ? "Cắm nguồn AC" : "Plugged in") : (vi ? "Đang dùng pin" : "Discharging"))})");
+        sb.AppendLine($"• {(vi ? "Mức pin" : "Charge")}: {FormattingHelper.FormatPercent(b.ChargePercent)} ({b.DescribePowerState(vi)})");
         sb.AppendLine($"• {(vi ? "Độ chai pin" : "Wear Level")}: {FormattingHelper.FormatPercent(b.WearLevelPercent)} | {(vi ? "Sức khỏe" : "Health")}: {FormattingHelper.FormatPercent(b.HealthPercent)}");
         sb.AppendLine($"• {(vi ? "Đánh giá" : "Assessment")}: {FormattingHelper.GetWearAssessment(b.WearLevelPercent, vi)}");
         if (b.DesignCapacityMwh.HasValue && b.FullChargeCapacityMwh.HasValue)
@@ -685,12 +685,12 @@ public sealed class JarvisAssistantService
             sb.AppendLine($"• {(vi ? "Công suất" : "Rate")}: {b.ChargeDischargeRateW:+0.00;-0.00} W");
 
         sb.AppendLine(vi
-            ? $"\n💡 Mẹo bảo vệ pin: Duy trì mức pin từ 20% đến {settings.BatteryChargeLimitPercent}% và tránh để máy quá nóng khi vừa sạc vừa chạy tác vụ nặng."
-            : $"\n💡 Care Tip: Keep battery between 20% and {settings.BatteryChargeLimitPercent}% and avoid heavy heat while charging.");
+            ? "\n💡 Nếu dùng nguồn AC thường xuyên, bật Smart Charging/giới hạn sạc của hãng nếu có. Trạng thái không sạc không chứng minh giới hạn BIOS đã bật."
+            : "\n💡 If often on AC, use supported Smart Charging/manufacturer charge limits. Not charging does not prove a configured BIOS limit.");
 
-        string spokenVi = (b.ChargePercent is float charge ? $"Pin hiện còn {Math.Round(charge)} phần trăm. " : "Chưa đọc được mức pin. ") +
+        string spokenVi = b.DescribePowerState(true) + ". " + (b.ChargePercent is float charge ? $"Pin hiện còn {Math.Round(charge)} phần trăm. " : "Chưa đọc được mức pin. ") +
             (wear is double knownWear ? $"Độ chai pin {Math.Round(knownWear)} phần trăm, đánh giá {FormattingHelper.GetWearAssessment(wear, true)}." : "Chưa đọc được độ chai pin.");
-        string spokenEn = (b.ChargePercent is float chargeEn ? $"Battery is at {Math.Round(chargeEn)} percent. " : "Battery charge is unavailable. ") +
+        string spokenEn = b.DescribePowerState(false) + ". " + (b.ChargePercent is float chargeEn ? $"Battery is at {Math.Round(chargeEn)} percent. " : "Battery charge is unavailable. ") +
             (wear is double knownWearEn ? $"Wear level {Math.Round(knownWearEn)} percent, rated {FormattingHelper.GetWearAssessment(wear, false)}." : "Wear level is unavailable.");
 
         return new JarvisResponse(

@@ -830,7 +830,7 @@ internal sealed class SettingsPanel : Panel
         var cBat = CreateCheckBox(vi ? "Cảnh báo khi pin yếu (≤ 20%)" : "Alert when laptop battery is low (≤ 20%)", _settings.EnableLowBatteryAlert);
 
         var limitRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.Transparent, Margin = Padding.Empty };
-        var cLimit = CreateCheckBox(vi ? "Nhắc rút sạc chống chai pin khi đạt (%):" : "Remind to unplug charger to reduce wear at (%):", _settings.EnableBatteryChargeLimitAlert);
+        var cLimit = CreateCheckBox(vi ? "Nhắc khi đang sạc và đạt (%):" : "Remind while charging at (%):", _settings.EnableBatteryChargeLimitAlert);
         var numLimit = CreateNumeric(50, 100, _settings.BatteryChargeLimitPercent);
         cLimit.CheckedChanged += (_, _) => { if (!_loading) { _settings.EnableBatteryChargeLimitAlert = cLimit.Checked; SaveAndNotify(); } };
         numLimit.ValueChanged += (_, _) => { if (!_loading) { _settings.BatteryChargeLimitPercent = (int)numLimit.Value; SaveAndNotify(); } };

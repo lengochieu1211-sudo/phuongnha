@@ -893,8 +893,13 @@ public sealed class HardwareMonitorService : IDisposable
             if (raw.VoltageV.HasValue) bat.VoltageV = raw.VoltageV;
             if (raw.RateW.HasValue) bat.ChargeDischargeRateW = raw.RateW;
             if (raw.ChargePercent.HasValue) bat.ChargePercent = raw.ChargePercent;
-            bat.IsCharging = raw.IsCharging;
-            bat.IsPluggedIn = raw.IsPowerOnline;
+            if (raw.PowerStateKnown)
+            {
+                bat.IsCharging = raw.IsCharging;
+                bat.IsPluggedIn = raw.IsPowerOnline;
+                bat.AcStateKnown = true;
+                bat.ChargeStateKnown = true;
+            }
             if (bat.DesignCapacityMwh is > 0 && bat.FullChargeCapacityMwh is > 0)
                 bat.ExplicitWearLevelPercent = null; // Prefer exact Design vs Full formula when available
         }
@@ -906,8 +911,7 @@ public sealed class HardwareMonitorService : IDisposable
             if (hasBat)
             {
                 bat.Present = true;
-                bat.IsPluggedIn = pwr.ACLineStatus == 1;
-                if ((pwr.BatteryFlag & 8) != 0) bat.IsCharging = true;
+                bat.ApplyWindowsPowerFlags(pwr.ACLineStatus,pwr.BatteryFlag);
                 if (pwr.BatteryLifePercent <= 100 && !bat.ChargePercent.HasValue)
                     bat.ChargePercent = pwr.BatteryLifePercent;
                 if (pwr.BatteryLifeTime > 0 && !bat.EstimatedRemaining.HasValue)
@@ -923,11 +927,7 @@ public sealed class HardwareMonitorService : IDisposable
 
         if (bat.Present)
         {
-            bat.Status = bat.IsCharging
-                ? "Charging"
-                : bat.IsPluggedIn
-                    ? (bat.ChargePercent >= 99 ? "Full / AC" : "Plugged in")
-                    : "Discharging";
+            bat.Status = bat.DescribePowerState(false);
         }
         else
         {

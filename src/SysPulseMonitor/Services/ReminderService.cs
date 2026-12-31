@@ -334,7 +334,7 @@ public sealed class ReminderService
             }
 
             // Hardware Alert 3: Low Battery Alert (10 min cooldown)
-            if (settings.EnableLowBatteryAlert && snap.Battery.Present && !snap.Battery.IsPluggedIn &&
+            if (settings.EnableLowBatteryAlert && snap.Battery.Present && snap.Battery.ConfirmedOnBattery &&
                 snap.Battery.ChargePercent is float bp && bp <= 20f &&
                 (DateTime.UtcNow - _lastLowBatAlertUtc).TotalMinutes >= 10)
             {
@@ -350,16 +350,16 @@ public sealed class ReminderService
             // Hardware Alert 4: Battery Charge Limit Anti-Wear Reminder (20 min cooldown)
             // Trigger only when actively charging so laptops using BIOS 80% conservation mode (plugged in, not charging) are not spammed.
             if (settings.EnableBatteryChargeLimitAlert && snap.Battery.Present &&
-                (snap.Battery.IsCharging || snap.Battery.ChargeDischargeRateW > 0.5f) &&
+                snap.Battery.ConfirmedCharging &&
                 snap.Battery.ChargePercent is float curPct && curPct >= settings.BatteryChargeLimitPercent &&
                 (DateTime.UtcNow - _lastChargeLimitAlertUtc).TotalMinutes >= 20)
             {
                 _lastChargeLimitAlertUtc = DateTime.UtcNow;
                 triggered.Add(new TriggeredReminder(
                     "hw-bat-limit",
-                    vi ? $"Pin đã đạt {curPct:0}% — Nên rút sạc chống chai pin!" : $"Battery reached {curPct:0}% — Unplug to Reduce Wear!",
-                    vi ? $"Ngưỡng bảo vệ pin: {settings.BatteryChargeLimitPercent}% • Độ chai hiện tại: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}"
-                       : $"Charge limit: {settings.BatteryChargeLimitPercent}% • Current wear: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)}",
+                    vi ? $"Pin đang sạc ở {curPct:0}%" : $"Battery charging at {curPct:0}%",
+                    vi ? $"Ngưỡng nhắc: {settings.BatteryChargeLimitPercent}%. Dùng giới hạn sạc của hãng nếu máy hỗ trợ."
+                       : $"Advisory threshold: {settings.BatteryChargeLimitPercent}%. Use the manufacturer's charge limit if supported.",
                     IsHardwareAlert: true));
             }
         }

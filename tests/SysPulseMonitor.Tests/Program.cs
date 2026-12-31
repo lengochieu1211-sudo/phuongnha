@@ -200,10 +200,10 @@ try
         Battery = new BatteryInfo
         {
             Present = true,
-            IsPluggedIn = true,
+            AcStateKnown = true, ChargeStateKnown = true, IsPluggedIn = true,
             IsCharging = false,
-            ChargeDischargeRateW = 0f,
-            ChargePercent = 80f,
+            ChargeDischargeRateW = 5f,
+            ChargePercent = 87f,
             DesignCapacityMwh = 50000,
             FullChargeCapacityMwh = 46000
         }
@@ -211,14 +211,16 @@ try
     var batSvc = new ReminderService(tmpRem);
     var biosAlerts = batSvc.EvaluateDue(new DateTime(2026, 5, 10, 14, 0, 0), biosCappedSnap, cfgBat);
     Assert(!biosAlerts.Any(a => a.Id == "hw-bat-limit"),
-        "BIOS 80% conservation mode (PluggedIn=true, IsCharging=false, Rate=0W) does NOT spam charge-limit alert");
+        "Known AC not charging at 87%, despite stale positive rate, does NOT trigger charge-limit alert");
 
+    var unknownBatAlerts = batSvc.EvaluateDue(new DateTime(2026,5,10,14,0,0), new HardwareSnapshot { Battery = new BatteryInfo { Present=true, ChargePercent=18 } },cfgBat);
+    Assert(!unknownBatAlerts.Any(a=>a.Id=="hw-low-bat" || a.Id=="hw-bat-limit"),"Unknown AC status cannot trigger low-battery or charging advisory");
     var chargingSnap = new HardwareSnapshot
     {
         Battery = new BatteryInfo
         {
             Present = true,
-            IsPluggedIn = true,
+            AcStateKnown = true, ChargeStateKnown = true, IsPluggedIn = true,
             IsCharging = true,
             ChargeDischargeRateW = 28.5f,
             ChargePercent = 82f,
@@ -227,7 +229,7 @@ try
         }
     };
     var chargingAlerts = batSvc.EvaluateDue(new DateTime(2026, 5, 10, 14, 1, 0), chargingSnap, cfgBat);
-    Assert(chargingAlerts.Any(a => a.Id == "hw-bat-limit"),
+    Assert(chargingAlerts.Any(a => a.Id == "hw-bat-limit" && !a.Title.Contains("rút sạc") && !a.Message.Contains("gấp đôi")),
         "Active charging at 82% (>= 80%) triggers anti-wear charge-limit alert");
 
     // 7f. Low battery alert triggers on battery <= 20%
@@ -236,7 +238,7 @@ try
         Battery = new BatteryInfo
         {
             Present = true,
-            IsPluggedIn = false,
+            AcStateKnown = true, ChargeStateKnown = true, IsPluggedIn = false,
             IsCharging = false,
             ChargePercent = 18f,
             DesignCapacityMwh = 50000,
@@ -439,7 +441,7 @@ var jSnapHot = new HardwareSnapshot
     Memory = new MemoryInfo { TotalGb = 16.0, UsedGb = 15.1, AvailableGb = 0.9, LoadPercent = 94.4f },
     Drives = new List<StorageDriveInfo> { new() { Name = "Samsung 990 Pro", MediaType = "NVMe SSD", TempC = 64f, RemainingLifePercent = 96f, HealthStatus = "Healthy" } },
     Partitions = new List<DiskPartitionInfo> { new() { DriveLetter = "C:\\", FileSystem = "NTFS", TotalGb = 500, FreeGb = 5.2 } },
-    Battery = new BatteryInfo { Present = true, IsPluggedIn = true, IsCharging = true, ChargePercent = 84f, ChargeDischargeRateW = 28f, DesignCapacityMwh = 60000, FullChargeCapacityMwh = 36000 },
+    Battery = new BatteryInfo { Present = true, AcStateKnown = true, ChargeStateKnown = true, IsPluggedIn = true, IsCharging = true, ChargePercent = 84f, ChargeDischargeRateW = 28f, DesignCapacityMwh = 60000, FullChargeCapacityMwh = 36000 },
     TopProcesses = new List<TopProcessInfo> { new() { Pid = 4242, Name = "blender.exe", CpuPercent = 68.5f, MemoryMb = 6400 } }
 };
 
@@ -862,5 +864,13 @@ Assert(detectedNoFan.PrimaryFanRpm==null && detectedNoFan.DescribeFanTelemetry(t
     stoppedFan.DescribeFanTelemetry(true).Contains("EmbeddedController / Fan #1: 0 RPM"),
     "Fan status distinguishes exposed-null, no exposed RPM and real zero RPM with owner");
 Assert(new AppSettings().JarvisVietnameseVoiceMode=="bundled","New settings prefer bundled Vietnamese voice");
+var powerState = new BatteryInfo { Present=true, ChargePercent=87, AcStateKnown=true, ChargeStateKnown=true, IsPluggedIn=true, IsCharging=true };
+powerState.ApplyWindowsPowerFlags(1, 0);
+Assert(powerState.ConfirmedOnAc && !powerState.ConfirmedCharging && powerState.DescribePowerState(true).Contains("không sạc"),"AC not charging clears previous charging flag");
+var unknownPower = new BatteryInfo{ Present=true, ChargePercent=87 };
+unknownPower.ApplyWindowsPowerFlags(255,255);
+Assert(!unknownPower.ConfirmedCharging && !unknownPower.ConfirmedOnBattery && unknownPower.DescribePowerState(true).Contains("Chưa rõ"),"Unknown power flags never imply discharging/charging");
+powerState.ApplyWindowsPowerFlags(1,8);
+Assert(powerState.ConfirmedCharging,"Actual AC and charging flag enables advisory");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

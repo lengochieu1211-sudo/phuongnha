@@ -93,6 +93,7 @@ internal sealed class MainForm : Form
     // Page 4: Battery & Wear Level
     private BatteryGaugeControl _batteryGauge = null!;
     private DataGridView _dgvBatteryDetails = null!;
+    private Button _btnBatteryCare = null!;
 
     // Page 5: All Sensors (HWMonitor)
     private TextBox _txtSensorFilter = null!;
@@ -433,6 +434,7 @@ internal sealed class MainForm : Form
         SetHeaders(_dgvPartitions, vi ? new[] { "Ổ đĩa", "Nhãn", "Định dạng", "Tổng", "Còn trống", "Đã dùng" }
                                       : new[] { "Drive", "Label", "FS", "Total", "Free", "Used" });
 
+        _btnBatteryCare.Text = vi ? "Bảo vệ pin / Giới hạn sạc" : "Battery care / charge limit";
         _secBattery.Text = vi ? "Chi tiết Pin & Độ chai pin (Battery Diagnostics)" : "Battery Health & Wear Diagnostics";
         SetHeaders(_dgvBatteryDetails, vi ? new[] { "Thông số Pin", "Giá trị" } : new[] { "Battery Metric", "Value" });
 
@@ -1160,7 +1162,21 @@ internal sealed class MainForm : Form
 
         split.Controls.Add(_batteryGauge, 0, 0);
         split.Controls.Add(WrapSection("", _dgvBatteryDetails, out _secBattery), 1, 0);
+        var careRow=new FlowLayoutPanel { Dock=DockStyle.Top, Height=37, BackColor=Color.Transparent };
+        _btnBatteryCare=CreateMiniButton("Bảo vệ pin / Giới hạn sạc");
+        _btnBatteryCare.Width=240;
+        _btnBatteryCare.Click += (_,_) =>
+        {
+            bool vi=_settings.IsVietnamese;
+            var msg=vi ? "Nếu dùng laptop cắm AC thường xuyên, hãy tìm Smart Charging hoặc chế độ giới hạn sạc trong ứng dụng/BIOS chính thức của hãng. SysPulse chỉ đọc trạng thái nguồn, không điều khiển mạch sạc. Khi pin không sạc, không thể kết luận giới hạn BIOS đã bật.\n\nMở hướng dẫn chính thức của Microsoft?"
+                : "If often plugged in, look for Smart Charging or charge limits in the manufacturer's official app/BIOS. SysPulse only reads power status; not charging does not confirm a hardware limit.\n\nOpen Microsoft's official help?";
+            if (MessageBox.Show(this,msg,"SysPulse",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://support.microsoft.com/en-au/windows/experience/power-battery/use-smart-charging-in-windows"){UseShellExecute=true}); }
+                catch(Exception ex) { MessageBox.Show(this,ex.Message,"SysPulse"); }
+        };
+        careRow.Controls.Add(_btnBatteryCare);
         page.Controls.Add(split);
+        page.Controls.Add(careRow);
         return page;
     }
 
@@ -1429,15 +1445,13 @@ internal sealed class MainForm : Form
             if (b.Present)
             {
                 string rateText = b.ChargeDischargeRateW.HasValue
-                    ? (b.ChargeDischargeRateW.Value >= 0 ? $"+{b.ChargeDischargeRateW.Value:0.00} W ({(vi ? "Đang sạc" : "Charging")})" : $"{b.ChargeDischargeRateW.Value:0.00} W ({(vi ? "Đang xả" : "Discharging")})")
+                    ? ($"{b.ChargeDischargeRateW.Value:+0.00;-0.00;0.00} W")
                     : "--";
                 string remTime = b.EstimatedRemaining.HasValue && b.EstimatedRemaining.Value.TotalMinutes > 0
                     ? $"{(int)b.EstimatedRemaining.Value.TotalHours}h {b.EstimatedRemaining.Value.Minutes}m"
                     : "--";
 
-                string batStatus = vi
-                    ? (b.IsCharging ? "Đang sạc" : b.IsPluggedIn ? (b.ChargePercent >= 99 ? "Đầy / Nguồn AC" : "Đang cắm sạc") : "Đang dùng pin")
-                    : b.Status;
+                string batStatus = b.DescribePowerState(vi);
 
                 PopulateKeyValueGrid(_dgvBatteryDetails, new (string, string)[]
                 {
@@ -1447,7 +1461,8 @@ internal sealed class MainForm : Form
                     (vi ? "Độ chai pin (Wear Level)" : "Battery Wear Level", FormattingHelper.FormatPercent(b.WearLevelPercent)),
                     (vi ? "Sức khỏe pin còn lại (Health)" : "Battery Health", FormattingHelper.FormatPercent(b.HealthPercent)),
                     (vi ? "Đánh giá tình trạng" : "Health Assessment", FormattingHelper.GetWearAssessment(b.WearLevelPercent, vi)),
-                    (vi ? "Ngưỡng nhắc rút sạc chống chai" : "Anti-Wear Charge Limit", _settings.EnableBatteryChargeLimitAlert ? $"{_settings.BatteryChargeLimitPercent}% ({(vi ? "Bật" : "On")})" : (vi ? "Tắt" : "Off")),
+                    (vi ? "Ngưỡng nhắc khi sạc" : "Charging advisory threshold", _settings.EnableBatteryChargeLimitAlert ? $"{_settings.BatteryChargeLimitPercent}% ({(vi ? "Bật" : "On")})" : (vi ? "Tắt" : "Off")),
+                    (vi ? "Giới hạn sạc phần cứng" : "Hardware charge limit", vi ? "Chưa xác minh" : "Not verified"),
                     (vi ? "Dung lượng thiết kế (Design)" : "Design Capacity", b.DesignCapacityMwh.HasValue ? $"{b.DesignCapacityMwh:N0} mWh" : "--"),
                     (vi ? "Dung lượng sạc đầy thực tế" : "Full Charge Capacity", b.FullChargeCapacityMwh.HasValue ? $"{b.FullChargeCapacityMwh:N0} mWh" : "--"),
                     (vi ? "Dung lượng hiện còn" : "Remaining Capacity", b.RemainingCapacityMwh.HasValue ? $"{b.RemainingCapacityMwh:N0} mWh" : "--"),

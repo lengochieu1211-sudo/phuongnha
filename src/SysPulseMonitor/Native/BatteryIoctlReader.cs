@@ -16,6 +16,7 @@ public sealed class RawBatteryData
     public float? VoltageV { get; set; }
     public float? RateW { get; set; }
     public bool IsCharging { get; set; }
+    public bool PowerStateKnown { get; set; }
     public bool IsDischarging { get; set; }
     public bool IsPowerOnline { get; set; }
     public float? ChargePercent { get; set; }
@@ -159,6 +160,7 @@ internal static class BatteryIoctlReader
             int? maxCycles = null;
             float? voltageV = null;
             bool anyFound = false;
+            bool anyStatus = false;
             bool anyCharging = false;
             bool anyDischarging = false;
             bool anyOnline = false;
@@ -241,6 +243,7 @@ internal static class BatteryIoctlReader
 
                         if (QueryBatteryStatus(hBattery, tag, out var bStatus))
                         {
+                            anyStatus = true;
                             anyFound = true;
                             bool charging = (bStatus.PowerState & BATTERY_CHARGING) != 0;
                             bool discharging = (bStatus.PowerState & BATTERY_DISCHARGING) != 0;
@@ -293,6 +296,7 @@ internal static class BatteryIoctlReader
                 VoltageV = voltageV,
                 RateW = hasRate ? (float)totalRateW : null,
                 IsCharging = anyCharging,
+                PowerStateKnown = anyStatus,
                 IsDischarging = anyDischarging,
                 IsPowerOnline = anyOnline,
                 ChargePercent = chargePct

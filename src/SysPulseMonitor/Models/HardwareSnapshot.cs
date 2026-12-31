@@ -146,6 +146,28 @@ public class BatteryInfo
     public string Status { get; set; } = "";
     public bool IsPluggedIn { get; set; }
     public bool IsCharging { get; set; }
+    public bool AcStateKnown { get; set; }
+    public bool ChargeStateKnown { get; set; }
+    public bool ConfirmedOnAc => AcStateKnown && IsPluggedIn;
+    public bool ConfirmedOnBattery => AcStateKnown && !IsPluggedIn;
+    public bool ConfirmedCharging => ConfirmedOnAc && ChargeStateKnown && IsCharging;
+    public void ApplyWindowsPowerFlags(byte acLineStatus, byte batteryFlag)
+    {
+        if (acLineStatus is 0 or 1) { AcStateKnown=true; IsPluggedIn=acLineStatus==1; }
+        if (batteryFlag!=255 && (batteryFlag & 128)==0)
+        {
+            ChargeStateKnown=true;
+            IsCharging=(batteryFlag & 8)!=0;
+        }
+    }
+    public string DescribePowerState(bool vi)
+    {
+        if (!AcStateKnown) return vi ? "Chưa rõ nguồn AC" : "AC status unavailable";
+        if (!IsPluggedIn) return vi ? "Đang dùng pin" : "On battery";
+        if (!ChargeStateKnown) return vi ? "Nguồn AC — chưa rõ trạng thái sạc" : "AC — charge status unavailable";
+        return IsCharging ? (vi ? "Nguồn AC — đang sạc" : "AC — charging")
+            : (vi ? "Nguồn AC — không sạc" : "AC — not charging");
+    }
     public float? ChargePercent { get; set; }
     public double? DesignCapacityMwh { get; set; }
     public double? FullChargeCapacityMwh { get; set; }

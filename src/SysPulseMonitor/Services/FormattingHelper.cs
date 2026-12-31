@@ -196,7 +196,7 @@ public static class FormattingHelper
 
         if (sel.BatteryPercent && snap.Battery.Present)
         {
-            string chg = snap.Battery.IsCharging ? "⚡" : "";
+            string chg = snap.Battery.ConfirmedCharging ? "⚡" : "";
             items.Add((
                 settings.IsVietnamese ? "Pin" : "BAT",
                 $"{chg}{FormatPercent(snap.Battery.ChargePercent)}",
