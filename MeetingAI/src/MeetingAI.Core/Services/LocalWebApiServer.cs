@@ -1073,7 +1073,9 @@ public sealed class LocalWebApiServer : IDisposable
                     }
                     var body = await ReadJsonAsync<ExportSaveRequest>(req) ?? new ExportSaveRequest();
                     var fmt = body.Format ?? "md";
-                    var (bytes, _, ext) = OfficeExportService.Export(m, fmt.ToLowerInvariant());
+                    if (trustedNative && body.RequireActionRows && fmt.Equals("xlsx",StringComparison.OrdinalIgnoreCase) && OfficeExportService.ActionRows(m).Count==0)
+                    { await WriteErrorAsync(res,400,"Không có đầu việc hợp lệ để xuất Excel. Kiểm tra bảng phân công trong biên bản.");return; }
+                    var (bytes, _, ext) = OfficeExportService.Export(m, fmt.ToLowerInvariant(), body.IncludeTranscript??true, body.IncludeNotes??true);
                     var safeTitle = string.Concat(m.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
                     if (string.IsNullOrWhiteSpace(safeTitle)) safeTitle = m.Id;
                     if (fmt.Equals("pdf", StringComparison.OrdinalIgnoreCase)) ext = ".pdf";
@@ -1749,6 +1751,9 @@ public sealed class LocalWebApiServer : IDisposable
     private sealed class ExportSaveRequest
     {
         public string? Format { get; set; }
+        public bool? IncludeTranscript {get;set;}
+        public bool? IncludeNotes {get;set;}
+        public bool RequireActionRows {get;set;}
     }
 
     private sealed class AssistantSettingsRequest

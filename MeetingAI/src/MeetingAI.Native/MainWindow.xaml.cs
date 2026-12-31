@@ -662,31 +662,50 @@ public partial class MainWindow : Window
         if(_selected==null||MessageBox.Show(this,$"Xóa bản ghi, lời thoại và biên bản của '{_selected.Title}'? Không thể hoàn tác.","Xóa cuộc họp",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         await Run(async()=>{_player.Close();_playing=null;await Cmd("DELETE",$"/api/meetings/{_selected.Id}");ClearMeeting();await RefreshHistoryAsync();});
     }
-    private void OpenExportMenu(object sender,RoutedEventArgs e)
+    private ContextMenu BuildExportMenu()
     {
         var menu=new ContextMenu{PlacementTarget=ExportButton,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
         menu.SetResourceReference(Control.BackgroundProperty,"Panel");menu.SetResourceReference(Control.ForegroundProperty,"TextColor");
-        foreach(var item in new[]{("Microsoft Word (.docx)","docx"),("PDF · In / lưu PDF","pdf"),("Danh sách công việc (.xlsx)","xlsx"),("Word cũ (.doc)","doc"),("Markdown (.md)","md"),("Trang Web (.html)","html"),("Văn bản (.txt)","txt"),("Phụ đề (.srt)","srt"),("Sao chép biên bản","copy")})
+        var preview=_selected==null?null:OfficeExportService.PreviewActions(_selected);
+        var hasSummary=!string.IsNullOrWhiteSpace(SummaryText.Text);
+        foreach(var item in new[]{("Word (.docx) · Chỉ biên bản","docx",false),("Word (.docx) · Kèm lời thoại & ghi chú","docx",true),("PDF · Chỉ biên bản","pdf",false),("PDF · Kèm lời thoại & ghi chú","pdf",true),($"Danh sách công việc (.xlsx) · {preview?.Rows.Count??0} dòng","xlsx",false),("Word cũ (.doc) · Đầy đủ","doc",true),("Markdown (.md) · Đầy đủ","md",true),("Trang Web (.html) · Đầy đủ","html",true),("Văn bản (.txt) · Đầy đủ","txt",true),("Phụ đề (.srt)","srt",false),("Sao chép biên bản","copy",false)})
         {
-            var entry=new MenuItem{Header=item.Item1,IsEnabled=item.Item2 switch{"srt"=>_selected?.Segments.Count>0,"copy"=>!string.IsNullOrWhiteSpace(SummaryText.Text),_=>true}};if(item.Item2=="srt"&&!entry.IsEnabled)entry.ToolTip="Cần lời thoại có mốc thời gian để xuất phụ đề.";entry.Click+=(_,_)=>{if(item.Item2=="pdf")PrintPdf(this,new RoutedEventArgs());else if(item.Item2=="copy"){CopySummary(this,new RoutedEventArgs());}else{ExportFormat.SelectedItem=item.Item2;ExportMeeting(this,new RoutedEventArgs());}};menu.Items.Add(entry);
+            var entry=new MenuItem{Header=item.Item1,IsEnabled=item.Item2 switch{"srt"=>_selected?.Segments.Count>0,"xlsx"=>preview?.Rows.Count>0,"copy"=>hasSummary,"docx" or "pdf"=>item.Item3||hasSummary,_=>true}};
+            if(!entry.IsEnabled)entry.ToolTip=item.Item2 switch{"srt"=>"Cần lời thoại có mốc thời gian để xuất phụ đề.","xlsx"=>"Chưa có đầu việc hợp lệ trong bảng phân công. Kiểm tra biên bản.","copy"=>"Chưa có biên bản.",_=>"Chưa có biên bản. Chọn bản đầy đủ để xuất lời thoại/ghi chú."};
+            ToolTipService.SetShowOnDisabled(entry,true);
+            entry.Click+=(_,_)=>{if(item.Item2=="pdf")PrintPdfCore(item.Item3);else if(item.Item2=="copy")CopySummary(this,new RoutedEventArgs());else{ExportFormat.SelectedItem=item.Item2;ExportMeetingCore(item.Item3);}};
+            menu.Items.Add(entry);
         }
-        menu.IsOpen=true;
+        return menu;
     }
-    private async void ExportMeeting(object sender,RoutedEventArgs e)=>await Run(async()=>
+    private void OpenExportMenu(object sender,RoutedEventArgs e)=>BuildExportMenu().IsOpen=true;
+    private void ExportMeeting(object sender,RoutedEventArgs e)=>ExportMeetingCore(false);
+    private async void ExportMeetingCore(bool includeFull)=>await Run(async()=>
     {
         if(_selected==null||HasEdits){StatusText.Text="Chọn cuộc họp và lưu chỉnh sửa trước khi xuất.";return;}
-        if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn xuất bản dự thảo?","Xuất",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/export-save",new{format=ExportFormat.SelectedItem as string??"docx"});
+        var format=ExportFormat.SelectedItem as string??"docx";
+        if(format=="xlsx")
+        {
+            var preview=OfficeExportService.PreviewActions(_selected);
+            if(preview.Rows.Count==0){StatusText.Text="Không có đầu việc hợp lệ để xuất Excel. Kiểm tra bảng phân công.";return;}
+            if(preview.SkippedRows>0&&MessageBox.Show(this,$"Có {preview.Rows.Count} dòng hợp lệ và {preview.SkippedRows} dòng không đọc được. Chỉ xuất dòng hợp lệ?","Kiểm tra Excel",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        }
+        if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn xuất bản dự thảo?","Xuất",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/export-save",new{format,includeTranscript=includeFull,includeNotes=includeFull,requireActionRows=true});
         if(r.TryGetProperty("path",out var p))StatusText.Text="Đã xuất "+p.GetString();
+        else if(r.TryGetProperty("cancelled",out var c)&&c.GetBoolean())StatusText.Text="Đã hủy xuất.";
     });
-    private void PrintPdf(object sender,RoutedEventArgs e)
+    private void PrintPdf(object sender,RoutedEventArgs e)=>PrintPdfCore(false);
+    private void PrintPdfCore(bool includeFull)
     {
         if(_selected==null||HasEdits){StatusText.Text="Lưu nội dung trước khi in.";return;}
-        if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn in dự thảo?","In PDF",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        if(!includeFull&&string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)){StatusText.Text="Chưa có biên bản để in.";return;}
+        if(_selected.SummaryNeedsReview&&MessageBox.Show(this,"Biên bản cần kiểm tra. Vẫn in dự thảo?","In PDF",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         var dialog=new PrintDialog();
-        if(dialog.ShowDialog()!=true)return;
-        var markdown=string.IsNullOrWhiteSpace(_selected.SummaryMarkdown)?_selected.FullTranscript:_selected.SummaryMarkdown;
-        if(!string.IsNullOrWhiteSpace(_selected.Notes))markdown+="\n\n## Ghi chú\n"+_selected.Notes;
+        if(dialog.ShowDialog()!=true){StatusText.Text="Đã hủy in.";return;}
+        var markdown=_selected.SummaryMarkdown;
+        if(includeFull&&!string.IsNullOrWhiteSpace(_selected.Notes))markdown+="\n\n## Ghi chú\n"+_selected.Notes;
+        if(includeFull&&!string.IsNullOrWhiteSpace(_selected.FullTranscript))markdown+="\n\n## Phụ lục lời thoại\n"+_selected.FullTranscript;
         var doc=MinutesDocument.Build(markdown,Brushes.Black,Brushes.DarkBlue,Brushes.AliceBlue);
         doc.PagePadding=new Thickness(48);doc.FontSize=12;doc.PageWidth=dialog.PrintableAreaWidth;doc.PageHeight=dialog.PrintableAreaHeight;
         var first=doc.Blocks.FirstBlock;
@@ -916,6 +935,15 @@ public partial class MainWindow : Window
         History.ApplyTemplate();
         var surface=History.Template.FindName("ListSurface",History) as Border;
         return !History.IsEnabled&&surface?.Background is SolidColorBrush brush&&brush.Color==((SolidColorBrush)Resources["Sidebar"]).Color&&SttBadge.Text.Contains("Whisper")&&ProcessingPlan.Text.Contains("Whisper Offline");
+    }
+    internal bool SmokeExportMenu()
+    {
+        var menu=BuildExportMenu();var rows=menu.Items.OfType<MenuItem>().ToArray();
+        bool Has(string title,bool enabled)=>rows.Any(r=>r.Header is string h&&h.StartsWith(title,StringComparison.Ordinal)&&r.IsEnabled==enabled);
+        bool has=_selected!=null&&OfficeExportService.ActionRows(_selected).Count>0;
+        return Has("Word (.docx) · Chỉ biên bản",!string.IsNullOrWhiteSpace(SummaryText.Text))
+            &&Has("Word (.docx) · Kèm lời thoại",true)&&Has("PDF · Chỉ biên bản",!string.IsNullOrWhiteSpace(SummaryText.Text))
+            &&Has("PDF · Kèm lời thoại",true)&&Has("Danh sách công việc (.xlsx)",has);
     }
     internal bool SmokeGuideStopVisible()
     {

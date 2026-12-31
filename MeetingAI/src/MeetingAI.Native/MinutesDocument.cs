@@ -48,7 +48,7 @@ internal static class MinutesDocument
         return doc;
     }
     private static bool IsTableRow(string line)=>line.Length>2&&line.StartsWith('|')&&line.EndsWith('|');
-    private static string[] Cells(string line)=>line[1..^1].Split('|').Select(x=>x.Trim()).ToArray();
+    private static string[] Cells(string line)=>MeetingAI.Core.Services.OfficeExportService.ParseMarkdownCells(line);
     private static bool IsDivider(string line)=>IsTableRow(line)&&Cells(line).All(x=>Regex.IsMatch(x,@"^:?-{1,}:?$"));
     private static TableRow Row(string[] cells,bool header,Brush accent,Brush accentSoft)
     {

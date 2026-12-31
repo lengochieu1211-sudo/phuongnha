@@ -14,40 +14,72 @@ public static class OfficeExportService
     private static readonly XNamespace P = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static readonly XNamespace C = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-    public static (byte[] Bytes, string Mime, string Extension) Export(MeetingRecord m, string format)
+    public static (byte[] Bytes, string Mime, string Extension) Export(MeetingRecord m, string format, bool includeTranscript = true, bool includeNotes = true)
     {
-        if (format == "docx") return (Docx(m), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx");
+        if (format == "docx") return (Docx(m, includeTranscript, includeNotes), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx");
         if (format == "xlsx") return (Xlsx(m), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx");
         var (content, mime, ext) = ExportService.Export(m, format);
         var utf8 = new UTF8Encoding(true);
         return (utf8.GetPreamble().Concat(utf8.GetBytes(content)).ToArray(), mime, ext);
     }
 
-    public static List<string[]> ActionRows(MeetingRecord m)
+    // Shared with the native preview and Word writer. Preserve empty boundary cells
+    // and escaped literal pipes instead of shifting columns.
+    public static string[] ParseMarkdownCells(string line)
     {
-        // Only the exact task/owner/due-date table is exported. Never invent missing values.
-        var rows = new List<string[]>();
-        bool matched = false;
-        foreach (var raw in (m.SummaryMarkdown ?? "").Replace("\r", "").Split('\n'))
+        line=line.Trim();
+        if(!line.StartsWith('|')||!line.EndsWith('|')||line.Length<2)return Array.Empty<string>();
+        var cells=new List<string>();var cell=new StringBuilder();
+        for(int i=1;i<line.Length-1;i++)
         {
-            var line = raw.Trim();
-            if (!line.StartsWith('|') || !line.EndsWith('|')) { matched = false; continue; }
-            var cells = line.Trim('|').Split('|').Select(c => c.Trim()).ToArray();
-            if (cells.Length < 4) { matched = false; continue; }
-            if (cells.All(x => Regex.IsMatch(x, @"^[:\-\s]*$"))) continue;
-            var header = cells[1].ToLowerInvariant();
-            if ((header.Contains("đầu việc") || header.Contains("công việc") || header == "task") &&
-                (cells[2].Contains("phụ trách", StringComparison.OrdinalIgnoreCase) || cells[2].Equals("Assignee", StringComparison.OrdinalIgnoreCase)) &&
-                (cells[3].Contains("thời hạn", StringComparison.OrdinalIgnoreCase) || cells[3].Contains("deadline", StringComparison.OrdinalIgnoreCase)))
-            { matched = true; continue; }
-            if (!matched || !int.TryParse(cells[0], out _)) { matched = false; continue; }
-            if (string.IsNullOrWhiteSpace(cells[1])) continue;
-            rows.Add(new[] { cells[0], cells[1], cells[2], cells[3], cells.Length > 4 ? cells[4] : "", "Cần đối chiếu lời thoại" });
+            var c=line[i];
+            if(c=='\\'&&i+1<line.Length-1&&(line[i+1]=='|'||line[i+1]=='\\'))
+            {cell.Append(line[++i]);continue;}
+            if(c=='|'){cells.Add(cell.ToString().Trim());cell.Clear();continue;}
+            cell.Append(c);
         }
-        return rows;
+        cells.Add(cell.ToString().Trim());return cells.ToArray();
     }
+    private static bool IsDivider(string[] cells)=>cells.Length>0&&cells.All(c=>Regex.IsMatch(c,@"^:?-{1,}:?$"));
+    private static string Header(string cell)=>Regex.Replace(cell.Trim().Trim('*','_','`').ToLowerInvariant(),@"\s+"," ");
+    public sealed record ActionExportPreview(List<string[]> Rows,int SkippedRows);
+    public static ActionExportPreview PreviewActions(MeetingRecord m)
+    {
+        var rows=new List<string[]>();int skipped=0;
+        var lines=(m.SummaryMarkdown??"").Replace("\r","").Split('\n');
+        for(int i=0;i+1<lines.Length;i++)
+        {
+            var header=ParseMarkdownCells(lines[i]);var divider=ParseMarkdownCells(lines[i+1]);
+            if(header.Length<3||divider.Length!=header.Length||!IsDivider(divider))continue;
+            var normalized=header.Select(Header).ToArray();
+            int Column(params string[] aliases)
+            {
+                var found=normalized.Select((v,k)=>(v,k)).Where(x=>aliases.Contains(x.v)).Select(x=>x.k).ToArray();
+                return found.Length==1?found[0]:-1;
+            }
+            int task=Column("đầu việc","đầu việc cụ thể","công việc","công việc cần làm","nhiệm vụ","task","action","action item","action items");
+            int owner=Column("người phụ trách","phụ trách","người thực hiện","assignee","owner","responsible person");
+            int due=Column("thời hạn","hạn","hạn chót","ngày hoàn thành","deadline","due date","due");
+            int index=Column("stt","#","no","no.","số thứ tự");
+            int source=Column("mốc","mốc thời gian","mốc / ghi chú","dẫn chứng","nguồn","ghi chú","timestamp","evidence","reference","notes");
+            if(task<0||owner<0||due<0)continue;
+            i++;
+            for(;i+1<lines.Length;i++)
+            {
+                var cells=ParseMarkdownCells(lines[i+1]);
+                if(cells.Length==0||IsDivider(cells))break;
+                // A new header+divider must not be treated as an action.
+                if(i+2<lines.Length&&IsDivider(ParseMarkdownCells(lines[i+2])))break;
+                if(cells.Length!=header.Length||string.IsNullOrWhiteSpace(cells[task])){skipped++;continue;}
+                rows.Add(new[]{index>=0&&!string.IsNullOrWhiteSpace(cells[index])?cells[index]:(rows.Count+1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    cells[task],cells[owner],cells[due],source>=0?cells[source]:"","Cần đối chiếu lời thoại"});
+            }
+        }
+        return new(rows,skipped);
+    }
+    public static List<string[]> ActionRows(MeetingRecord m)=>PreviewActions(m).Rows;
 
-    private static byte[] Docx(MeetingRecord m)
+    private static byte[] Docx(MeetingRecord m,bool includeTranscript,bool includeNotes)
     {
         XElement Para(string text, bool bold = false, int size = 22, string? color = null)
         {
@@ -61,7 +93,7 @@ public static class OfficeExportService
         if (m.SummaryTemplateId == "construction") body.Add(Para("CÔNG TY CỔ PHẦN CÔNG NGHIỆP AN PHÚ", true, 22, "005AA8"));
         body.Add(Para("BIÊN BẢN CUỘC HỌP", true, 34, "08294D"), Para(m.Title,true,28),
             Para($"Ngày: {m.CreatedAt:dd/MM/yyyy HH:mm} • Thời lượng: {SttService.FormatTimestamp(m.DurationSeconds)}"),
-            Para("Dự thảo: cần kiểm tra lời thoại, số liệu, người phụ trách và thời hạn trước khi phát hành.", false, 20, "7A4F00"));
+            Para("Biên bản có hỗ trợ AI. Đối chiếu số liệu, người phụ trách và thời hạn trước khi phát hành.", false, 20, "7A4F00"));
         if (m.SummaryNeedsReview) body.Add(Para(m.SummaryProviderUsed=="Google Gemini Audio trực tiếp"?"DỰ THẢO: biên bản Gemini Audio trực tiếp cần nghe đối chiếu.":"CẢNH BÁO: lời thoại đã thay đổi; biên bản cần cập nhật.",true,22,"A30000"));
         XElement? table = null;
         foreach(var raw in (m.SummaryMarkdown ?? "").Replace("\r","").Split('\n'))
@@ -69,7 +101,7 @@ public static class OfficeExportService
             var line = raw.Trim();
             if (line.StartsWith('|') && line.EndsWith('|'))
             {
-                var cells = line.Trim('|').Split('|').Select(c => c.Trim()).ToArray();
+                var cells = ParseMarkdownCells(line);
                 if (cells.All(x => Regex.IsMatch(x, @"^[:\-\s]*$"))) continue;
                 bool header = table == null;
                 if (header)
@@ -89,8 +121,8 @@ public static class OfficeExportService
             if (line.StartsWith('#')) body.Add(Para(line.TrimStart('#',' '), true, 26, "005AA8"));
             else body.Add(Para(line.Replace("**", "")));
         }
-        if (!string.IsNullOrWhiteSpace(m.Notes)) { body.Add(Para("GHI CHÚ",true,26)); foreach(var line in m.Notes.Split('\n')) body.Add(Para(line)); }
-        if (!string.IsNullOrWhiteSpace(m.FullTranscript)) { body.Add(Para("PHỤ LỤC LỜI THOẠI", true, 26)); foreach(var line in m.FullTranscript.Split('\n')) body.Add(Para(line)); }
+        if (includeNotes && !string.IsNullOrWhiteSpace(m.Notes)) { body.Add(Para("GHI CHÚ",true,26)); foreach(var line in m.Notes.Split('\n')) body.Add(Para(line)); }
+        if (includeTranscript && !string.IsNullOrWhiteSpace(m.FullTranscript)) { body.Add(Para("PHỤ LỤC LỜI THOẠI", true, 26)); foreach(var line in m.FullTranscript.Split('\n')) body.Add(Para(line)); }
         body.Add(new XElement(W+"sectPr", new XElement(W+"pgSz",new XAttribute(W+"w",11906),new XAttribute(W+"h",16838)),
             new XElement(W+"pgMar",new XAttribute(W+"top",950),new XAttribute(W+"right",1134),new XAttribute(W+"bottom",950),new XAttribute(W+"left",1134))));
         return Package("word/document.xml","application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",

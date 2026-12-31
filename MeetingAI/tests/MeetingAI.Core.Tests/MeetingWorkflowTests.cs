@@ -40,6 +40,56 @@ public class MeetingWorkflowTests
     }
 
     [Fact]
+    public void ActionExportMapsVietnameseEnglishHeadersAndEscapedPipesWithoutShiftingCells()
+    {
+        var m=new MeetingRecord{SummaryMarkdown="""
+            | Đầu việc | Người phụ trách | Hạn | Dẫn chứng |
+            |---|---|---|---|
+            | Kiểm tra A \| B | Nam | 05/01 | 00:12 |
+            | Gửi báo cáo | | | |
+            | Sai | cột | dư | ở | đây |
+            | Owner | Due date | # | Task | Evidence |
+            |---|---|---|---|---|
+            | Alice | Friday | 7 | =2+2 | 01:05 |
+            | Vật tư | Số lượng | ĐVT |
+            |---|---|---|
+            | Thép | 5 | kg |
+            """};
+        var preview=OfficeExportService.PreviewActions(m);
+        Assert.Equal(1,preview.SkippedRows);
+        Assert.Equal(3,preview.Rows.Count);
+        Assert.Equal(new[]{"1","Kiểm tra A | B","Nam","05/01","00:12","Cần đối chiếu lời thoại"},preview.Rows[0]);
+        Assert.Equal(new[]{"2","Gửi báo cáo","","","","Cần đối chiếu lời thoại"},preview.Rows[1]);
+        Assert.Equal(new[]{"7","=2+2","Alice","Friday","01:05","Cần đối chiếu lời thoại"},preview.Rows[2]);
+        var xlsx=OfficeExportService.Export(m,"xlsx");
+        using var zip=new ZipArchive(new MemoryStream(xlsx.Bytes));
+        var sheet=XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+        XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        string? Cell(string name)=>sheet.Descendants(ns+"c").Single(x=>(string?)x.Attribute("r")==name).Descendants(ns+"t").Single().Value;
+        Assert.Equal("Kiểm tra A | B",Cell("B2"));Assert.Equal("Nam",Cell("C2"));Assert.Equal("05/01",Cell("D2"));
+        Assert.Equal("",Cell("C3"));Assert.Equal("",Cell("D3"));Assert.Equal("=2+2",Cell("B4"));Assert.Equal("Friday",Cell("D4"));
+        Assert.Empty(sheet.Descendants(ns+"f"));
+    }
+    [Fact]
+    public void DocxScopeOmitsPrivateNotesAndTranscriptExceptExplicitFullExport()
+    {
+        var m=new MeetingRecord{Title="Scope test", SummaryMarkdown="Kết luận ABC", Notes="PRIVATE_NOTE_FIXTURE", FullTranscript="TRANSCRIPT_FIXTURE"};
+        string Extract(bool transcript,bool notes)
+        {
+            var bytes=OfficeExportService.Export(m,"docx",transcript,notes).Bytes;
+            using var zip=new ZipArchive(new MemoryStream(bytes));
+            return XDocument.Load(zip.GetEntry("word/document.xml")!.Open()).Root!.Value;
+        }
+        var brief=Extract(false,false);
+        Assert.Contains("Kết luận ABC",brief);Assert.DoesNotContain("PRIVATE_NOTE_FIXTURE",brief);Assert.DoesNotContain("TRANSCRIPT_FIXTURE",brief);
+        var full=Extract(true,true);
+        Assert.Contains("PRIVATE_NOTE_FIXTURE",full);Assert.Contains("TRANSCRIPT_FIXTURE",full);
+        Assert.Equal("PRIVATE_NOTE_FIXTURE",m.Notes);Assert.Equal("TRANSCRIPT_FIXTURE",m.FullTranscript);
+        m.SummaryNeedsReview=true;
+        Assert.Contains("CẢNH BÁO",Extract(false,false));
+    }
+
+    [Fact]
     public void ActionExportDoesNotGuessOwnersOrExportUnrelatedTables()
     {
         var m = new MeetingRecord { SummaryMarkdown = "| STT | Vật tư | Số lượng | Mốc |\n|---|---|---|---|\n| 1 | Thép | 100 | 00:01 |" };

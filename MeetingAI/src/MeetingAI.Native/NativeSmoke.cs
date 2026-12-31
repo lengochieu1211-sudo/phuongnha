@@ -122,6 +122,7 @@ internal static class NativeSmoke
             Check(meeting.AudioFilePath!=input&&File.Exists(meeting.AudioFilePath),"Native import failed");checks.Add("Native audio import; owned copy");
             await window.SmokeRefresh(meeting.Id);
             Check(window.SmokeMeetingVisible,"Import should open meeting detail");
+            Check(window.SmokeExportMenu(),"Empty meeting export menu does not expose safe scope/empty actions");
             Check(await window.SmokeGeminiDirectMissingKey(),"Gemini direct visible button must block with no saved key, no network");checks.Add("Gemini nhanh native button blocks safely before consent when key missing");
             window.SmokeOpenStudio();
             await Capture(window,Path.Combine(dir,"02-native-recording.png"));
@@ -205,6 +206,8 @@ internal static class NativeSmoke
                 if(fmt is "docx" or "xlsx"){using var zip=System.IO.Compression.ZipFile.OpenRead(path);Check(zip.Entries.Count>2,"Invalid Office export");}
             }
             checks.Add("Native export-save Word, Excel, SRT, Markdown");
+            Check(window.SmokeExportMenu(),"Completed meeting native export menu scope/row counts incorrect");
+            checks.Add("Native Word/PDF scope choices and Excel row availability on empty/completed records");
             var text=await api.InvokeNativeAsync("POST","/api/meetings/create-text",new{title="Cuộc họp mẫu",transcript="Chúng ta thống nhất hoàn thành công việc vào thứ Sáu.\nAnh Nam gửi báo cáo ngày mai."});
             var tm=MainWindow.Read<MeetingRecord>(text.GetProperty("meeting"));
             await api.InvokeNativeAsync("PUT",$"/api/meetings/{tm.Id}",new{notes="Kiểm tra bản nháp",expectedFullTranscript=tm.FullTranscript});
