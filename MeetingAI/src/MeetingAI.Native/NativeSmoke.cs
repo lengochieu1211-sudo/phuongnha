@@ -64,7 +64,7 @@ internal static class NativeSmoke
             checks.Add("Separate recording room, explicit Record; no auto-record");
             Check(window.SmokeRestoredRecordingControls(),"Restored recording feature controls not wired");
             checks.Add("Original segmented mode, auto-process preference, audio-level display and import zone");
-            Check(window.SmokeOnboardingMissingKey(),"Missing key onboarding or explicit offline switch failed");checks.Add("Original missing-cloud-key banner and explicit Offline action");
+            Check(window.SmokeOnboardingMissingKey(),"Missing key onboarding or explicit offline switch failed");checks.Add("Original missing-cloud-key banner; Offline action switches both cloud STT and summary to local");
             Check(window.SmokeAudioCheckView(),"Audio source check phases missing");await Capture(window,Path.Combine(dir,"12-native-audio-check-synthetic.png"));window.SmokeResetAudioCheckView();
             checks.Add("Original two-step source check UI and always-visible top stop use synthetic signal status, no physical audio claim");
             window.SmokeLightTheme(true);await Capture(window,Path.Combine(dir,"13-native-light-theme.png"));window.SmokeLightTheme(false);

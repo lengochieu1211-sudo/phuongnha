@@ -189,7 +189,7 @@ public partial class MainWindow : Window
     private void UseOfflineNow(object sender,RoutedEventArgs e)
     {
         if(_busy||_recording.IsRecording||_command.HasNativeJobs)return;
-        _store.Update(s=>{s.ActiveLlmProvider=LlmProviderType.OfflineBuiltIn;});
+        _store.Update(s=>{s.ActiveLlmProvider=LlmProviderType.OfflineBuiltIn;s.ActiveSttProvider=SttProviderType.LocalWhisper;});
         LoadSettings();StatusText.Text="Đã chọn Nội bộ Offline. Kiểm tra model Whisper trước khi nhận diện.";
     }
     private void ScheduleLiveGains()
@@ -1106,12 +1106,13 @@ public partial class MainWindow : Window
     internal bool SmokeMeetingVisible=>MeetingView.IsVisible&&!StudioView.IsVisible;
     internal bool SmokeOnboardingMissingKey()
     {
-        var old=_store.GetSnapshot().ActiveLlmProvider;
-        _store.Update(s=>s.ActiveLlmProvider=LlmProviderType.Gemini);LoadSettings();UpdateControls();
+        var old=_store.GetSnapshot();
+        _store.Update(s=>{s.ActiveLlmProvider=LlmProviderType.Gemini;s.ActiveSttProvider=SttProviderType.GeminiAudio;});LoadSettings();UpdateControls();
         bool shown=OnboardingBanner.IsVisible&&UseOfflineButton.IsEnabled;
         UseOfflineButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        bool switched=_store.GetSnapshot().ActiveLlmProvider==LlmProviderType.OfflineBuiltIn&&!OnboardingBanner.IsVisible;
-        _store.Update(s=>s.ActiveLlmProvider=old);LoadSettings();UpdateControls();
+        var offline=_store.GetSnapshot();
+        bool switched=offline.ActiveLlmProvider==LlmProviderType.OfflineBuiltIn&&offline.ActiveSttProvider==SttProviderType.LocalWhisper&&!OnboardingBanner.IsVisible&&ProcessingPlan.Text.Contains("Âm thanh giữ trên máy")&&ProcessingPlan.Text.Contains("Text giữ trên máy");
+        _store.Update(s=>{s.ActiveLlmProvider=old.ActiveLlmProvider;s.ActiveSttProvider=old.ActiveSttProvider;});LoadSettings();UpdateControls();
         return shown&&switched;
     }
     private RecordingStatusSnapshot? _smokeRecordingBefore;
