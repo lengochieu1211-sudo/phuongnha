@@ -26,6 +26,8 @@ internal sealed class MainForm : Form
 
     private HardwareSnapshot _lastSnapshot = new();
     private int _activeTab;
+    private int _shownTab = -1;
+    private readonly HardwareSnapshot?[] _renderedSnapshots = new HardwareSnapshot?[10];
     private bool _allowClose;
     private bool _hotkeysRegistered;
 
@@ -132,7 +134,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = "SysPulse Monitor 1.3.6 TEST";
+        Text = "SysPulse Monitor 1.3.7 TEST";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -261,8 +263,14 @@ internal sealed class MainForm : Form
     public void OpenTab(int index)
     {
         if (index < 0 || index >= _pages.Length) return;
-        RestoreAndFocus();
-        SwitchTab(index);
+        // Do not redraw the old page before navigating from J.A.R.V.I.S./tray.
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        _lastSnapshot = _monitor.LatestSnapshot;
+        if (_shownTab == index) UpdateSnapshot(_lastSnapshot);
+        else SwitchTab(index);
+        BringToFront();
+        Activate();
     }
 
     public void TriggerToggleCsv() => ToggleCsvLogging();
@@ -325,6 +333,7 @@ internal sealed class MainForm : Form
             if (IsHandleCreated)
                 Win32Api.ApplyWindowBackdrop(Handle, dark: !ThemePalette.IsLightMode, liquidGlass: ThemePalette.IsLiquidGlass, transientOverlay: false);
 
+            Array.Clear(_renderedSnapshots);
             ThemePalette.RefreshControlTree(this, invalidate: false);
 
             ThemePalette.StyleNeutralButton(_btnLangSwitch, accentText: true);
@@ -348,6 +357,7 @@ internal sealed class MainForm : Form
             _settingsPanel.SyncThemeSelector();
             _diagnosticsPanel.ApplyThemeInPlace();
             _softwarePanel.ApplyThemeInPlace();
+            _lunarPanel.ApplyThemeInPlace();
             UpdateSnapshot(_lastSnapshot);
         }
         finally
@@ -359,6 +369,7 @@ internal sealed class MainForm : Form
 
     public void RefreshLanguage()
     {
+        Array.Clear(_renderedSnapshots);
         ApplyLocalizedText();
         _diagnosticsPanel.RebuildUi();
         _softwarePanel.RebuildUi();
@@ -772,7 +783,7 @@ internal sealed class MainForm : Form
             BackColor = ThemePalette.BgWindow,
             Tag = "window"
         };
-        ThemePalette.ApplyBackdropPaint(_contentHost);
+        ThemePalette.EnableDoubleBuffering(_contentHost);
 
         _pages[0] = BuildOverviewPage();
         _pages[1] = BuildCpuPage();
@@ -780,6 +791,7 @@ internal sealed class MainForm : Form
         _pages[3] = BuildGpuStoragePage();
         _pages[4] = BuildBatteryPage();
         _pages[5] = BuildSensorsPage();
+        // Paint the visible page once instead of stacking host and page backdrops.
         for (int i = 0; i < 6; i++)
             ThemePalette.ApplyBackdropPaint(_pages[i]);
         _diagnosticsPanel = new DiagnosticsPanel(_settings, () => _lastSnapshot);
@@ -825,28 +837,42 @@ internal sealed class MainForm : Form
 
     private void SwitchTab(int index)
     {
-        _activeTab = index;
-        var titles = GetTabTitles(_settings.IsVietnamese);
-        _lblHeaderTitle.Text = titles[index];
+        if ((uint)index >= (uint)_pages.Length || _shownTab == index) return;
+        int previous = _shownTab;
+        _activeTab = _shownTab = index;
+        _lblHeaderTitle.Text = GetTabTitles(_settings.IsVietnamese)[index];
 
-        for (int i = 0; i < _pages.Length; i++)
+        _contentHost.SuspendLayout();
+        try
         {
-            bool active = i == index;
-            _pages[i].Visible = active;
-            _navItems[i].IsActive = active;
-            _navItems[i].Invalidate();
+            if (previous >= 0)
+            {
+                _pages[previous].Visible = false;
+                _navItems[previous].IsActive = false;
+                _navItems[previous].Invalidate();
+            }
+            _pages[index].Visible = true;
+            _pages[index].BringToFront();
+            _navItems[index].IsActive = true;
+            _navItems[index].Invalidate();
+        }
+        finally { _contentHost.ResumeLayout(true); }
+
+        void RefreshSelected()
+        {
+            if (IsDisposed || _shownTab != index) return;
+            if (index == 8)
+                _lunarPanel.RefreshOnTabActivated();
+            else if (index == 7)
+                _ = _softwarePanel.EnsureWingetStatusAsync();
+            else if (index < 6 && !ReferenceEquals(_renderedSnapshots[index], _lastSnapshot))
+                UpdateSnapshot(_lastSnapshot);
         }
 
-        _pages[index].BringToFront();
-        _pages[index].PerformLayout();
-        _pages[index].Invalidate(true);
-
-        if (index == 8)
-            _lunarPanel.RefreshCalendarAndList();
-        else if (index == 7)
-            _ = _softwarePanel.EnsureWingetStatusAsync();
-        else
-            UpdateSnapshot(_lastSnapshot);
+        // Show the selected page before populating tables; rapid clicks discard
+        // obsolete deferred refreshes. A warm page with the same sample is reused.
+        if (IsHandleCreated) BeginInvoke((Action)RefreshSelected);
+        else RefreshSelected();
     }
 
     private Panel BuildOverviewPage()
@@ -868,6 +894,8 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill,
             ColumnCount = 3,
             RowCount = 2,
+            BackColor = ThemePalette.BgWindow,
+            Tag = "window",
             Margin = new Padding(0, 0, 0, 10)
         };
         for (int c = 0; c < 3; c++) cardsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
@@ -903,6 +931,8 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill,
             ColumnCount = 2,
             RowCount = 2,
+            BackColor = ThemePalette.BgWindow,
+            Tag = "window",
             Margin = new Padding(0, 0, 10, 0)
         };
         chartsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
@@ -939,7 +969,7 @@ internal sealed class MainForm : Form
     private Panel BuildCpuPage()
     {
         var page = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), BackColor = ThemePalette.BgWindow, Tag = "window" };
-        var split = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = ThemePalette.BgWindow, Tag = "window", RowCount = 2, ColumnCount = 1 };
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 46f));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 54f));
 
@@ -951,14 +981,31 @@ internal sealed class MainForm : Form
 
         split.Controls.Add(WrapSection("", _dgvCpuSpecs, out _secCpuSpec), 0, 0);
         split.Controls.Add(WrapSection("", _dgvCpuCores, out _secCpuCores), 0, 1);
+        var cpuHelp = CreateMiniButton("CPU / PawnIO");
+        cpuHelp.Dock = DockStyle.Top;
+        cpuHelp.Height = 30;
+        cpuHelp.Click += (_, _) =>
+        {
+            bool vi = _settings.IsVietnamese;
+            if (MessageBox.Show(this,
+                vi ? "Một số CPU cần driver PawnIO chính thức và quyền Admin. Không tắt bảo mật Windows. Mở trang PawnIO để xem hướng dẫn? Sau khi cài, khởi động lại SysPulse."
+                   : "Some CPUs require official PawnIO and Administrator access. Do not disable Windows security. Open the PawnIO documentation? Restart SysPulse after installation.",
+                "CPU / PawnIO", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/namazso/PawnIO") { UseShellExecute = true }); }
+                catch { }
+            }
+        };
         page.Controls.Add(split);
+        page.Controls.Add(cpuHelp);
         return page;
     }
 
     private Panel BuildBoardRamPage()
     {
         var page = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), BackColor = ThemePalette.BgWindow, Tag = "window" };
-        var split = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = ThemePalette.BgWindow, Tag = "window", RowCount = 2, ColumnCount = 1 };
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 52f));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 48f));
 
@@ -977,7 +1024,7 @@ internal sealed class MainForm : Form
     private Panel BuildGpuStoragePage()
     {
         var page = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), BackColor = ThemePalette.BgWindow, Tag = "window" };
-        var split = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = ThemePalette.BgWindow, Tag = "window", RowCount = 3, ColumnCount = 1 };
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 30f));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 40f));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 30f));
@@ -996,7 +1043,7 @@ internal sealed class MainForm : Form
     private Panel BuildBatteryPage()
     {
         var page = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), BackColor = ThemePalette.BgWindow, Tag = "window" };
-        var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = ThemePalette.BgWindow, Tag = "window", ColumnCount = 2, RowCount = 1 };
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 290));
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1060,13 +1107,14 @@ internal sealed class MainForm : Form
     public void UpdateSnapshot(HardwareSnapshot snap)
     {
         _lastSnapshot = snap;
+        if (_activeTab >= 0 && _activeTab < 6) _renderedSnapshots[_activeTab] = snap;
         bool vi = _settings.IsVietnamese;
         bool f = _settings.UseFahrenheit;
 
         UpdateHeaderLunarPill();
 
         _lblStatusAdmin.Text = snap.IsAdministrator
-            ? (vi ? "● Quyền Admin (Đầy đủ cảm biến)" : "● Administrator (Full Sensors)")
+            ? (vi ? "● Quyền Admin" : "● Administrator")
             : (vi ? "▲ Quyền User — Bấm để chạy Admin" : "▲ Standard User — Click for Admin");
         _lblStatusAdmin.ForeColor = snap.IsAdministrator ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
         _lblStatusAdmin.Cursor = snap.IsAdministrator ? Cursors.Default : Cursors.Hand;
@@ -1082,7 +1130,7 @@ internal sealed class MainForm : Form
                 "CPU",
                 FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f),
                 $"{(vi ? "Tải" : "Load")}: {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)} • {FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}",
-                snap.Cpu.Name,
+                snap.Cpu.PackageTempC.HasValue ? snap.Cpu.Name : CpuTemperatureHelp(snap, vi),
                 snap.Cpu.TotalLoadPercent,
                 ThemePalette.AccentCyan,
                 FormattingHelper.GetTemperatureColor(snap.Cpu.PackageTempC, _settings, ThemePalette.TextPrimary, light));
@@ -1188,7 +1236,9 @@ internal sealed class MainForm : Form
                 (vi ? "Số nhân / Số luồng" : "Cores / Threads", $"{snap.Cpu.PhysicalCores} Cores / {snap.Cpu.LogicalProcessors} Threads"),
                 (vi ? "Bộ nhớ đệm L2 / L3" : "Cache L2 / L3", $"L2: {snap.Cpu.L2Cache}  |  L3: {snap.Cpu.L3Cache}"),
                 (vi ? "Ảo hóa (VT-x / AMD-V)" : "Virtualization", snap.Cpu.VirtualizationEnabled ? (vi ? "Đã bật" : "Enabled") : (vi ? "Tắt / Không rõ" : "Disabled / Unknown")),
-                (vi ? "Nhiệt độ CPU Package" : "Package Temperature", FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)),
+                (vi ? "Nhiệt độ CPU" : "CPU Temperature", FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)),
+                (vi ? "Nguồn / trạng thái cảm biến" : "Sensor source / status", CpuTemperatureHelp(snap, vi)),
+                (vi ? "Vùng nhiệt ACPI (không phải CPU)" : "ACPI zone (not CPU)", FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)),
                 (vi ? "Xung nhịp hiện tại / Bus" : "Current Clock / Bus", $"{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}  (Bus: {(snap.Cpu.BusClockMhz.HasValue ? $"{snap.Cpu.BusClockMhz:0.#} MHz" : "--")})"),
                 (vi ? "Công suất tiêu thụ (Package)" : "Package Power", snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--"),
                 (vi ? "Điện áp lõi (Vcore)" : "Core Voltage", snap.Cpu.CoreVoltageV.HasValue ? $"{snap.Cpu.CoreVoltageV:0.000} V" : "--"),
@@ -1310,6 +1360,17 @@ internal sealed class MainForm : Form
         {
             PopulateSensorsGrid(snap);
         }
+    }
+
+    private static string CpuTemperatureHelp(HardwareSnapshot snap, bool vi)
+    {
+        if (snap.Cpu.PackageTempC.HasValue)
+            return string.IsNullOrWhiteSpace(snap.Cpu.TemperatureSource) ? (vi ? "Cảm biến CPU" : "CPU sensor") : snap.Cpu.TemperatureSource;
+        if (snap.Cpu.PawnIoInstalled == false)
+            return vi ? "Chưa thấy PawnIO; mở hướng dẫn CPU" : "PawnIO not detected; see CPU help";
+        if (!snap.IsAdministrator)
+            return vi ? "Chưa đọc được; thử chạy Admin" : "Unavailable; try Administrator";
+        return vi ? "Cảm biến CPU chưa trả dữ liệu" : "CPU sensor has no reading";
     }
 
     private void ToggleCsvLogging()
@@ -1474,8 +1535,16 @@ internal sealed class MainForm : Form
         else
         {
             dgv.Rows.Clear();
-            foreach (var r in list)
-                dgv.Rows.Add(r);
+            if (list.Count > 0)
+            {
+                var newRows = list.Select(values =>
+                {
+                    var row = new DataGridViewRow();
+                    row.CreateCells(dgv, values);
+                    return row;
+                }).ToArray();
+                dgv.Rows.AddRange(newRows);
+            }
             if (selectedIdx >= 0 && selectedIdx < dgv.Rows.Count)
                 dgv.Rows[selectedIdx].Selected = true;
             if (firstDisplay >= 0 && firstDisplay < dgv.Rows.Count)

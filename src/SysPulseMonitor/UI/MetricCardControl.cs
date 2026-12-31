@@ -37,7 +37,7 @@ internal sealed class MetricCardControl : Control
         if (Width < 4 || Height < 4) return;
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? ThemePalette.BgWindow);
+        g.Clear(ThemePalette.ResolveOpaqueSurface(Parent));
 
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         ThemePalette.DrawGlassCard(g, rect, ThemePalette.IsLiquidGlass ? 16 : 10, AccentColor);

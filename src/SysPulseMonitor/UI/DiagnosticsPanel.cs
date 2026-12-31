@@ -66,17 +66,21 @@ internal sealed class DiagnosticsPanel : Panel
             if (Visible)
             {
                 AdjustCardWidths();
-                Invalidate(true);
+                Invalidate();
             }
         };
         RebuildUi();
     }
+
+    private int _lastCardWidth = -1;
 
     private void AdjustCardWidths()
     {
         if (_flow == null || _flow.IsDisposed) return;
         int avail = ClientSize.Width > 0 ? ClientSize.Width : 900;
         int w = Math.Max(600, avail - SystemInformation.VerticalScrollBarWidth - 36);
+        if (w == _lastCardWidth) return;
+        _lastCardWidth = w;
         _flow.SuspendLayout();
         foreach (Control c in _flow.Controls)
         {
@@ -97,6 +101,7 @@ internal sealed class DiagnosticsPanel : Panel
         var oldControls = Controls.Cast<Control>().ToList();
         Controls.Clear();
         _flow = null;
+        _lastCardWidth = -1;
         foreach (var c in oldControls)
             c.Dispose();
 
@@ -878,6 +883,10 @@ internal sealed class DiagnosticsPanel : Panel
             _lblHealthSummary.ForeColor = ThemePalette.TextPrimary;
         if (_lastHealthReport != null && _dgvHealth != null && !_dgvHealth.IsDisposed)
             RenderHealthReport(_lastHealthReport);
+        for (int i = 0; i < Math.Min(_lastNetResults.Count, _dgvNet.Rows.Count); i++)
+            _dgvNet.Rows[i].Cells[3].Style.ForeColor = _lastNetResults[i].LossPercent == 0 ? ThemePalette.AccentEmerald : ThemePalette.AccentRose;
+        for (int i = 0; i < Math.Min(_lastErrors.Count, _dgvErrors.Rows.Count); i++)
+            _dgvErrors.Rows[i].Cells[1].Style.ForeColor = _lastErrors[i].Category.Contains("BSOD") ? ThemePalette.AccentRose : ThemePalette.AccentAmber;
     }
 
     private static Label MakeCaption(string text) => new()

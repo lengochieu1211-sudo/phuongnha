@@ -84,17 +84,21 @@ internal sealed class SettingsPanel : Panel
             {
                 AdjustCardWidths();
                 SyncJarvisLanguageSelector();
-                Invalidate(true);
+                Invalidate();
             }
         };
         RebuildUi();
     }
+
+    private int _lastCardWidth = -1;
 
     private void AdjustCardWidths()
     {
         if (_flow == null || _flow.IsDisposed) return;
         int avail = ClientSize.Width > 0 ? ClientSize.Width : 900;
         int w = Math.Max(560, avail - SystemInformation.VerticalScrollBarWidth - 36);
+        if (w == _lastCardWidth) return;
+        _lastCardWidth = w;
         _flow.SuspendLayout();
         foreach (Control c in _flow.Controls)
         {
@@ -116,6 +120,7 @@ internal sealed class SettingsPanel : Panel
         var oldControls = Controls.Cast<Control>().ToList();
         Controls.Clear();
         _flow = null;
+        _lastCardWidth = -1;
         _cmbTheme = null;
         _cmbJarvisLang = null;
         _lblJarvisVoiceStatus = null;

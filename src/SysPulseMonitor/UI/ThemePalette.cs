@@ -390,9 +390,17 @@ internal static class ThemePalette
             new object[] { true });
     }
 
-    private static Bitmap? _cachedBackdrop;
-    private static Size _cachedBackdropSize;
-    private static AppThemeMode _cachedBackdropMode = (AppThemeMode)(-1);
+    private static readonly Dictionary<(Size Size, AppThemeMode Mode), Bitmap> BackdropCache = new();
+    private static readonly Queue<(Size Size, AppThemeMode Mode)> BackdropOrder = new();
+    private const int MaxBackdropCache = 4;
+    internal static int BackdropBuildCount { get; private set; }
+
+    internal static Color ResolveOpaqueSurface(Control? control)
+    {
+        for (var current = control; current != null; current = current.Parent)
+            if (current.BackColor.A == 255) return current.BackColor;
+        return BgWindow;
+    }
     private static readonly Font FontNavRegular = new("Segoe UI", 9.2f, FontStyle.Regular);
     private static readonly Font FontNavBold = new("Segoe UI", 9.2f, FontStyle.Bold);
 
@@ -404,9 +412,16 @@ internal static class ThemePalette
         dgv.BackgroundColor = BgCard;
         dgv.GridColor = BorderSubtle;
 
+        dgv.EnableHeadersVisualStyles = false;
         var hdr = dgv.ColumnHeadersDefaultCellStyle;
         hdr.BackColor = BgSidebar;
         hdr.ForeColor = TextSecondary;
+        hdr.SelectionBackColor = BgSidebar;
+        hdr.SelectionForeColor = TextSecondary;
+        dgv.RowHeadersDefaultCellStyle.BackColor = BgSidebar;
+        dgv.RowHeadersDefaultCellStyle.ForeColor = TextSecondary;
+        dgv.RowHeadersDefaultCellStyle.SelectionBackColor = BgCardHover;
+        dgv.RowHeadersDefaultCellStyle.SelectionForeColor = TextPrimary;
 
         var cell = dgv.DefaultCellStyle;
         cell.BackColor = BgCard;
@@ -504,6 +519,9 @@ internal static class ThemePalette
                 else if (tag == "window") root.BackColor = BgWindow;
                 else if (tag == "user-bubble") root.BackColor = AccentPrimaryBg;
             }
+            else if (root is Panel && root.BackColor.A == 255)
+                root.BackColor = ResolveOpaqueSurface(root.Parent);
+            root.ForeColor = TextPrimary;
         }
         else if (root is Button btn)
         {
@@ -549,9 +567,11 @@ internal static class ThemePalette
                 btn.FlatAppearance.MouseDownBackColor = BgCardHover;
             }
         }
-        else if (root is Label lbl && lbl.Tag is string ltag)
+        else if (root is Label lbl)
         {
-            if (ltag == "accent") lbl.ForeColor = AccentCyan;
+            string? ltag = lbl.Tag as string;
+            if (ltag == "on-accent") lbl.ForeColor = Color.White;
+            else if (ltag == "accent") lbl.ForeColor = AccentCyan;
             else if (ltag == "primary") lbl.ForeColor = TextPrimary;
             else if (ltag == "secondary") lbl.ForeColor = TextSecondary;
             else if (ltag == "muted") lbl.ForeColor = TextMuted;
@@ -559,6 +579,7 @@ internal static class ThemePalette
             else if (ltag == "emerald") lbl.ForeColor = AccentEmerald;
             else if (ltag == "rose") lbl.ForeColor = AccentRose;
             else if (ltag == "badge-box") lbl.BackColor = BgButton;
+            else if (ltag == null) lbl.ForeColor = TextPrimary;
         }
 
         if (invalidate) root.Invalidate();
@@ -595,9 +616,12 @@ internal static class ThemePalette
         }
 
         var neededSize = new Size(bounds.Width, bounds.Height);
-        if (_cachedBackdrop == null || _cachedBackdropSize != neededSize || _cachedBackdropMode != CurrentMode)
+        var key = (neededSize, CurrentMode);
+        if (!BackdropCache.TryGetValue(key, out var cached))
         {
-            _cachedBackdrop?.Dispose();
+            while (BackdropCache.Count >= MaxBackdropCache && BackdropOrder.TryDequeue(out var evict))
+                if (BackdropCache.Remove(evict, out var old)) old.Dispose();
+            BackdropBuildCount++;
             var bmp = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var bg = Graphics.FromImage(bmp))
             {
@@ -623,12 +647,12 @@ internal static class ThemePalette
                     new RectangleF(bounds.Width * 0.18f, bounds.Height * 0.48f, bounds.Width * 0.68f, bounds.Height * 0.64f),
                     IsLiquidGlassLight ? Color.FromArgb(92, 165, 243, 252) : Color.FromArgb(50, 20, 184, 166));
             }
-            _cachedBackdrop = bmp;
-            _cachedBackdropSize = neededSize;
-            _cachedBackdropMode = CurrentMode;
+            cached = bmp;
+            BackdropCache[key] = cached;
+            BackdropOrder.Enqueue(key);
         }
 
-        g.DrawImageUnscaled(_cachedBackdrop, bounds.X, bounds.Y);
+        g.DrawImageUnscaled(cached, bounds.X, bounds.Y);
     }
 
     internal static Font GetNavFont(bool active) => active ? FontNavBold : FontNavRegular;
@@ -689,7 +713,7 @@ internal static class ThemePalette
         }
 
         // 3. Convex iOS 26 specular liquid reflection along top 36% of the surface
-        var oldClip = g.Clip;
+        using var oldClip = g.Clip;
         g.SetClip(path, CombineMode.Intersect);
         int sheenH = Math.Max(14, (int)(cardRect.Height * 0.36f));
         var sheenRect = new Rectangle(cardRect.X, cardRect.Y, cardRect.Width, sheenH);
@@ -742,7 +766,7 @@ internal static class ThemePalette
             g.FillPath(bg, path);
 
         // Specular top highlight
-        var oldClip = g.Clip;
+        using var oldClip = g.Clip;
         g.SetClip(path, CombineMode.Intersect);
         int sheenH = Math.Max(10, r.Height / 2);
         var sheenRect = new Rectangle(r.X, r.Y, r.Width, sheenH);
@@ -770,9 +794,7 @@ internal static class ThemePalette
         panel.Paint += (_, e) =>
         {
             if (panel.Width < 4 || panel.Height < 4) return;
-            Color parentBg = (panel.Parent != null && panel.Parent.BackColor.A == 255)
-                ? panel.Parent.BackColor
-                : BgWindow;
+            Color parentBg = ResolveOpaqueSurface(panel.Parent);
             e.Graphics.Clear(parentBg);
             DrawGlassCard(e.Graphics, new Rectangle(0, 0, panel.Width, panel.Height), radius);
         };

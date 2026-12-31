@@ -654,7 +654,8 @@ internal sealed class JarvisHudForm : Form
             AutoSize = true,
             MaximumSize = new Size(cardW - 60, 0),
             Font = new Font("Segoe UI", 9.0f, FontStyle.Bold),
-            ForeColor = Color.White
+            ForeColor = Color.White,
+            Tag = "on-accent"
         };
         bubble.Controls.Add(lbl);
         wrap.Controls.Add(bubble);

@@ -41,6 +41,7 @@ public sealed class HardwareMonitorService : IDisposable
     private List<StorageDriveInfo> _staticDrives = new();
     private bool _staticLoaded;
     private bool _isAdmin;
+    private bool? _pawnIoInstalled;
     private bool _disposed;
 
     // Rolling history (60 samples, guarded by _syncLock)
@@ -75,6 +76,8 @@ public sealed class HardwareMonitorService : IDisposable
         lock (_syncLock)
         {
             if (_disposed) return;
+            try { _pawnIoInstalled = LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled; }
+            catch { _pawnIoInstalled = null; }
             try
             {
                 _computer.Open();
@@ -82,6 +85,7 @@ public sealed class HardwareMonitorService : IDisposable
             catch
             {
                 // Continue gracefully with WMI/Win32 fallback if kernel driver is unavailable
+                Program.WriteStartupLog("Hardware monitor open failed; using available Windows metrics.");
             }
 
             if (!_staticLoaded)
@@ -136,16 +140,22 @@ public sealed class HardwareMonitorService : IDisposable
 
             foreach (IHardware hw in _computer.Hardware)
             {
-                ProcessHardwareNode(hw, snap, coreMap, lhmGpus, lhmDrives, lhmBattery,
-                    ref totalNetDown, ref totalNetUp, ref totalNetDownGb, ref totalNetUpGb, ref activeNic, ref maxNicRate);
+                try
+                {
+                    ProcessHardwareNode(hw, snap, coreMap, lhmGpus, lhmDrives, lhmBattery,
+                        ref totalNetDown, ref totalNetUp, ref totalNetDownGb, ref totalNetUpGb, ref activeNic, ref maxNicRate);
+                }
+                catch { /* a failing device must not discard other readings */ }
             }
 
             // Finalize CPU cores & zero-driver fallbacks
             snap.Cpu.Cores = coreMap.Values.OrderBy(c => c.Index).ToList();
-            if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.Cores.Any(c => c.TempC.HasValue))
-                snap.Cpu.PackageTempC = snap.Cpu.Cores.Where(c => c.TempC.HasValue).Max(c => c.TempC!.Value);
+            var temperature = CpuTemperatureSelector.Select(snap.AllSensors);
+            snap.Cpu.PackageTempC = temperature.Value;
+            snap.Cpu.TemperatureSource = temperature.Source;
+            snap.Cpu.PawnIoInstalled = _pawnIoInstalled;
             if (!snap.Cpu.PackageTempC.HasValue)
-                snap.Cpu.PackageTempC = ReadAcpiThermalFallback();
+                snap.Cpu.AcpiThermalZoneTempC = ReadAcpiThermalFallback();
 
             if (!snap.Cpu.CurrentClockMhz.HasValue && snap.Cpu.Cores.Any(c => c.ClockMhz.HasValue))
                 snap.Cpu.CurrentClockMhz = snap.Cpu.Cores.Where(c => c.ClockMhz.HasValue).Average(c => c.ClockMhz!.Value);
@@ -286,22 +296,12 @@ public sealed class HardwareMonitorService : IDisposable
 
                     if (s.SensorType == SensorType.Temperature)
                     {
-                        // Exclude Intel "Distance to TjMax" sensors (they report headroom, not temperature!)
-                        if (name.Contains("Distance", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("TjMax", StringComparison.OrdinalIgnoreCase))
+                        if (!CpuTemperatureSelector.IsValid(v)
+                            || name.Contains("Distance", StringComparison.OrdinalIgnoreCase)
+                            || name.Contains("TjMax", StringComparison.OrdinalIgnoreCase)
+                            || name.Contains("Limit", StringComparison.OrdinalIgnoreCase))
                             continue;
 
-                        if (name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Tctl/Tdie", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Tdie", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Core Average", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Core Max", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (!snap.Cpu.PackageTempC.HasValue ||
-                                name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                                name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
-                                snap.Cpu.PackageTempC = v;
-                        }
                         if (TryExtractCoreIndex(name, out int idx))
                         {
                             var cr = GetOrAddCore(coreMap, idx, name);
@@ -999,6 +999,7 @@ public sealed class HardwareMonitorService : IDisposable
         }
         catch
         {
+            _cachedAcpiTempC = null;
             // ACPI thermal zone unavailable on some desktops
         }
         return _cachedAcpiTempC;
@@ -1234,6 +1235,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine($"  Model:        {snap.Cpu.Name}");
         sb.AppendLine($"  Cores/Threads:{snap.Cpu.PhysicalCores}C / {snap.Cpu.LogicalProcessors}T | Socket: {snap.Cpu.Socket}");
         sb.AppendLine($"  Temp / Load:  {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, settings.UseFahrenheit)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
+        sb.AppendLine($"  CPU Temp Source: {snap.Cpu.TemperatureSource} | PawnIO installed: {snap.Cpu.PawnIoInstalled?.ToString() ?? "Unknown"} | ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, settings.UseFahrenheit)}");
         sb.AppendLine($"  Clock / Power:{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--")}");
         sb.AppendLine();
         sb.AppendLine("[MOTHERBOARD & OS]");
@@ -1446,9 +1448,11 @@ public sealed class HardwareMonitorService : IDisposable
         public void VisitComputer(IComputer computer) => computer.Traverse(this);
         public void VisitHardware(IHardware hardware)
         {
-            hardware.Update();
+            try { hardware.Update(); } catch { }
             foreach (IHardware sub in hardware.SubHardware)
-                sub.Accept(this);
+            {
+                try { sub.Accept(this); } catch { }
+            }
         }
         public void VisitSensor(ISensor sensor) { }
         public void VisitParameter(IParameter parameter) { }

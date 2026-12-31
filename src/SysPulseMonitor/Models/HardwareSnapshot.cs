@@ -39,6 +39,9 @@ public class CpuInfo
 
     // Live readings
     public float? PackageTempC { get; set; }
+    public string TemperatureSource { get; set; } = "";
+    public bool? PawnIoInstalled { get; set; }
+    public float? AcpiThermalZoneTempC { get; set; }
     public float? TotalLoadPercent { get; set; }
     public float? CurrentClockMhz { get; set; }
     public float? BusClockMhz { get; set; }

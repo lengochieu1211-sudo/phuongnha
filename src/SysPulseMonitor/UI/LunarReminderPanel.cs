@@ -592,8 +592,35 @@ internal sealed class LunarReminderPanel : Panel
         RefreshCalendarAndList();
     }
 
+    private DateTime _lastRefreshDay;
+    private string _lastReminderKey = "";
+    private string ReminderKey() => string.Join("|", _reminderService.Items.Select(r =>
+        $"{r.Id}:{r.Enabled}:{r.Title}:{r.FormatSchedule(_settings.IsVietnamese)}"));
+
+    public void RefreshOnTabActivated()
+    {
+        if (_lastRefreshDay != DateTime.Today || _lastReminderKey != ReminderKey())
+            RefreshCalendarAndList();
+    }
+
+    public void ApplyThemeInPlace()
+    {
+        foreach (DataGridViewRow row in _dgvReminders.Rows)
+        {
+            if (row.Tag is string id)
+            {
+                var reminder = _reminderService.Items.FirstOrDefault(x => x.Id == id);
+                if (reminder != null)
+                    row.Cells[0].Style.ForeColor = reminder.Enabled ? ThemePalette.AccentEmerald : ThemePalette.TextMuted;
+            }
+        }
+        _calendarGrid.Invalidate();
+    }
+
     public void RefreshCalendarAndList()
     {
+        _lastRefreshDay = DateTime.Today;
+        _lastReminderKey = ReminderKey();
         bool vi = _settings.IsVietnamese;
         _lblMonthYear.Text = vi
             ? $"Tháng {_viewMonth.Month} / {_viewMonth.Year}"
@@ -703,6 +730,8 @@ internal sealed class LunarReminderPanel : Panel
 internal sealed class CalendarGridControl : Control
 {
     private const int HeaderHeight = 24;
+    private DateTime _cachedMonthStart;
+    private readonly Dictionary<DateTime, LunarDate> _lunarCache = new();
     private readonly ReminderService _reminders;
     public DateTime ViewMonth { get; set; } = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     public DateTime SelectedDate { get; set; } = DateTime.Today;
@@ -765,6 +794,16 @@ internal sealed class CalendarGridControl : Control
         DateTime first = new(ViewMonth.Year, ViewMonth.Month, 1);
         int offset = ((int)first.DayOfWeek + 6) % 7;
         DateTime start = first.AddDays(-offset);
+        if (_cachedMonthStart != start)
+        {
+            _cachedMonthStart = start;
+            _lunarCache.Clear();
+            for (int i = 0; i < 42; i++)
+            {
+                var date = start.AddDays(i);
+                _lunarCache[date] = VietnameseLunarCalendar.FromSolar(date);
+            }
+        }
 
         for (int i = 0; i < 42; i++)
         {
@@ -796,7 +835,7 @@ internal sealed class CalendarGridControl : Control
                 }
             }
 
-            var lunar = VietnameseLunarCalendar.FromSolar(d);
+            var lunar = _lunarCache[d];
             Color solarCol = !inMonth
                 ? ThemePalette.TextMuted
                 : (c == 6 ? ThemePalette.AccentRose : ThemePalette.TextPrimary);

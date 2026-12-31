@@ -664,5 +664,20 @@ Assert(wingetUi.Contains("result.Success ? ThemePalette.AccentEmerald : ThemePal
     && wingetUi.Contains("catch (Exception ex)") && !wingetCore.Contains("--ignore-unavailable"),
     "Winget UI marks failure/partial results and does not silently skip unavailable apps");
 
+// CPU readings must come from actual CPU sensors; never mislabel thermal zones.
+SensorEntry CpuTemp(string name, float? v, string hardware = "Cpu") => new()
+    { HardwareType = hardware, SensorType = "Temperature", Name = name, Value = v };
+var selectedCpuTemp = CpuTemperatureSelector.Select(new[] { CpuTemp("CPU Package", 64), CpuTemp("Core Max", 68), CpuTemp("Distance to TjMax", 99), CpuTemp("CPU", 90, "Motherboard") });
+Assert(selectedCpuTemp.Value == 64 && selectedCpuTemp.Source == "CPU Package", "Real CPU package preferred over per-core, motherboard and headroom");
+var maxCpuCore = CpuTemperatureSelector.Select(new[] { CpuTemp("Core #1", 61), CpuTemp("P-Core #2", 71), CpuTemp("Core #3", 64) });
+Assert(maxCpuCore.Value == 71 && maxCpuCore.Source == "P-Core #2", "Core-only sensors return highest real core and source");
+Assert(CpuTemperatureSelector.Select(new[] { CpuTemp("CPU Package", null), CpuTemp("CPU Die", float.NaN), CpuTemp("CPU", 0), CpuTemp("CPU", 70, "Motherboard"), CpuTemp("Distance to TjMax", 44) }).Value == null,
+    "Missing/invalid CPU sensors stay unknown, not fabricated from board or distance");
+Assert(CpuTemperatureSelector.Select(new[] { CpuTemp("CPU (Tctl/Tdie)", 57) }).Value == 57, "AMD Tctl/Tdie recognized");
+Assert(mainFormSrc.Contains("ReferenceEquals(_renderedSnapshots[index], _lastSnapshot)")
+    && mainFormSrc.Contains("BeginInvoke((Action)RefreshSelected)")
+    && mainFormSrc.Contains("Rows.AddRange(newRows)"), "Tab switch reuses existing samples and defers grid updates");
+Assert(themeSrc.Contains("ResolveOpaqueSurface") && themeSrc.Contains("MaxBackdropCache"), "Opaque theme parent and bounded multiple-size backdrop cache");
+
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
