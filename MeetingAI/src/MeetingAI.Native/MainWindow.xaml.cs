@@ -355,7 +355,10 @@ public partial class MainWindow : Window
         Search.IsEnabled=!_busy&&!_closeInProgress&&!processing&&!capture;History.IsEnabled=available&&!capture;
         PipelineButton.IsEnabled=(hasAudio||hasMeeting&&string.IsNullOrWhiteSpace(_selected?.AudioFilePath)&&!string.IsNullOrWhiteSpace(TranscriptText.Text))&&!capture&&available;
         EmptyAiButton.IsEnabled=PipelineButton.IsEnabled;EmptyOfflineButton.IsEnabled=OfflineButton.IsEnabled;
-        JobActivity.Visibility=processing?Visibility.Visible:Visibility.Collapsed;
+        var progressMatch=processing?System.Text.RegularExpressions.Regex.Match(_job?.Message??"",@"(?:Nhận diện|đang tải âm thanh) (\d{1,3})%"):null;
+        int progressValue=0;
+        bool validProgress=progressMatch?.Success==true&&int.TryParse(progressMatch.Groups[1].Value,out progressValue)&&progressValue is >=0 and <=100;
+        JobActivity.Visibility=validProgress?Visibility.Visible:Visibility.Collapsed;JobActivity.Value=validProgress?progressValue:0;
         TranscribeButton.IsEnabled=hasAudio&&!capture&&available;
         GeminiDirectButton.IsEnabled=hasAudio&&!capture&&available;
         SpeechProvider.IsEnabled=LanguagePicker.IsEnabled=SummaryProvider.IsEnabled=TemplatePicker.IsEnabled=available&&!capture;
@@ -478,7 +481,11 @@ public partial class MainWindow : Window
             {ProcessingBlocked("Chưa có model Whisper Offline. Vào Cài đặt → STT & Whisper để tải/chọn model và Lưu.");return;}
         }
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/{action}",new{provider,model=offline?s.GetProviderConfig(provider).SelectedModel:(QuickModel.SelectedItem as string??s.GetProviderConfig(provider).SelectedModel),sttProvider=speech,sttLanguage=LanguagePicker.SelectedValue as string??"auto",templateId=TemplatePicker.SelectedValue as string});
-        _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
+        _job=Read<JobStatus>(r.GetProperty("job"));
+        ProcessingPlan.Text=action=="summarize"?$"Tóm tắt bằng {ProviderConfig.GetDisplayName(provider)} · Không chạy lại STT":
+            $"{actual} → {(action=="transcribe"?"Lời thoại":ProviderConfig.GetDisplayName(provider))} · {(sendsAudio?"Gửi audio đã xác nhận":"Âm thanh giữ trên máy")}"+(sendsText?" · Gửi text đã xác nhận":"");
+        ProcessingPlan.ToolTip=ProcessingPlan.Text;SttBadge.Text=action=="summarize"?"STT: Không chạy":actual==SttProviderType.LocalWhisper?"STT: Whisper Offline":"STT: "+actual;AiBadge.Text=action=="transcribe"?"AI: Không tóm tắt":"AI: "+ProviderConfig.GetDisplayName(provider);
+        JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
     }
     private async void GeminiDirect(object sender,RoutedEventArgs e)=>await Run(StartGeminiDirectAsync);
     private async Task StartGeminiDirectAsync()
@@ -492,7 +499,7 @@ public partial class MainWindow : Window
         var size=new FileInfo(_selected.AudioFilePath!).Length/1024d/1024d;
         if(MessageBox.Show(this,$"Gửi bản ghi {size:F1} MB tới Google Gemini ({cfg.SelectedModel}) để lập biên bản trực tiếp? Không chạy Whisper, không tạo bản gỡ băng đầy đủ; có thể tính phí API. File lớn được tải lên Files API và yêu cầu xóa sau xử lý; nếu xóa không thành công, Google có thể giữ file đến 48 giờ. Tiếp tục?","Xác nhận Gemini nhanh",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         var r=await Cmd("POST",$"/api/meetings/{_selected.Id}/gemini-direct",new{provider=LlmProviderType.Gemini,model=cfg.SelectedModel,audioConsent=true,templateId=TemplatePicker.SelectedValue as string});
-        ProcessingPlan.Text=$"Gemini nhanh · {cfg.SelectedModel} · Gửi audio đã xác nhận · Không chạy Whisper";ProcessingPlan.ToolTip=ProcessingPlan.Text;
+        ProcessingPlan.Text=$"Gemini nhanh · {cfg.SelectedModel} · Gửi audio đã xác nhận · Không chạy Whisper";ProcessingPlan.ToolTip=ProcessingPlan.Text;SttBadge.Text="STT: Không chạy Whisper";AiBadge.Text="AI: Google Gemini";
         _job=Read<JobStatus>(r.GetProperty("job"));JobState.Text=_job.Message;StatusText.Text=_job.Message;UpdateControls();
     }
     private async void Pipeline(object sender,RoutedEventArgs e)=>await Run(()=>StartJob("pipeline"));
@@ -742,6 +749,12 @@ public partial class MainWindow : Window
         while(_busy&&DateTime.UtcNow<deadline)await Task.Delay(50);
         if(_busy)throw new TimeoutException("Analysis button did not return.");
         return _job;
+    }
+    internal bool SmokeRunningRouteAndTheme()
+    {
+        History.ApplyTemplate();
+        var surface=History.Template.FindName("ListSurface",History) as Border;
+        return !History.IsEnabled&&surface?.Background is SolidColorBrush brush&&brush.Color==((SolidColorBrush)Resources["Sidebar"]).Color&&SttBadge.Text.Contains("Whisper")&&ProcessingPlan.Text.Contains("LocalWhisper");
     }
     internal async Task<bool> SmokeCancelRunningAnalysis()
     {

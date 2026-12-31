@@ -77,6 +77,7 @@ internal static class NativeSmoke
                 await window.SmokeRefresh(cancelledMeeting.Id);
                 var cancelJob=await window.SmokeClickPipeline()??throw new InvalidOperationException("Cancel fixture failed to start");
                 Check(cancelJob.State=="running","Cancel fixture was not running");
+                Check(window.SmokeRunningRouteAndTheme(),"Running status must reflect actual offline route and preserve dark history background");
                 await Capture(window,Path.Combine(dir,"07-native-running-cancel.png"));
                 Check(await window.SmokeCancelRunningAnalysis(),"Visible Stop analysis button failed to cancel");
                 Check(cancelledAudioHash==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cancelledMeeting.AudioFilePath!))),"Cancellation modified audio");
