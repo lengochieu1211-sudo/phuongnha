@@ -1,7 +1,7 @@
-name: MeetingAI Native Portable Windows TEST
+name: MeetingAI Native Portable Windows PROD 2.0.0
 on:
   push:
-    branches: [meetingai/native-portable-test-20261230]
+    branches: [meetingai/release-native-2.0.0]
     paths: ['MeetingAI/**', '.github/workflows/meetingai-native-test.yml']
 permissions:
   contents: read
@@ -79,7 +79,7 @@ jobs:
             Remove-Item Env:MEETINGAI_NATIVE_CAPTURE_DIR -ErrorAction SilentlyContinue
             if(Test-Path dist/native-capture/Data/logs/meetingai.log) { Copy-Item dist/native-capture/Data/logs/meetingai.log dist/evidence/native-capture.log }
           }
-      - name: Publish clean Portable shipping TEST
+      - name: Publish clean Portable shipping PROD 2.0.0
         run: |
           dotnet clean src/MeetingAI.Native/MeetingAI.Native.csproj -c Release -r win-x64
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
@@ -88,6 +88,9 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           if (Get-ChildItem dist/portable -Recurse -File | Where-Object { $_.Name -match 'WebView|msedge' }) { throw 'Unexpected browser dependency' }
           if((Get-Item dist/portable/MeetingAI.Native.exe).Length -lt 10000000){throw 'Unexpected EXE size'}
+          $identity=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path dist/portable/MeetingAI.Native.exe).Path)
+          if($identity.ProductVersion -notmatch '^2\.0\.0(?:\+|$)' -or $identity.ProductName -notmatch 'MeetingAI Native Portable PROD'){throw "Wrong production identity $($identity.ProductVersion) / $($identity.ProductName)"}
+          Write-Host "PROD identity: $($identity.ProductVersion) / $($identity.ProductName)"
       - name: Verify shipping WPF without web port
         timeout-minutes: 4
         run: |
@@ -118,11 +121,11 @@ jobs:
           $exeHash=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$exeHash  MeetingAI.Native.exe"|Set-Content dist/portable/SHA256SUMS.txt
           Copy-Item portable-readme.txt dist/portable/README.txt
-          Compress-Archive -Path dist/portable/MeetingAI.Native.exe,dist/portable/SHA256SUMS.txt,dist/portable/README.txt -DestinationPath dist/MeetingAI-Native-Portable-TEST.zip
-          (Get-FileHash dist/MeetingAI-Native-Portable-TEST.zip -Algorithm SHA256).Hash.ToLowerInvariant()+"  MeetingAI-Native-Portable-TEST.zip"|Set-Content dist/evidence/ZIP-SHA256.txt
+          Compress-Archive -Path dist/portable/MeetingAI.Native.exe,dist/portable/SHA256SUMS.txt,dist/portable/README.txt -DestinationPath dist/MeetingAI-Native-Portable-PROD-2.0.0.zip
+          (Get-FileHash dist/MeetingAI-Native-Portable-PROD-2.0.0.zip -Algorithm SHA256).Hash.ToLowerInvariant()+"  MeetingAI-Native-Portable-PROD-2.0.0.zip"|Set-Content dist/evidence/ZIP-SHA256.txt
       - name: Split Portable ZIP for verified backup
         run: |
-          $inputStream=[IO.File]::OpenRead((Resolve-Path dist/MeetingAI-Native-Portable-TEST.zip))
+          $inputStream=[IO.File]::OpenRead((Resolve-Path dist/MeetingAI-Native-Portable-PROD-2.0.0.zip))
           try{
             $buffer=[byte[]]::new(20MB);$i=0
             while(($read=$inputStream.Read($buffer,0,$buffer.Length))-gt 0){
@@ -142,8 +145,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: MeetingAI-Native-Portable
-          path: MeetingAI/dist/MeetingAI-Native-Portable-TEST.zip
+          name: MeetingAI-Native-Portable-PROD-2.0.0
+          path: MeetingAI/dist/MeetingAI-Native-Portable-PROD-2.0.0.zip
           retention-days: 14
       - uses: actions/upload-artifact@v4
         if: success()
