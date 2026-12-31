@@ -6,3 +6,8 @@ portable/
 *.user
 *.suo
 regression.log
+
+installer/payload-uninstall.nsh
+setup-parts/
+parts/
+portable/

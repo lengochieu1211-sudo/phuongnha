@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$ROOT_DIR/src/SysPulseMonitor/SysPulseMonitor.csproj"
-VERSION="1.4.6"
+VERSION="1.4.9"
 
 echo "==> Cleaning previous publish/dist outputs..."
 rm -rf "$ROOT_DIR/publish" "$ROOT_DIR/dist"
@@ -50,6 +50,7 @@ cp "$ROOT_DIR/publish/lite/SysPulseMonitor.TEST.exe" \
    "$ROOT_DIR/dist/SysPulseMonitor-Lite-${VERSION}-win-x64.exe"
 
 echo "==> 4/4 Building NSIS Windows Installer EXE..."
+python3 "$ROOT_DIR/scripts/gen-nsis-uninstall.py" "$ROOT_DIR/publish/installer-payload" "$ROOT_DIR/installer/payload-uninstall.nsh"
 (cd "$ROOT_DIR/installer" && makensis SysPulseMonitor.nsi)
 
 echo ""

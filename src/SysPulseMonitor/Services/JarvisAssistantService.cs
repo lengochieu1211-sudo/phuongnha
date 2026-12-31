@@ -465,7 +465,7 @@ public sealed class JarvisAssistantService
                 DirectAction: JarvisActionType.OpenWindowsSpeechSettings);
         }
 
-        if (ContainsAny(q, "tieng viet", "vietnamese", "noi tieng viet", "giong tieng viet", "pulse vi", "jarvis vi"))
+        if (IsExactCommand(q, "tieng viet", "vietnamese", "noi tieng viet", "giong tieng viet", "pulse vi", "jarvis vi", "doi sang tieng viet", "chuyen sang tieng viet", "switch to vietnamese"))
         {
             return new JarvisResponse(
                 "Đã chuyển ngôn ngữ trợ lý ảo Pulse sang Tiếng Việt! Bạn có thể bấm nút [VI] trên thanh tiêu đề để chuyển nhanh VI / EN hoặc cài gói giọng Microsoft An của Windows.",
@@ -480,7 +480,7 @@ public sealed class JarvisAssistantService
                 DirectAction: JarvisActionType.SetJarvisVietnamese);
         }
 
-        if (ContainsAny(q, "tieng anh", "english", "noi tieng anh", "giong tieng anh", "pulse en", "jarvis en"))
+        if (IsExactCommand(q, "tieng anh", "english", "noi tieng anh", "giong tieng anh", "pulse en", "jarvis en", "jarvis english", "pulse english", "doi sang tieng anh", "chuyen sang tieng anh", "switch to english"))
         {
             return new JarvisResponse(
                 "Switched Pulse virtual assistant language to English. Click the [EN] pill in the HUD header anytime to switch back to Tiếng Việt.",
@@ -494,7 +494,7 @@ public sealed class JarvisAssistantService
                 DirectAction: JarvisActionType.SetJarvisEnglish);
         }
 
-        if (ContainsAny(q, "doi ngon ngu", "switch language"))
+        if (IsExactCommand(q, "doi ngon ngu", "switch language"))
         {
             return new JarvisResponse(
                 vi ? "Đang chuyển đổi ngôn ngữ giao diện ứng dụng VI / EN."
@@ -518,19 +518,19 @@ public sealed class JarvisAssistantService
                 DirectAction: JarvisActionType.ToggleCsvLogging);
         }
 
-        if (ContainsAny(q, "chay admin", "quyen admin", "administrator", "elevate"))
+        if (IsExactCommand(q, "chay admin", "chay quyen admin", "chay voi quyen admin", "run as administrator", "elevate"))
         {
             return snap.IsAdministrator
                 ? new JarvisResponse(
-                    vi ? "SysPulse Monitor đã đang chạy với quyền Quản trị viên (Administrator) — tất cả cảm biến phần cứng đều đang hoạt động đầy đủ."
-                       : "SysPulse Monitor is already running with Administrator privileges — full hardware sensors are active.",
+                    vi ? "SysPulse đang chạy với quyền Quản trị viên. Cảm biến còn phụ thuộc driver và phần cứng."
+                       : "SysPulse is running as Administrator. Sensor availability still depends on hardware and drivers.",
                     "Ứng dụng đã có quyền Quản trị viên đầy đủ.",
                     "Already running with full administrator privileges, sir.",
                     JarvisSeverity.Nominal,
                     new List<JarvisQuickAction> { new(vi ? "🌡 Xem cảm biến" : "🌡 All Sensors", JarvisActionType.OpenTab, 5) })
                 : new JarvisResponse(
-                    vi ? "Đang khởi động lại SysPulse Monitor với quyền Quản trị viên để mở khóa 100% cảm biến nhiệt độ, điện áp và S.M.A.R.T."
-                       : "Restarting SysPulse Monitor as Administrator to unlock full Ring0 hardware sensors.",
+                    vi ? "Đang yêu cầu quyền Quản trị viên để đọc thêm cảm biến được phần cứng và driver hỗ trợ."
+                       : "Requesting Administrator access to supported sensors.",
                     "Đang xin quyền quản trị viên để mở khóa đầy đủ cảm biến.",
                     "Requesting administrator elevation for full sensor telemetry, sir.",
                     JarvisSeverity.Info,
@@ -1053,6 +1053,12 @@ public sealed class JarvisAssistantService
                 sb.Append(ch == 'đ' ? 'd' : ch);
         }
         return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    private static bool IsExactCommand(string query, params string[] commands)
+    {
+        string normalized = query.Trim().TrimEnd('.', '!', '?').Trim();
+        return commands.Any(command => string.Equals(normalized, command, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool ContainsAny(string haystack, params string[] needles)

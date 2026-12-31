@@ -572,6 +572,10 @@ var jLangEnOnViApp = new AppSettings { Language = "vi", JarvisVoiceLanguage = "e
 var jLangAutoEn = new AppSettings { Language = "en", JarvisVoiceLanguage = "auto" };
 var jLangAutoVi = new AppSettings { Language = "vi", JarvisVoiceLanguage = "auto" };
 var jRespViOnEn = jarvis.BuildStartupGreeting(coolSnap, jLangViOnEnApp);
+var jMixedQuery = jarvis.ProcessQuery("Kiểm tra nhiệt độ CPU, quạt tản nhiệt\r\nTiếng Việt có dấu: Ắ Ề Ỹ Đ", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
+Assert(jMixedQuery.DirectAction == JarvisActionType.None && jMixedQuery.Text.Contains("93"), "Vietnamese text in thermal question does not switch language");
+var jAdminQuestion = jarvis.ProcessQuery("CPU nhiệt độ không đọc, có cần quyền admin không?", coolSnap, jSettingsVi, Array.Empty<ReminderItem>());
+Assert(jAdminQuestion.DirectAction != JarvisActionType.ElevateAdmin, "Informational CPU question does not trigger elevation");
 var jCmdSwitchVi = jarvis.ProcessQuery("noi tieng viet", coolSnap, jLangEnOnViApp, Array.Empty<ReminderItem>());
 var jCmdSwitchEn = jarvis.ProcessQuery("jarvis english", coolSnap, jLangViOnEnApp, Array.Empty<ReminderItem>());
 var jCmdInstallVoice = jarvis.ProcessQuery("cai giong tieng viet", coolSnap, jLangViOnEnApp, Array.Empty<ReminderItem>());

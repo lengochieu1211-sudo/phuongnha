@@ -2,7 +2,7 @@
 !include "x64.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.6"
+!define APP_VERSION "1.4.9"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
@@ -20,7 +20,8 @@ SetCompressor /SOLID lzma
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchApp"
-!define MUI_FINISHPAGE_RUN_TEXT "Khởi chạy ${APP_NAME} ngay / Launch ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "Khởi chạy với quyền Admin để kiểm tra cảm biến / Launch as Admin"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
 
 ; Installer Pages
 !insertmacro MUI_PAGE_WELCOME
@@ -46,20 +47,38 @@ Function .onInit
   SetShellVarContext all
 FunctionEnd
 
+; Never force-close a running monitor: exit normally before setup to
+; preserve pending settings and logs.
+Function CheckRunning
+  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SysPulseMonitor_SingleInstance_v2") p .r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::CloseHandle(p r0)'
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Vui lòng thoát SysPulse Monitor trước khi cài đặt. / Exit SysPulse Monitor before installing."
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function un.CheckRunning
+  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SysPulseMonitor_SingleInstance_v2") p .r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::CloseHandle(p r0)'
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Vui lòng thoát SysPulse Monitor trước khi gỡ cài đặt. / Exit SysPulse Monitor before uninstalling."
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function LaunchApp
   SetOutPath "$INSTDIR"
-  ExecShell "" "$INSTDIR\${APP_EXE}" "" SW_SHOWNORMAL
+  ExecShell "runas" "$INSTDIR\${APP_EXE}" "" SW_SHOWNORMAL
 FunctionEnd
 
 Section "SysPulse Monitor (Core)" SecCore
   SectionIn RO
   SetShellVarContext all
 
-  ; Close any running instance cleanly before overwriting binaries
-  nsExec::ExecToStack 'taskkill /IM "${APP_EXE}" /F'
-  Pop $0
-  Pop $1
-  Sleep 600
+  Call CheckRunning
 
   SetOutPath "$INSTDIR"
   File /r "../publish/installer-payload/*.*"
@@ -94,17 +113,12 @@ Section "Tạo biểu tượng Desktop / Desktop Shortcut" SecDesktop
 SectionEnd
 
 Section /o "Khởi động cùng Windows / Start with Windows" SecStartup
-  nsExec::ExecToStack 'schtasks.exe /Create /TN "SysPulseMonitorTestAutoStart" /TR "\"$INSTDIR\${APP_EXE}\" --minimized" /SC ONLOGON /RL HIGHEST /F'
-  Pop $0
-  Pop $1
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SysPulseMonitorTEST" '"$INSTDIR\${APP_EXE}" --minimized'
 SectionEnd
 
 Section "Uninstall"
   SetRegView 64
-  nsExec::ExecToStack 'taskkill /IM "${APP_EXE}" /F'
-  Pop $0
-  Pop $1
-  Sleep 600
+  Call un.CheckRunning
 
   nsExec::ExecToStack 'schtasks.exe /Delete /TN "SysPulseMonitorTestAutoStart" /F'
   Pop $0
@@ -119,6 +133,9 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APP_NAME}"
 
-  RMDir /r "$INSTDIR"
+  ; Delete only files shipped in this installer; leave unrelated files and user data.
+  !include "payload-uninstall.nsh"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTALL_REG}"
 SectionEnd

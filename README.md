@@ -23,7 +23,9 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
   - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows qua Task Scheduler (quyền Admin không hiện hộp thoại UAC).
 
-## TEST 1.4.6
+## TEST 1.4.9
+- Pulse: Unicode multiline, IME composition guard, copy menu, aligned input/mic/send, exact language commands; responsive conversation and diagnostics.
+- Recursively enumerate nested hardware sensors, preserve owner; legitimate zero RPM distinct from unavailable. Physical CPU/fan depends on driver and hardware.
 - Taskbar reads shell accessibility bounds asynchronously, places metrics only in a verified gap, otherwise temporarily hides; no shell modification, no guessed icon area. Floating bar hides over the active main window.
 - Native grids refresh explicit row/cell/template colors across light/dark Glass, navigation radius 6.
 - Recheck sensor session when official PawnIO becomes available; no automatic driver installation or security bypass. GPU temperature labels and finite RPM checked.
@@ -33,13 +35,13 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
 - Optional local Vietnamese Piper/VAIS1000 voice pack: explicit one-time download; asset hashes verified, no text goes online. This does not bundle the voice model or engine. Windows voice remains available.
 
 
-Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPulseMonitor-TEST. Thoát bản đang chạy trước khi mở TEST (giữ mutex phần cứng chung). Chỉ xuất Portable qua CI, chưa phát hành cài đặt.
+Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPulseMonitor-TEST. Thoát bản đang chạy trước khi mở TEST (giữ mutex phần cứng chung). CI xuất Portable và bộ cài TEST, giữ dữ liệu riêng và không thay PROD. Bộ cài chạy quyền Admin, có mục khởi động cùng Windows tùy chọn mặc định tắt; giọng Việt cục bộ tải riêng.
 
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.6-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.6-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.9-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.9-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 

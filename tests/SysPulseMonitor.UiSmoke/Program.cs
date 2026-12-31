@@ -221,6 +221,14 @@ internal static class Program
                     Application.DoEvents();
                     var input=(TextBox)typeof(JarvisHudForm).GetField("_txtInput",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
                     var send=(Button)typeof(JarvisHudForm).GetField("_btnSend",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+                    var mic=(Button)typeof(JarvisHudForm).GetField("_btnMic",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+                    var inputBounds=input.RectangleToScreen(input.ClientRectangle);
+                    var micBounds=mic.RectangleToScreen(mic.ClientRectangle);
+                    var sendBounds=send.RectangleToScreen(send.ClientRectangle);
+                    if(Math.Abs(inputBounds.Top-micBounds.Top)>2 || Math.Abs(micBounds.Top-sendBounds.Top)>1 ||
+                        Math.Abs(inputBounds.Bottom-micBounds.Bottom)>2 || Math.Abs(micBounds.Bottom-sendBounds.Bottom)>1)
+                        throw new Exception($"Misaligned composer: {inputBounds} / {micBounds} / {sendBounds}");
+                    Console.WriteLine($"Composer input/mic/send alignment {mode} {width}: PASS");
                     const string vietnamese="Kiểm tra nhiệt độ CPU, quạt tản nhiệt\r\nTiếng Việt có dấu: Ắ Ề Ỹ Đ";
                     if(!input.Multiline || !input.ShortcutsEnabled) throw new Exception("Native multiline input disabled");
                     input.Focus();input.Clear();input.SelectedText=vietnamese;
@@ -230,6 +238,9 @@ internal static class Program
                         throw new Exception("Vietnamese Send did not retain exact accented text");
                     var sent=Descendants(chat).OfType<Label>().LastOrDefault(l=>l.Text==vietnamese);
                     if(sent?.ContextMenuStrip?.Items.Count!=1) throw new Exception("Chat copy action missing");
+                    var reply=Descendants(chat.Controls[chat.Controls.Count-1]).OfType<Label>().Select(l=>l.Text).ToArray();
+                    if(!reply.Any(x=>x.Contains("58") || x.Contains("nhiệt",StringComparison.OrdinalIgnoreCase)) || reply.Any(x=>x.Contains("Đã chuyển ngôn ngữ")))
+                        throw new Exception("Vietnamese query incorrectly routed to a language command");
                     Console.WriteLine($"Vietnamese Unicode multiline native input + Send + copy menu {mode} width {width}: PASS");
                     if (chat.Controls.Count < 2) throw new Exception("Pulse no actual chat responses");
                     foreach(Control card in chat.Controls)

@@ -254,7 +254,7 @@ internal sealed class JarvisHudForm : Form
         _bottomArea = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 156,
+            Height = 140,
             BackColor = ThemePalette.BgSidebar,
             Tag = "sidebar",
             Padding = new Padding(12, 6, 12, 10)
@@ -284,7 +284,7 @@ internal sealed class JarvisHudForm : Form
             TextAlign = ContentAlignment.MiddleLeft
         };
 
-        var inputRow = new Panel { Dock = DockStyle.Bottom, Height = 58, BackColor = Color.Transparent };
+        var inputRow = new Panel { Dock = DockStyle.Bottom, Height = 42, BackColor = Color.Transparent };
         _txtInput = new ChatInputBox
         {
             Dock = DockStyle.Fill,
@@ -306,13 +306,13 @@ internal sealed class JarvisHudForm : Form
             Width = 136,
             WrapContents = false,
             BackColor = Color.Transparent,
-            Padding = new Padding(6, 12, 0, 0)
+            Padding = new Padding(6, 0, 0, 0)
         };
         _btnMic = new Button
         {
             Text = "🎙",
             Width = 42,
-            Height = 30,
+            Height = 42,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
             Cursor = Cursors.Hand,
             Margin = new Padding(0, 0, 6, 0)
@@ -324,7 +324,8 @@ internal sealed class JarvisHudForm : Form
         {
             Text = "Gửi",
             Width = 78,
-            Height = 30,
+            Height = 42,
+            Margin = Padding.Empty,
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
             Cursor = Cursors.Hand
         };
