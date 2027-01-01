@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using SysPulseMonitor.Models;
+using SysPulseMonitor.Native;
 using SysPulseMonitor.Services;
 
 namespace SysPulseMonitor.UI;
@@ -15,7 +16,8 @@ internal sealed class SystemToolsForm : Form
     private readonly NumericUpDown _minutes=new(){Minimum=1,Maximum=1440,Value=30,Width=85};
     private bool _powerRequestInProgress, _processActionInProgress;
     private readonly CheckBox _atTime=new(){AutoSize=true};
-    private readonly DateTimePicker _time=new(){Format=DateTimePickerFormat.Time,ShowUpDown=true,Width=110,Enabled=false};
+    private readonly NumericUpDown _hour=new(){Minimum=0,Maximum=23,Width=58,Enabled=false};
+    private readonly NumericUpDown _minute=new(){Minimum=0,Maximum=59,Width=58,Enabled=false};
     private readonly ComboBox _action=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=160};
     private readonly Label _status=new(){AutoSize=false,Height=52,Dock=DockStyle.Top};
     private readonly Button _start=new(),_cancel=new();
@@ -30,14 +32,28 @@ internal sealed class SystemToolsForm : Form
         Text=Vi?"Nguồn điện và kiểm tra máy":"Power and PC review";Icon=ThemePalette.LoadAppIcon();
         StartPosition=FormStartPosition.CenterScreen;Size=new Size(690,480);MinimumSize=new Size(560,410);
         BackColor=ThemePalette.BgWindow;ForeColor=ThemePalette.TextPrimary;Font=new Font("Segoe UI",9.5f);
+        Tag="window";
+        _tabs.DrawMode=TabDrawMode.OwnerDrawFixed;_tabs.ItemSize=new Size(170,32);_tabs.SizeMode=TabSizeMode.Fixed;
+        _tabs.DrawItem+=(_,args)=>
+        {
+            bool selected=args.Index==_tabs.SelectedIndex;
+            using var fill=new SolidBrush(selected?ThemePalette.BgCardHover:ThemePalette.BgSidebar);
+            args.Graphics.FillRectangle(fill,args.Bounds);
+            TextRenderer.DrawText(args.Graphics,_tabs.TabPages[args.Index].Text,Font,args.Bounds,
+                selected?ThemePalette.AccentCyan:ThemePalette.TextPrimary,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+            if(selected){using var pen=new Pen(ThemePalette.AccentCyan,2);args.Graphics.DrawLine(pen,args.Bounds.Left+5,args.Bounds.Bottom-2,args.Bounds.Right-5,args.Bounds.Bottom-2);}
+        };
         Controls.Add(_tabs);
         BuildPower();BuildProcesses();BuildAdvice();
+        RoundedChrome.AttachTree(this);ApplyThemeColors();
         _timer.Tick+=(_,_)=>TickPlan();_timer.Start();
         FormClosing+=(_,e)=> { if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();} };
         Disposed+=(_,_)=>{_plan.Cancel();_timer.Stop();_timer.Dispose();};
         UpdatePlanText();
     }
 
+    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);Win32Api.ApplyTitleBarTheme(Handle,!ThemePalette.IsLightMode,true);}
+    internal void ApplyThemeColors(){ThemePalette.RefreshControlTree(this,true);_tabs.Invalidate();if(IsHandleCreated)Win32Api.ApplyTitleBarTheme(Handle,!ThemePalette.IsLightMode,true);}
     internal void OpenTools(int tab,int minutes=0)
     {
         if(!_plan.Action.HasValue && minutes is >=1 and <=1440) _minutes.Value=minutes;
@@ -55,10 +71,10 @@ internal sealed class SystemToolsForm : Form
     }
     private TabPage Page(string title)
     {
-        var page=new TabPage(title){BackColor=ThemePalette.BgCard,ForeColor=ThemePalette.TextPrimary,Padding=new Padding(12)};
+        var page=new TabPage(title){BackColor=ThemePalette.BgCard,ForeColor=ThemePalette.TextPrimary,Padding=new Padding(12),Tag="card"};
         _tabs.TabPages.Add(page);return page;
     }
-    private FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=ThemePalette.BgCard,Padding=new Padding(0,4,0,4)};
+    private FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=ThemePalette.BgCard,Tag="card",Padding=new Padding(0,4,0,4)};
     private void BuildPower()
     {
         var page=Page(Vi?"Nguồn điện · Hẹn giờ":"Power · Timer");
@@ -67,16 +83,18 @@ internal sealed class SystemToolsForm : Form
         var timing=Flow();timing.Controls.Add(_action);timing.Controls.Add(new Label{Text=Vi?"Sau":"After",AutoSize=true,Margin=new Padding(0,8,3,0)});timing.Controls.Add(_minutes);
         timing.Controls.Add(new Label{Text=Vi?"phút":"minutes",AutoSize=true,Margin=new Padding(0,8,8,0)});
         _atTime.Text=Vi?"Theo giờ":"At time";_atTime.CheckedChanged+=(_,_)=>UpdatePlanText();
-        _time.Value=DateTime.Now.AddHours(1);timing.Controls.Add(_atTime);timing.Controls.Add(_time);
+        var suggested=DateTime.Now.AddHours(1);_hour.Value=suggested.Hour;_minute.Value=suggested.Minute;
+        timing.Controls.Add(_atTime);timing.Controls.Add(_hour);timing.Controls.Add(new Label{Text=":",AutoSize=true,Margin=new Padding(0,6,0,0)});timing.Controls.Add(_minute);
+        var scheduleActions=Flow();
         _start.Text=Vi?"Đặt hẹn giờ":"Schedule";_start.AutoSize=true;_start.Height=30;ThemePalette.StylePrimaryButton(_start);_start.Click+=(_,_)=>Schedule();
-        _cancel.Text=Vi?"Hủy hẹn giờ":"Cancel timer";_cancel.AutoSize=true;_cancel.Height=30;ThemePalette.StyleNeutralButton(_cancel);_cancel.Click+=(_,_)=>{_plan.Cancel();UpdatePlanText();};
-        timing.Controls.AddRange(new Control[]{_start,_cancel});
+        _cancel.Text=Vi?"Hủy lịch":"Cancel timer";_cancel.AutoSize=true;_cancel.Height=30;ThemePalette.StyleNeutralButton(_cancel);_cancel.Click+=(_,_)=>{_plan.Cancel();UpdatePlanText();};
+        scheduleActions.Controls.AddRange(new Control[]{_start,_cancel});
         var immediate=Flow();
         immediate.Controls.Add(Btn(Vi?"Tắt máy ngay":"Shut down now",()=>ConfirmImmediate(LocalPowerAction.Shutdown)));
         immediate.Controls.Add(Btn(Vi?"Khởi động lại ngay":"Restart now",()=>ConfirmImmediate(LocalPowerAction.Restart)));
         immediate.Controls.Add(Btn(Vi?"Ngủ":"Sleep",()=>ConfirmImmediate(LocalPowerAction.Sleep)));
         immediate.Controls.Add(Btn(Vi?"Khóa màn hình":"Lock",()=>ConfirmImmediate(LocalPowerAction.Lock)));
-        page.Controls.Add(immediate);page.Controls.Add(_status);page.Controls.Add(timing);page.Controls.Add(intro);
+        page.Controls.Add(immediate);page.Controls.Add(_status);page.Controls.Add(scheduleActions);page.Controls.Add(timing);page.Controls.Add(intro);
         page.Controls.Add(new Label{Text=Vi?"Không thể tự bật nguồn máy đã tắt hẳn; cần hỗ trợ đánh thức từ phần cứng/thiết bị khác.":"A powered-off PC cannot start itself through this app; supported hardware/external wake is required.",Dock=DockStyle.Bottom,Height=46});
     }
 
@@ -92,7 +110,7 @@ internal sealed class SystemToolsForm : Form
         int mins=(int)_minutes.Value;
         if(_atTime.Checked)
         {
-            var local=DateTime.Today.AddHours(_time.Value.Hour).AddMinutes(_time.Value.Minute);
+            var local=DateTime.Today.AddHours((int)_hour.Value).AddMinutes((int)_minute.Value);
             if(local<=DateTime.Now.AddMinutes(1))local=local.AddDays(1);
             if(TimeZoneInfo.Local.IsInvalidTime(local)||TimeZoneInfo.Local.IsAmbiguousTime(local)){MessageBox.Show(this,Vi?"Giờ địa phương không xác định; dùng hẹn sau số phút.":"Ambiguous local time; use minutes.");return;}
             var due=new DateTimeOffset(local);
@@ -109,7 +127,7 @@ internal sealed class SystemToolsForm : Form
     private void UpdatePlanText()
     {
         bool active=_plan.Action.HasValue&&_plan.DueUtc.HasValue;
-        _start.Enabled=!active&&!_powerRequestInProgress;_cancel.Enabled=active;_minutes.Enabled=!active&&!_atTime.Checked;_action.Enabled=!active;_atTime.Enabled=!active;_time.Enabled=!active&&_atTime.Checked;
+        _start.Enabled=!active&&!_powerRequestInProgress;_cancel.Enabled=active;_minutes.Enabled=!active&&!_atTime.Checked;_action.Enabled=!active;_atTime.Enabled=!active;_hour.Enabled=_minute.Enabled=!active&&_atTime.Checked;
         _status.Text=active?$"{ActionLabel(_plan.Action!.Value)} • {_plan.DueUtc!.Value.ToLocalTime():HH:mm dd/MM} • {TimeSpan.FromSeconds(Math.Max(0,(_plan.DueUtc.Value-DateTimeOffset.UtcNow).TotalSeconds)):hh\\:mm\\:ss}"
             :Vi?"Không có lịch đang chạy.":"No active timer.";
     }
@@ -155,11 +173,11 @@ internal sealed class SystemToolsForm : Form
         var actions=Flow();actions.Controls.Add(Btn(Vi?"Làm mới":"Refresh",RefreshProcesses,true));
         actions.Controls.Add(Btn(Vi?"Task Manager":"Task Manager",()=>OpenWindowsTool(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"))));
         actions.Controls.Add(Btn(Vi?"Ứng dụng khởi động":"Startup apps",()=>OpenWindowsTool("ms-settings:startupapps")));
-        actions.Controls.Add(Btn(Vi?"Yêu cầu đóng ứng dụng":"Request app close",()=>CloseSelected(false)));
-        actions.Controls.Add(Btn(Vi?"Buộc dừng ứng dụng treo":"Force close hung app",()=>CloseSelected(true)));
+        var closeActions=Flow();closeActions.Controls.Add(Btn(Vi?"Yêu cầu đóng ứng dụng":"Request app close",()=>CloseSelected(false)));
+        closeActions.Controls.Add(Btn(Vi?"Buộc dừng ứng dụng treo":"Force close hung app",()=>CloseSelected(true)));
         foreach(string col in (Vi?new[]{"Ứng dụng / PID","CPU","RAM","Loại"}:new[]{"App / PID","CPU","RAM","Type"})) _processGrid.Columns.Add(col,col);
         ThemePalette.StyleDataGridView(_processGrid);
-        page.Controls.Add(_processGrid);page.Controls.Add(actions);
+        page.Controls.Add(_processGrid);page.Controls.Add(closeActions);page.Controls.Add(actions);
         page.Controls.Add(new Label{Text=Vi?"Không tự dừng tiến trình hệ thống. Yêu cầu đóng chỉ dùng với cửa sổ ứng dụng đã xác minh. Tác vụ nền hoặc treo cứng: xem Task Manager.":"No automatic system-process termination. Close request only for a verified app window. Use Task Manager for background or unresponsive processes.",Height=57,Dock=DockStyle.Bottom});
     }
     private void RefreshProcesses()

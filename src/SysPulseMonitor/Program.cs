@@ -666,6 +666,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _taskbarForm.ApplyThemeOnly();
         _jarvisOrb.ApplyThemeOnly();
         _jarvisHud.ApplyThemeOnly();
+        _systemTools?.ApplyThemeColors();
     }
 
     private void OnSettingsChanged()

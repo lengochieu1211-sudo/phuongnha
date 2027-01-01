@@ -9,7 +9,7 @@ public static class WorkloadAdviceService
     {
         var b=new StringBuilder();
         string model=string.Join(" ",new[]{snap.Motherboard.SystemManufacturer,snap.Motherboard.SystemModel}.Where(s=>!string.IsNullOrWhiteSpace(s))).Trim();
-        b.AppendLine((vi?"Máy: ":"PC: ")+(model.Length>0?model:snap.Motherboard.Manufacturer+" "+snap.Motherboard.Product));
+        b.AppendLine((vi?"Máy: ":"PC: ")+(model.Length>0?model:(!string.IsNullOrWhiteSpace(snap.Motherboard.Manufacturer+" "+snap.Motherboard.Product)?(snap.Motherboard.Manufacturer+" "+snap.Motherboard.Product).Trim():(vi?"Chưa xác minh":"Unverified"))));
         b.AppendLine("CPU: "+snap.Cpu.Name);
         var generation=System.Text.RegularExpressions.Regex.Match(snap.Cpu.Name,@"\b(\d{1,2})(?:st|nd|rd|th)\s+Gen\s+Intel",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         b.AppendLine(generation.Success?(vi?$"Đời CPU: Intel Gen {generation.Groups[1].Value} (theo tên CPU).":$"CPU generation: Intel Gen {generation.Groups[1].Value} (from CPU name)."):(vi?"Đời/ năm phát hành CPU chưa xác minh từ danh mục hãng.":"CPU generation/release year not verified from vendor catalog."));
@@ -23,7 +23,7 @@ public static class WorkloadAdviceService
         foreach(var g in snap.Gpus) b.AppendLine($"GPU: {g.Name} — {(g.VramTotalMb.HasValue?$"{g.VramTotalMb/1024f:0.#} GB VRAM":"VRAM —")}");
         foreach(var d in snap.Drives) b.AppendLine($"{d.Name} [{d.MediaType}] — {(vi?"tuổi thọ ước tính":"estimated life")}: {FormattingHelper.FormatPercent(d.RemainingLifePercent)}, {d.HealthStatus}");
         if(snap.Battery.Present) b.AppendLine((vi?"Pin, hao mòn: ":"Battery wear: ")+FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent));
-        b.AppendLine((vi?"Windows hiện tại: ":"Current Windows: ")+snap.Motherboard.OsName+" "+snap.Motherboard.OsVersion);
+        b.AppendLine((vi?"Windows hiện tại: ":"Current Windows: ")+(string.IsNullOrWhiteSpace(snap.Motherboard.OsName+" "+snap.Motherboard.OsVersion)?(vi?"Chưa xác minh":"Unverified"):snap.Motherboard.OsName+" "+snap.Motherboard.OsVersion));
         if(snap.Memory.TotalGb>0&&snap.Memory.TotalGb<4)
             b.AppendLine(vi?"RAM dưới 4 GB: chưa đáp ứng mức tối thiểu Windows 11.":"RAM below 4 GB: Windows 11 minimum not met.");
         if(snap.Cpu.PhysicalCores>0&&snap.Cpu.PhysicalCores<2)

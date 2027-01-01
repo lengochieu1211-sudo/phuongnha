@@ -52,14 +52,16 @@ internal static class Program
         for (int i = 0; i < 500; i++) snap.AllSensors.Add(new SensorEntry { HardwareName = "Synthetic", Name = "Sensor " + i,
             HardwareType = "Cpu", SensorType = "Temperature", Unit = "°C", Value = 58, Min = 45, Max = 64 });
         form.UpdateSnapshot(snap);
+        snap.TopProcesses.Add(new TopProcessInfo{Name="UI fixture CAD",Pid=4200,CpuPercent=35.4f,MemoryMb=1800,HasWindow=true});
+        snap.TopMemoryProcesses.Add(new TopProcessInfo{Name="UI fixture browser",Pid=4201,CpuPercent=2.1f,MemoryMb=2200,HasWindow=true});
         using(var tools=new SystemToolsForm(settings,()=>snap,(_,_,_)=>{}))
         {
-            tools.OpenTools(0,30);Application.DoEvents();
+            tools.OpenTools(0,30);Application.DoEvents();CheckRoundedControls(tools);
             if(!tools.Visible||!Descendants(tools).OfType<Button>().Any(b=>b.Text.Contains("Đặt hẹn giờ")))throw new Exception("Power timer unavailable");
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-power-timer.png"));}
-            tools.OpenTools(1);Application.DoEvents();
+            tools.OpenTools(1);Application.DoEvents();CheckRoundedControls(tools);
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-process-review.png"));}
-            tools.OpenTools(2);Application.DoEvents();
+            tools.OpenTools(2);Application.DoEvents();CheckRoundedControls(tools);
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-workload-advice.png"));}
             tools.Hide();
         }
