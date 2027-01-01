@@ -41,7 +41,15 @@ public class ConnectInstrumentedTest {
         TransferProtocol.Cancel rCancel=new TransferProtocol.Cancel(),sCancel=new TransferProtocol.Cancel();
         try(TransferProtocol.Receiver receiver=new TransferProtocol.Receiver(InetAddress.getByName("127.0.0.1"),true)){
             Future<Boolean> received=pool.submit(()->receiver.receive(cache(),(name,size)->name.equals("fixture.bin")&&size==FIXTURE.length,(verified,name)->assertArrayEquals(FIXTURE,Files.readAllBytes(verified.toPath())),(n,s)->{},rCancel));
-            TransferProtocol.send(receiver.ticket,source,"fixture.bin",(n,s)->{},sCancel,true);assertTrue(received.get(15,TimeUnit.SECONDS));
+            try {
+                TransferProtocol.send(receiver.ticket,source,"fixture.bin",(n,s)->{},sCancel,true);
+            } catch(Exception clientError) {
+                try { received.get(5,TimeUnit.SECONDS); }
+                catch(ExecutionException serverError){clientError.addSuppressed(serverError.getCause());serverError.getCause().printStackTrace();}
+                catch(TimeoutException timeout){clientError.addSuppressed(timeout);}
+                throw clientError;
+            }
+            assertTrue(received.get(15,TimeUnit.SECONDS));
         }finally{rCancel.stop();sCancel.stop();pool.shutdownNow();source.delete();}
     }
     @Test public void androidToDesktop()throws Exception{
