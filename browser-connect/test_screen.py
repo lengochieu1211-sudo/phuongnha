@@ -7,7 +7,14 @@ srv=socketserver.TCPServer(('127.0.0.1',0),functools.partial(Handler,directory=s
 threading.Thread(target=srv.serve_forever,daemon=True).start()
 url=f'http://127.0.0.1:{srv.server_address[1]}/'
 results=[];errors=[];external=[]
-def check(name,fn):fn();results.append(name);print('PASS',name,flush=True)
+def check(name,fn):
+ try: fn()
+ except Exception:
+  for label,page in [('sender',a),('viewer',c)]:
+   print('DIAGNOSTIC',label,page.locator('#notice').inner_text(),page.locator('#sessionState').inner_text(),page.locator('#runtime').inner_text(),flush=True)
+  print('DIAGNOSTIC capture calls',a.evaluate('window.testCaptureCalls'),'track',a.evaluate('window.testTrack?.readyState'), 'page errors',errors,flush=True)
+  raise
+ results.append(name);print('PASS',name,flush=True)
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),headless=True)
  ca=b.new_context(viewport={'width':1024,'height':768},color_scheme='light')
