@@ -94,3 +94,7 @@ Tham khảo: https://github.com/localsend/protocol ; https://github.com/localsen
 
 ### Ghép PC-PC không dùng camera (1.4.23 TEST)
 Bên nhận bắt đầu nhận, màn hình hiện mã ngắn PC gồm 12 ký tự hex đầu fingerprint chứng chỉ và PIN ngẫu nhiên 8 chữ số (AAAA-BBBB-CCCC-12345678, ~20 ký tự không tính dấu gạch). Bên gửi tìm/chọn thiết bị, đọc mã trực tiếp từ đúng máy nhận và nhập, chọn file rồi xác nhận. Fingerprint ngắn được đối chiếu với fingerprint đầy đủ discovery trước khi kết nối và TLS vẫn pin chính xác toàn bộ chứng chỉ; PIN chỉ gửi trong kênh mã hóa, một lần thử mỗi phiên. Không quảng bá PIN hoặc token. Với dữ liệu nhạy cảm, dùng mã SP1 đầy đủ hoặc QR thay vì mã ngắn. Không tự tin vào tên thiết bị hoặc UDP. Receiver vẫn xác nhận file trước khi nhận. Không chấp nhận mã chỉ có PIN hoặc dùng mã ngắn với thiết bị chưa chọn.
+
+### Chiếu màn hình / TV (1.4.24 TEST)
+SysPulse Connect → Chiếu màn hình / TV. Tích hợp lối mở Cài đặt màn hình và Nhận chiếu trên PC bằng URI chính thức Windows; người dùng chọn TV qua Win+K, đổi chế độ bằng Win+P và tự ngắt qua Win+K. Phải có Miracast tương thích; không tự bật quyền chuột/phím, không quét hay kết nối nền, không tự cài Wireless Display, không báo đã kết nối khi chỉ mở Settings. Không hỗ trợ mọi TV. CI kiểm tra giao diện và adapter giả lập; cần PC/TV thật để nghiệm thu.
+Tài liệu: https://support.microsoft.com/vi-vn/windows/hardware/display-graphics/screen-mirroring-and-projecting-to-your-pc-or-wireless-display ; https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app .

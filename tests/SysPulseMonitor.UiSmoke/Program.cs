@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.23 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.24 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -352,7 +352,8 @@ internal static class Program
                 !controls.OfType<Button>().Any(b=>b.Text=="Sao chép mã"&&!b.Enabled)||
                 !controls.OfType<Button>().Any(b=>b.Text=="Mã QR"&&!b.Enabled)||
                 !controls.OfType<Label>().Any(l=>l.Text=="Mã ngắn PC"&&l.Visible)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Tìm thiết bị"&&b.Enabled))
+                !controls.OfType<Button>().Any(b=>b.Text=="Tìm thiết bị"&&b.Enabled)||
+                !controls.OfType<Button>().Any(b=>b.Text=="Chiếu màn hình / TV"&&b.Enabled))
                 throw new Exception("Connect fresh UI not safe/visible");
             foreach(var width in new[]{660,560})
             {
@@ -366,6 +367,37 @@ internal static class Program
             connect.Close();
         }
         Console.WriteLine("SysPulse Connect native four theme UI, no network session on open: PASS");
+        // Explicit documented Settings launch only, injected test launcher does not open Windows Settings.
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            ThemePalette.ApplyTheme(skin);
+            foreach(var vi in new[]{true,false})
+            {
+                var launches=new List<string>();bool succeed=true;
+                using var projection=new ProjectionForm(vi,uri=>{launches.Add(uri);return succeed;});
+                projection.Show();Application.DoEvents();CheckRoundedControls(projection);
+                if(launches.Count!=0)throw new Exception("Projection launched on open");
+                var display=Descendants(projection).OfType<Button>().Single(b=>b.Text==(vi?"Cài đặt màn hình":"Display settings"));
+                var receive=Descendants(projection).OfType<Button>().Single(b=>b.Text==(vi?"Nhận chiếu trên PC":"Project to this PC"));
+                projection.Width=520;projection.PerformLayout();Application.DoEvents();
+                foreach(var button in new[]{display,receive})
+                    if(!button.Visible||!button.Enabled||button.Right>button.Parent!.ClientSize.Width+1||button.Bottom>button.Parent.ClientSize.Height+1)
+                        throw new Exception("Projection control clipped: "+button.Text);
+                using(var shot=new Bitmap(projection.Width,projection.Height)){projection.DrawToBitmap(shot,new Rectangle(Point.Empty,projection.Size));shot.Save(Path.Combine("ui-evidence",$"projection-{skin}-{(vi?"vi":"en")}.png"));}
+                display.PerformClick();receive.PerformClick();Application.DoEvents();
+                if(!launches.SequenceEqual(new[]{"ms-settings:display","ms-settings:project"}))throw new Exception("Projection launcher not allowlisted");
+                succeed=false;display.PerformClick();Application.DoEvents();
+                if(!Descendants(projection).OfType<Label>().Any(l=>l.Text.StartsWith(vi?"Không mở được":"Unable to open",StringComparison.Ordinal)))
+                    throw new Exception("Projection failure not shown");
+                projection.Close();
+            }
+        }
+        int invalidProjectionCalls=0;
+        if(ProjectionForm.OpenSettings((ProjectionDestination)99,_=>{invalidProjectionCalls++;return true;})||invalidProjectionCalls!=0||
+           ProjectionForm.OpenSettings(ProjectionDestination.Display,_=>throw new IOException("Synthetic error")))
+            throw new Exception("Invalid projection launch succeeded");
+        Console.WriteLine("Projection native four themes VI/EN, explicit fixed URI and fallback: PASS (no cast/real settings launch)");
+
         // QR library rendered with artificial ticket; never generates a live pairing secret in screenshots.
         using(var generator=new QRCoder.QRCodeGenerator())
         using(var data=generator.CreateQrCode("SP1:fixture-not-a-real-session",QRCoder.QRCodeGenerator.ECCLevel.M))
