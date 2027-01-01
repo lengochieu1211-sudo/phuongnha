@@ -943,6 +943,54 @@ internal static class Program
             }
         }
 
+
+        // Original reported failure was the button launch, not a form constructor.
+        // Click the real Settings → Connect → both native dialogs with a timer
+        // observing the modal message loop. No session buttons are clicked.
+        foreach(var lang in new[]{"vi","en"})
+        {
+            settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{9});
+            settingsPanel.ExpandSection(0);Application.DoEvents();
+            var openConnect=Descendants(settingsPanel).OfType<Button>().Single(b=>b.Text==(lang=="vi"?"Mở kết nối":"Open Connect"));
+            Exception? routeError=null;int reached=0,routeTicks=0;
+            using var routeTimer=new System.Windows.Forms.Timer{Interval=60};
+            routeTimer.Tick+=(_,_)=>{
+                var connect=Application.OpenForms.Cast<Form>().OfType<LanTransferForm>().SingleOrDefault();
+                if(connect==null){if(++routeTicks>50){routeTimer.Stop();routeError=new Exception("Settings Connect route timed out");foreach(var f in Application.OpenForms.Cast<Form>().Where(f=>f.Owner==form).ToArray())f.Close();}return;}
+                routeTimer.Stop();
+                try
+                {
+                    foreach(var name in lang=="vi"?new[]{"Chiếu màn hình","Hỗ trợ từ xa"}:new[]{"Project screen","Remote assistance"})
+                    {
+                        bool childReached=false;int ticks=0;
+                        using var childTimer=new System.Windows.Forms.Timer{Interval=60};
+                        childTimer.Tick+=(_,__)=>{
+                            var child=Application.OpenForms.Cast<Form>().OfType<LanScreenShareForm>().SingleOrDefault();
+                            if(child==null)
+                            {
+                                if(++ticks>50){childTimer.Stop();routeError=new Exception("Native screen sharing route timed out");foreach(var f in Application.OpenForms.Cast<Form>().Where(f=>f.Owner==connect).ToArray())f.Close();}
+                                return;
+                            }
+                            childTimer.Stop();
+                            try{
+                                if(!child.Visible||Descendants(child).OfType<TextBox>().Any(t=>t.TextLength>0))throw new Exception("Native route opened with unexpected state");
+                                childReached=true;reached++;
+                            }catch(Exception ex){routeError=ex;}finally{child.Close();}
+                        };
+                        childTimer.Start();
+                        Descendants(connect).OfType<Button>().Single(b=>b.Text==name).PerformClick();
+                        childTimer.Stop();
+                        if(!childReached||routeError!=null)throw routeError??new Exception("Connect action did not open native screen sharing: "+name);
+                    }
+                }
+                catch(Exception ex){routeError=ex;}
+                finally{connect.Close();}
+            };
+            routeTimer.Start();openConnect.PerformClick();routeTimer.Stop();
+            if(routeError!=null||reached!=2)throw routeError??new Exception("Settings Connect route did not open");
+        }
+        Console.WriteLine("Settings → Connect → both actual native modal routes VI/EN: PASS (no active session).");
+
         // New independent screen sharing form: no desktop capture, real pairing or network calls
         // from UI fixtures. Verify the exact UI is reached and readable before user initiates.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
@@ -961,6 +1009,12 @@ internal static class Program
                     throw new Exception("Screen-share consent/idle action state incorrect");
                 if(Descendants(dialog).OfType<TextBox>().Any(t=>t.TextLength>0))throw new Exception("Screen-sharing secret generated before user action");
                 using(var shot=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(shot,new Rectangle(Point.Empty,dialog.Size));shot.Save(Path.Combine("ui-evidence",$"native-screen-share-{skin}-{(vi?"vi":"en")}.png"));}
+                dialog.ShowFixtureApproval();Application.DoEvents();CheckDialogGeometry(dialog);
+                if(!controls.Single(b=>b.Text==(vi?"Cho phép xem":"Allow viewing")).Enabled||
+                   !controls.Single(b=>b.Text==(vi?"Từ chối":"Decline")).Enabled||
+                   !Descendants(dialog).OfType<Label>().Any(l=>l.Text.Contains("192.168.1.21")))
+                    throw new Exception("Synthetic approval state missing explicit consent");
+                using(var shot=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(shot,new Rectangle(Point.Empty,dialog.Size));shot.Save(Path.Combine("ui-evidence",$"native-screen-consent-{skin}-{(vi?"vi":"en")}.png"));}
                 dialog.Close();
             }
         }

@@ -63,7 +63,7 @@ internal sealed class LanScreenShareForm : Form
         _fallback.Click+=(_,_)=>{if(_session!=null)return;if(projection){using var d=new ProjectionForm(_vi);d.ShowDialog(this);}else{using var d=new AssistanceForm(_vi);d.ShowDialog(this);}};
         FormClosing+=(_,e)=>{if(_session!=null){e.Cancel=true;_closing=true;Cancel();}};
         FormClosed+=(_,_)=>{if(_systemEventsAvailable){SystemEvents.SessionSwitch-=OnSessionSwitch;SystemEvents.SessionEnding-=OnSessionEnding;}ClearPicture();};
-        try{SystemEvents.SessionSwitch+=OnSessionSwitch;SystemEvents.SessionEnding+=OnSessionEnding;_systemEventsAvailable=true;}catch{_systemEventsAvailable=false;}
+        try{SystemEvents.SessionSwitch+=OnSessionSwitch;SystemEvents.SessionEnding+=OnSessionEnding;_systemEventsAvailable=true;}catch{try{SystemEvents.SessionSwitch-=OnSessionSwitch;SystemEvents.SessionEnding-=OnSessionEnding;}catch{}_systemEventsAvailable=false;}
         if(fixture)
         {
             _address.Items.Add(IPAddress.Parse("192.168.1.20"));
@@ -79,6 +79,8 @@ internal sealed class LanScreenShareForm : Form
         Status(L("Trên PC chia sẻ: tạo mã, gửi riêng cho PC xem. Chỉ xem; chưa có điều khiển chuột/phím hoặc TV. Cả hai PC có thể dừng.",
                  "On sharing PC: create a code and share it privately with viewing PC. View only; no mouse/keyboard control or TV support. Either PC can stop."));
         SetBusy(false);
+        if(!_systemEventsAvailable)Status(L("Không xác minh được giám sát phiên Windows; tính năng chia sẻ bị tạm khóa.","Windows session monitoring unavailable; sharing is disabled."));
+        else if(_address.Items.Count==0)Status(L("Chưa có IPv4 mạng riêng; kiểm tra Wi-Fi/LAN. Vẫn có thể nhập mã máy chia sẻ.","No private LAN IPv4 found; check Wi-Fi/LAN. You may still enter a sharer code."));
     }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);Win32Api.ApplyTitleBarTheme(Handle,!ThemePalette.IsLightMode,true);}
     private string L(string vi,string en)=>_vi?vi:en;
@@ -113,11 +115,20 @@ internal sealed class LanScreenShareForm : Form
     private async Task<bool> Approve(IPAddress peer,CancellationToken ct)
     {
         var decision=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await OnUi(()=>{_approval=decision;_shareCode.Clear();_copy.Enabled=false;_approve.Enabled=_deny.Enabled=true;
-            Status(L($"Máy {peer} yêu cầu xem màn hình đã chọn. Xác minh người dùng, rồi mới cho phép. Không cho điều khiển.",
-                $"PC {peer} requests your selected screen. Verify the person before allowing. No remote control."));},ct);
+        await OnUi(()=>{_approval=decision;RenderApproval(peer);},ct);
         try{return await decision.Task.WaitAsync(ct);}
         finally{try{await OnUi(()=>{_approval=null;_approve.Enabled=_deny.Enabled=false;},CancellationToken.None);}catch{}}
+    }
+    private void RenderApproval(IPAddress peer)
+    {
+        _shareCode.Clear();_copy.Enabled=false;_approve.Enabled=_deny.Enabled=true;
+        Status(L($"Máy {peer} yêu cầu xem. Xác minh người xem, đóng nội dung riêng tư trước khi cho phép. Không cho điều khiển.",
+            $"PC {peer} requests viewing. Verify the person and close private content before allowing. No remote control."));
+    }
+    internal void ShowFixtureApproval()
+    {
+        if(!_fixture)throw new InvalidOperationException("Fixture only");
+        SetBusy(true);RenderApproval(IPAddress.Parse("192.168.1.21"));
     }
     private async Task Share()
     {
