@@ -943,6 +943,23 @@ var trendAlerts=new JarvisAssistantService().EvaluateProactiveAlerts(briefSnap,j
 Assert(!trendAlerts.Any(a=>a.Key=="cpu-crit") && new JarvisAssistantService().ComputeOrbSeverity(briefSnap,jSettingsVi)!=JarvisSeverity.Critical,
     "Pulse honors transient-monitor classification rather than immediate threshold alarm");
 Assert(inventorySource.Contains("DriverHardwareID") && inventorySource.Contains("CompatibleID") && inventorySource.Contains("matches.Count==1") && inventorySource.Contains("Device not present"),"Driver offers associated only with unique matching IDs; disconnected hardware distinguished");
-Assert(monitorSrc.Contains("HP_BIOSNumericSensor WHERE BaseUnits=18") && monitorSrc.Contains("Task.Run(ReadHpFanSensors)") && !monitorSrc.Contains("DesiredSpeed"),"HP fan fallback is read-only, background, actual RPM only");
+Assert(monitorSrc.Contains("HP_BIOSNumericSensor WHERE BaseUnits=18") && monitorSrc.Contains("Task.Run(()=>ReadOemFanSensors(vendor))") && !monitorSrc.Contains("SELECT DesiredSpeed"),"HP fan fallback is read-only, background, actual RPM only");
+Assert(OperationalFanReading.DecodeDell("CPU Fan",5,19,0,2,0,1450,2,5,"Normal")==1450 &&
+    OperationalFanReading.DecodeDell("CPU Fan",5,18,0,2,0,1450,2,5,"Normal")==null &&
+    OperationalFanReading.DecodeDell("CPU Fan",5,19,0,3,0,1450,2,5,"Normal")==null &&
+    OperationalFanReading.DecodeDell("CPU Fan",5,19,3,2,0,1450,2,5,"Normal")==null, "Dell DCIM accepts measured RPM only, separate unit/rate/formulation");
+Assert(OperationalFanReading.Vendor("LENOVO","Other","ThinkPad T14")=="ThinkPad" &&
+    OperationalFanReading.Vendor("Dell Inc.","Other","Latitude")=="Dell" &&
+    OperationalFanReading.Vendor("HP Inc.","Other","HP 15s")=="HP" &&
+    OperationalFanReading.Vendor("System manufacturer","ASUSTeK COMPUTER INC.","Custom")=="ASUS" &&
+    OperationalFanReading.Vendor("Acer","Generic","Nitro")=="Acer" &&
+    OperationalFanReading.Vendor("","Micro-Star International","")=="MSI", "Vendor classification for laptop and custom desktop families");
+var windowsFanOnly=new HardwareSnapshot{SensorWorkerActive=true,WindowsFanDeviceCount=2};
+Assert(windowsFanOnly.PrimaryFanRpm==null && windowsFanOnly.DescribeFanTelemetry(true).Contains("2 thiết bị quạt"),
+    "Windows fan device detection never creates an RPM reading");
+var gateTrend=new ThermalTrendTracker(); ThermalObservation At(int sec,float temp)=>gateTrend.Observe(trendClock.AddSeconds(sec),trendClock.AddSeconds(sec),"CPU",temp,20,75,88,1000);
+Assert(At(0,96).NewCritical && !At(0,96).NewCritical && !At(1,96).NewCritical,"Thermal notification is once per state, even duplicated or prolonged samples");
+for(int i=2;i<=33;i++) At(i,55);
+Assert(At(34,96).NewCritical,"New critical event after sustained recovery re-arms notification");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

@@ -1329,7 +1329,7 @@ internal sealed class MainForm : Form
                 vi ? "MẠNG & QUẠT" : "NETWORK & FANS",
                 $"↓ {FormattingHelper.FormatNetSpeed(snap.Network.DownloadBytesPerSec)}",
                 $"↑ {FormattingHelper.FormatNetSpeed(snap.Network.UploadBytesPerSec)}" +
-                (snap.PrimaryFanRpm.HasValue ? $"  •  {(vi ? "Quạt" : "Fan")} {snap.PrimaryFanRpm:0} RPM" : (vi ? "  •  Quạt: chưa đọc được" : "  •  Fan: unavailable")),
+                (snap.PrimaryFanRpm.HasValue ? $"  •  {(snap.PrimarySystemFanRpm.HasValue?(vi?"Quạt hệ thống":"System fan"):(vi?"Quạt GPU":"GPU fan"))} {snap.PrimaryFanRpm:0} RPM" : (vi ? "  •  Quạt: chưa đọc được" : "  •  Fan: unavailable")),
                 string.IsNullOrWhiteSpace(snap.Network.ActiveAdapter) ? "--" : snap.Network.ActiveAdapter,
                 null,
                 ThemePalette.AccentCyan);

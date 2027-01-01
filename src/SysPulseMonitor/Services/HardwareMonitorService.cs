@@ -44,12 +44,14 @@ public sealed class HardwareMonitorService : IDisposable
     private bool? _pawnIoInstalled;
     private DateTime _lastPawnIoCheckUtc = DateTime.MinValue;
     private bool _disposed;
-    private Task<(List<SensorEntry> Sensors, string Status)>? _hpFanTask;
-    private List<SensorEntry> _hpFanReadings = new();
-    private string _hpFanStatus = "";
-    private DateTime _hpFanCompletedUtc = DateTime.MinValue;
-    private DateTime _hpFanStartedUtc = DateTime.MinValue;
-    private DateTime _hpFanNextUtc = DateTime.MinValue;
+    private Task<(List<SensorEntry> Sensors, string Status, string Provider, int? WindowsCount)>? _oemFanTask;
+    private List<SensorEntry> _oemFanReadings = new();
+    private string _oemFanStatus = "";
+    private string _oemFanProvider = "";
+    private int? _windowsFanDeviceCount;
+    private DateTime _oemFanCompletedUtc = DateTime.MinValue;
+    private DateTime _oemFanStartedUtc = DateTime.MinValue;
+    private DateTime _oemFanNextUtc = DateTime.MinValue;
 
     // Rolling history (60 samples, guarded by _syncLock)
     private const int HistoryCapacity = 60;
@@ -217,7 +219,7 @@ public sealed class HardwareMonitorService : IDisposable
             }
 
             // Independent, documented OEM read-only source; never probe raw EC or write control values.
-            SupplementHpFanSensors(snap);
+            SupplementOemFanSensors(snap);
 
             // Finalize CPU cores & zero-driver fallbacks
             snap.Cpu.Cores = coreMap.Values.OrderBy(c => c.Index).ToList();
@@ -291,37 +293,42 @@ public sealed class HardwareMonitorService : IDisposable
 
     // HP Client Management Interface exposes actual numeric sensor readings on supported HP systems.
     // Single nonblocking request, slow retry when unavailable, no stale values after a missed refresh.
-    private void SupplementHpFanSensors(HardwareSnapshot snap)
+    private void SupplementOemFanSensors(HardwareSnapshot snap)
     {
-        if (!OperationalFanReading.IsHp(snap.Motherboard.Manufacturer) || !OperatingSystem.IsWindows()
-            || snap.PrimarySystemFanRpm.HasValue) return;
+        if (!OperatingSystem.IsWindows() || snap.PrimarySystemFanRpm.HasValue) return;
+        string vendor=OperationalFanReading.Vendor(snap.Motherboard.SystemManufacturer,snap.Motherboard.Manufacturer,snap.Motherboard.SystemModel);
         DateTime now = DateTime.UtcNow;
-        if (_hpFanTask is { IsCompleted: true })
+        if (_oemFanTask is { IsCompleted: true })
         {
             try
             {
-                var result = _hpFanTask.GetAwaiter().GetResult();
-                _hpFanReadings = result.Sensors;
-                _hpFanStatus = result.Status;
+                var result = _oemFanTask.GetAwaiter().GetResult();
+                _oemFanReadings = result.Sensors;
+                _oemFanStatus = result.Status;
+                _oemFanProvider = result.Provider;
+                _windowsFanDeviceCount = result.WindowsCount;
             }
-            catch { _hpFanReadings = new(); _hpFanStatus = "Unavailable"; }
-            _hpFanCompletedUtc = _hpFanStartedUtc; // age from request start, not delayed completion
-            _hpFanNextUtc = now.AddSeconds(_hpFanStatus == "Measured" ? 5 : 60);
-            _hpFanTask = null;
+            catch { _oemFanReadings = new(); _oemFanStatus = "Unavailable"; _windowsFanDeviceCount=null; }
+            _oemFanCompletedUtc = _oemFanStartedUtc; // age from request start, not delayed completion
+            _oemFanNextUtc = now.AddSeconds(_oemFanStatus == "Measured" ? 5 : 60);
+            _oemFanTask = null;
         }
-        if (_hpFanTask == null && now >= _hpFanNextUtc)
+        if (_oemFanTask == null && now >= _oemFanNextUtc)
         {
-            _hpFanStartedUtc = now;
-            _hpFanTask = Task.Run(ReadHpFanSensors);
+            _oemFanStartedUtc = now;
+            _oemFanTask = Task.Run(()=>ReadOemFanSensors(vendor));
         }
-        snap.HpFanProbeStatus = _hpFanStatus;
+        snap.OemFanProbeStatus = _oemFanStatus;
+        snap.OemFanProvider = _oemFanProvider;
+        if (now - _oemFanCompletedUtc <= TimeSpan.FromSeconds(90) && now >= _oemFanCompletedUtc)
+            snap.WindowsFanDeviceCount = _windowsFanDeviceCount;
         // A failed/late update must never cause a cached RPM to masquerade as a fresh live reading.
-        if (now - _hpFanCompletedUtc > TimeSpan.FromSeconds(10) || now < _hpFanCompletedUtc)
+        if (now - _oemFanCompletedUtc > TimeSpan.FromSeconds(10) || now < _oemFanCompletedUtc)
         {
-            if (_hpFanStatus == "Measured") snap.HpFanProbeStatus = "Unavailable";
+            if (_oemFanStatus == "Measured") snap.OemFanProbeStatus = "Unavailable";
             return;
         }
-        foreach (var entry in _hpFanReadings)
+        foreach (var entry in _oemFanReadings)
         {
             var reading = new SensorEntry { HardwareName = entry.HardwareName, HardwareType = entry.HardwareType,
                 SensorType = entry.SensorType, Identifier = entry.Identifier, Name = entry.Name, Value = entry.Value, Unit = entry.Unit };
@@ -338,6 +345,79 @@ public sealed class HardwareMonitorService : IDisposable
             snap.AllSensors.Add(reading);
             snap.Motherboard.BoardSensors.Add(reading);
         }
+    }
+
+
+    private static (List<SensorEntry> Sensors, string Status, string Provider, int? WindowsCount) ReadOemFanSensors(string vendor)
+    {
+        if (vendor=="HP")
+        {
+            var hp=ReadHpFanSensors();
+            return (hp.Sensors,hp.Status,"HP CMI",hp.Status=="Measured"?null:ReadWindowsFanCount());
+        }
+        if(vendor=="Dell")
+        {
+            var dell=ReadDellFanSensors();
+            return (dell.Sensors,dell.Status,"Dell Command Monitor",dell.Status=="Measured"?null:ReadWindowsFanCount());
+        }
+        return (new(), "", "", ReadWindowsFanCount());
+    }
+
+    // Windows Win32_Fan is an inventory, not a source of measured speed.
+    // Do not query DesiredSpeed, PWM or infer RPM by temperature.
+    private static int? ReadWindowsFanCount()
+    {
+        try
+        {
+            using var search=new ManagementObjectSearcher("SELECT DeviceID FROM Win32_Fan");
+            search.Options.Timeout=TimeSpan.FromSeconds(3); search.Options.ReturnImmediately=true; search.Options.Rewindable=false;
+            using var result=search.Get();
+            var ids=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(ManagementObject row in result) using(row)
+            {
+                string id=Convert.ToString(row["DeviceID"])??"";
+                if(id.Length>0) ids.Add(id);
+            }
+            return ids.Count;
+        }
+        catch {return null;}
+    }
+
+    private static (List<SensorEntry> Sensors, string Status) ReadDellFanSensors()
+    {
+        var sensors=new List<SensorEntry>();
+        try
+        {
+            using var search=new ManagementObjectSearcher(@"\\.\root\dcim\sysman",
+                "SELECT ElementName, DeviceID, SensorType, BaseUnits, RateUnits, ValueFormulation, UnitModifier, CurrentReading, OperationalStatus, HealthState, CurrentState FROM DCIM_NumericSensor WHERE BaseUnits=19");
+            search.Options.Timeout=TimeSpan.FromSeconds(3); search.Options.ReturnImmediately=true; search.Options.Rewindable=false;
+            using var result=search.Get();
+            foreach(ManagementObject row in result) using(row)
+            {
+                try
+                {
+                    string name=Convert.ToString(row["ElementName"])??"", id=Convert.ToString(row["DeviceID"])??"";
+                    if(name.Length==0 || id.Length==0 || sensors.Any(s=>s.Identifier.Equals("dell-dcm/fan/"+id,StringComparison.OrdinalIgnoreCase))) continue;
+                    int? Int(string key)=>row[key]==null?null:Convert.ToInt32(row[key],System.Globalization.CultureInfo.InvariantCulture);
+                    int? type=Int("SensorType"), units=Int("BaseUnits");
+                    if(units!=19 || !OperationalFanReading.IsFan(name,type,18)) continue;
+                    int? status=null;
+                    var rawStatus=row["OperationalStatus"];
+                    if(rawStatus is Array states)
+                    {
+                        var converted=states.Cast<object>().Select(x=>Convert.ToInt32(x,System.Globalization.CultureInfo.InvariantCulture)).Distinct().ToArray();
+                        if(converted.Length==1) status=converted[0];
+                    }
+                    else if(rawStatus!=null) status=Convert.ToInt32(rawStatus,System.Globalization.CultureInfo.InvariantCulture);
+                    double? raw=row["CurrentReading"]==null?null:Convert.ToDouble(row["CurrentReading"],System.Globalization.CultureInfo.InvariantCulture);
+                    float? rpm=OperationalFanReading.DecodeDell(name,type,units,Int("RateUnits"),Int("ValueFormulation"),Int("UnitModifier"),raw,status,Int("HealthState"),Convert.ToString(row["CurrentState"]));
+                    sensors.Add(new SensorEntry{HardwareName="Dell Command Monitor",HardwareType="Motherboard",SensorType="Fan",Name=name,Identifier="dell-dcm/fan/"+id,Value=rpm,Unit="RPM"});
+                }
+                catch {}
+            }
+            return(sensors,sensors.Any(s=>s.Value.HasValue)?"Measured":sensors.Count>0?"NoValidReading":"NoSensor");
+        }
+        catch {return(new(),"Unavailable");}
     }
 
     private static (List<SensorEntry> Sensors, string Status) ReadHpFanSensors()
@@ -744,6 +824,19 @@ public sealed class HardwareMonitorService : IDisposable
         }
         catch { }
 
+        // System OEM identity is distinct from motherboard manufacturer on assembled PCs.
+        try
+        {
+            using var systemSearcher=new ManagementObjectSearcher("SELECT Manufacturer, Model FROM Win32_ComputerSystem");
+            using var systems=systemSearcher.Get();
+            foreach(ManagementObject item in systems) using(item)
+            {
+                _staticBoard.SystemManufacturer=(Convert.ToString(item["Manufacturer"])??"").Trim();
+                _staticBoard.SystemModel=(Convert.ToString(item["Model"])??"").Trim();
+                break;
+            }
+        }
+        catch {}
         // 2. Motherboard + BIOS + OS
         try
         {
@@ -1586,6 +1679,8 @@ public sealed class HardwareMonitorService : IDisposable
 
     private static MotherboardInfo CloneBoard(MotherboardInfo s) => new()
     {
+        SystemManufacturer = s.SystemManufacturer,
+        SystemModel = s.SystemModel,
         Manufacturer = s.Manufacturer,
         Product = s.Product,
         Version = s.Version,

@@ -187,7 +187,7 @@ public sealed class JarvisAssistantService
             }
 
             // 1. CPU Critical Thermal Sentinel
-            if (snap.Cpu.PackageTempC is float cpuT && (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 3 : cpuT >= settings.TempCriticalC) && CanFire("cpu-crit", 5.0))
+            if (snap.Cpu.PackageTempC is float cpuT && (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.NewCritical : cpuT >= settings.TempCriticalC && CanFire("cpu-crit", 5.0)))
             {
                 var topCpu = snap.TopProcesses.OrderByDescending(p => p.CpuPercent).FirstOrDefault();
                 string culpritVi = topCpu is { CpuPercent: >= 8f } ? $" Ứng dụng đang ngốn CPU nhất: {topCpu.Name} ({topCpu.CpuPercent:0.#}%)." : "";
@@ -209,7 +209,7 @@ public sealed class JarvisAssistantService
                     }));
             }
 
-            if (snap.CpuThermal is {Valid:true,Level:2} ctTrend && CanFire("cpu-trend",15))
+            if (snap.CpuThermal is {Valid:true,NewWarning:true} ctTrend)
             {
                 string detail=vi?$"CPU cần theo dõi: {ctTrend.Episodes} đợt vượt ngưỡng trong cửa sổ tối đa 15 phút, {ctTrend.LowLoadEpisodes} đợt bắt đầu khi tải thấp. Đã nóng liên tục {ctTrend.HotSeconds:0} giây. Kiểm tra tác vụ và khe thông gió."
                     :$"CPU needs monitoring: {ctTrend.Episodes} hot episodes in up to 15 minutes, {ctTrend.LowLoadEpisodes} started at low load; {ctTrend.HotSeconds:0}s continuously hot. Check workload and ventilation.";
@@ -218,7 +218,7 @@ public sealed class JarvisAssistantService
             }
 
             // 2. GPU Critical Thermal Sentinel
-            if (snap.PrimaryGpu?.CoreTempC is float gpuT && (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 3 : gpuT >= settings.TempCriticalC) && CanFire("gpu-crit", 5.0))
+            if (snap.PrimaryGpu?.CoreTempC is float gpuT && (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.NewCritical : gpuT >= settings.TempCriticalC && CanFire("gpu-crit", 5.0)))
             {
                 string tStr = FormattingHelper.FormatTemp(gpuT, f);
                 alerts.Add(new JarvisSentinelAlert(
@@ -237,7 +237,7 @@ public sealed class JarvisAssistantService
                     }));
             }
 
-            if (snap.GpuThermal is {Valid:true,Level:2} gtTrend && CanFire("gpu-trend",15))
+            if (snap.GpuThermal is {Valid:true,NewWarning:true} gtTrend)
             {
                 string detail=vi?$"GPU cần theo dõi: {gtTrend.Episodes} đợt nóng trong tối đa 15 phút, nóng liên tục {gtTrend.HotSeconds:0} giây. Kiểm tra tải đồ họa và thông gió."
                     :$"GPU needs monitoring: {gtTrend.Episodes} hot episodes in up to 15 minutes, {gtTrend.HotSeconds:0}s continuous. Check graphics workload and ventilation.";
@@ -624,8 +624,12 @@ public sealed class JarvisAssistantService
             sb.AppendLine($"• {(vi ? "Quạt tản nhiệt" : "Fan Speed")}: {snap.DescribeFanTelemetry(vi)}");
         else
             sb.AppendLine((vi ? "• Quạt: chưa đọc được RPM. " : "• Fan: RPM unavailable. ") + snap.DescribeFanTelemetry(vi));
-        if (!snap.PrimarySystemFanRpm.HasValue && snap.SensorAccessElevated && OperationalFanReading.IsHp(snap.Motherboard.Manufacturer))
-            sb.AppendLine(vi ? "• HP PC Hardware Diagnostics có thể kiểm tra quạt nếu máy hỗ trợ; không bảo đảm cung cấp RPM." : "• HP PC Hardware Diagnostics may test the fan where supported; RPM output is not guaranteed.");
+        if (!snap.PrimarySystemFanRpm.HasValue)
+        {
+            string vendor=OperationalFanReading.Vendor(snap.Motherboard.SystemManufacturer,snap.Motherboard.Manufacturer,snap.Motherboard.SystemModel);
+            string support=vendor switch {"HP"=>"HP PC Hardware Diagnostics","Dell"=>"Dell SupportAssist / diagnostics","ThinkPad" or "Lenovo"=>"Lenovo Diagnostics","ASUS"=>"MyASUS / Fan Xpert","Acer"=>"Acer Care Center / NitroSense",_=>""};
+            if(support.Length>0) sb.AppendLine(vi?$"• Có thể đối chiếu quạt với {support} nếu model hỗ trợ; không bảo đảm có RPM.":$"• Compare with {support} if supported by the model; RPM output is not guaranteed.");
+        }
         if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.AcpiThermalZoneTempC.HasValue)
             sb.AppendLine(vi ? $"• Vùng ACPI (không phải CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}" :
                 $"• ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}");

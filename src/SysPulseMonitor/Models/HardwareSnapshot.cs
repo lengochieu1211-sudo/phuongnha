@@ -52,6 +52,8 @@ public class CpuInfo
 
 public class MotherboardInfo
 {
+    public string SystemManufacturer { get; set; } = "";
+    public string SystemModel { get; set; } = "";
     public string Manufacturer { get; set; } = "";
     public string Product { get; set; } = "";
     public string Version { get; set; } = "";
@@ -242,6 +244,8 @@ public sealed class ThermalObservation
     public int LowLoadEpisodes { get; set; }
     public float PeakC { get; set; }
     public int Samples { get; set; }
+    public bool NewWarning { get; set; }
+    public bool NewCritical { get; set; }
 }
 
 public class HardwareSnapshot
@@ -261,7 +265,9 @@ public class HardwareSnapshot
     public BatteryInfo Battery { get; set; } = new();
     public NetworkInfo Network { get; set; } = new();
     public List<FanInfo> Fans { get; set; } = new();
-    public string HpFanProbeStatus { get; set; } = "";
+    public string OemFanProbeStatus { get; set; } = "";
+    public string OemFanProvider { get; set; } = "";
+    public int? WindowsFanDeviceCount { get; set; }
     public List<SensorEntry> AllSensors { get; set; } = new();
     public List<TopProcessInfo> TopProcesses { get; set; } = new();
 
@@ -295,12 +301,14 @@ public class HardwareSnapshot
             return string.Join("; ", valid.Take(4).Select(f => $"{f.Source} / {f.Name}: {f.Rpm:0} RPM")) +
                 (valid.Count > 4 ? (vi ? $" (+{valid.Count-4} quạt)" : $" (+{valid.Count-4} fans)") : "") +
                 (!PrimarySystemFanRpm.HasValue ? (vi ? "; quạt hệ thống chưa đọc được" : "; system fan RPM unavailable") : "");
-        if (HpFanProbeStatus == "NoValidReading")
-            return vi ? "HP CMI: thấy cảm biến nhưng chưa có RPM hợp lệ" : "HP CMI: sensor found but no valid RPM";
-        if (HpFanProbeStatus == "Unavailable")
-            return vi ? "HP CMI: chưa công bố RPM hoặc không có quyền đọc" : "HP CMI: RPM unavailable or access denied";
-        if (HpFanProbeStatus == "NoSensor")
-            return vi ? "HP CMI và nguồn hiện tại chưa công bố RPM" : "HP CMI and current provider expose no RPM";
+        if (OemFanProbeStatus == "NoValidReading")
+            return vi ? $"{OemFanProvider}: thấy cảm biến nhưng chưa có RPM hợp lệ" : $"{OemFanProvider}: sensor found but no valid RPM";
+        if (OemFanProbeStatus == "Unavailable" && OemFanProvider.Length>0)
+            return vi ? $"{OemFanProvider}: chưa công bố RPM hoặc không có quyền đọc" : $"{OemFanProvider}: RPM unavailable or access denied";
+        if (WindowsFanDeviceCount is > 0)
+            return vi ? $"Windows nhận diện {WindowsFanDeviceCount} thiết bị quạt, chưa có RPM đo được" : $"Windows lists {WindowsFanDeviceCount} fan devices, no measured RPM";
+        if (OemFanProbeStatus == "NoSensor" && OemFanProvider.Length>0)
+            return vi ? $"{OemFanProvider} và nguồn hiện tại chưa công bố RPM" : $"{OemFanProvider} and current provider expose no RPM";
         int exposed = AllSensors.Count(s => string.Equals(s.SensorType, "Fan", StringComparison.OrdinalIgnoreCase));
         if (exposed > 0)
             return vi ? $"Thấy {exposed} cảm biến quạt nhưng chưa trả RPM" : $"{exposed} fan sensors exposed, no valid RPM";
@@ -311,6 +319,8 @@ public class HardwareSnapshot
         if (Motherboard.Manufacturer.Equals("HP",StringComparison.OrdinalIgnoreCase) ||
             Motherboard.Manufacturer.StartsWith("Hewlett-Packard",StringComparison.OrdinalIgnoreCase))
             return vi ? "HP: nguồn hiện tại chưa công bố RPM" : "HP: current sensor provider exposes no fan RPM";
-        return vi ? "Nguồn hiện tại chưa công bố RPM; tùy thiết bị" : "Current sensor provider exposes no fan RPM";
+        string brand=OperationalFanReading.Vendor(Motherboard.SystemManufacturer,Motherboard.Manufacturer,Motherboard.SystemModel);
+        return brand.Length==0 ? (vi ? "Nguồn hiện tại chưa công bố RPM; tùy thiết bị" : "Current sensor provider exposes no fan RPM")
+            : (vi ? $"{brand}: nguồn hiện tại chưa công bố RPM; tùy model" : $"{brand}: current provider exposes no RPM; model dependent");
     }
 }
