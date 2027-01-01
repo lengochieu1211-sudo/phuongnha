@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.19 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.20 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -314,12 +314,14 @@ internal static class Program
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {
             ThemePalette.ApplyTheme(skin);
-            using var cloud=new CloudAiForm(true);cloud.Show();Application.DoEvents();
+            using var cloud=new CloudAiForm(true,()=>snap);cloud.Show();Application.DoEvents();
             CheckRoundedControls(cloud);
             var controls=Descendants(cloud).ToArray();
             if(!controls.OfType<Button>().Any(b=>b.Text=="Tải model"&&b.Visible)||
                !controls.OfType<Button>().Any(b=>b.Text=="Gửi AI"&&b.Visible)||
                !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
+               !controls.OfType<Button>().Any(b=>b.Text=="Thêm thông số máy"&&b.Visible&&b.Enabled)||
+               !controls.OfType<Button>().Any(b=>b.Text=="Thao tác cục bộ"&&b.Visible&&b.Enabled)||
                !controls.OfType<TextBox>().Any(b=>b.UseSystemPasswordChar))
                 throw new Exception("Cloud AI dialog controls invalid");
             foreach(var width in new[]{690,580})

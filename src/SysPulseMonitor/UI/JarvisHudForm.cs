@@ -241,7 +241,7 @@ internal sealed class JarvisHudForm : Form
         };
 
         _btnCloudAi = MakeHeaderBtn("AI", 34);
-        _btnCloudAi.Click += (_, _) => { _voice.StopListening(); using var cloud = new CloudAiForm(_settings.UseJarvisVietnamese); cloud.ShowDialog(this); };
+        _btnCloudAi.Click += (_, _) => { _voice.StopListening(); using var cloud = new CloudAiForm(_settings.UseJarvisVietnamese,_getSnapshot); if(cloud.ShowDialog(this)==DialogResult.OK&&LocalAiActionPlan.IsAllowed(cloud.ConfirmedPlan)) { var plan=cloud.ConfirmedPlan!; Hide(); _executeAction(plan.Action,plan.TabIndex); } };
         _tips.SetToolTip(_btnCloudAi, "AI nâng cao / Advanced AI");
         _btnClose = MakeHeaderBtn("✕", 32);
         _btnClose.Click += (_, _) =>

@@ -1049,6 +1049,21 @@ using(var ai=new CloudAiClient(fake))
     invalid=false;try{await ai.AskAsync(CloudAiProvider.OpenAI,"test-key","model-a",new[]{new CloudAiTurn("system","not allowed")},CancellationToken.None);}catch(CloudAiException){invalid=true;}
     Assert(invalid&&fake.Count==0,"Untrusted role cannot become system message");
 }
+
+// AI local-navigation and redacted telemetry: no Windows action or network executed.
+Assert(LocalAiActionPlan.Available.Count==7&&LocalAiActionPlan.Available.All(LocalAiActionPlan.IsAllowed),"Seven reviewed local tool destinations");
+Assert(LocalAiActionPlan.FromUserInput("Mở CPU")?.TabIndex==1&&LocalAiActionPlan.FromUserInput("open processes")?.Action==JarvisActionType.OpenProcessTools,"Vietnamese and English exact local action aliases");
+Assert(LocalAiActionPlan.FromUserInput("không mở CPU")==null&&LocalAiActionPlan.FromUserInput("mở CPU?")==null&&LocalAiActionPlan.FromUserInput("mở cpu; tắt máy")==null&&LocalAiActionPlan.FromUserInput("mở cpu\nmở cảm biến")==null,"Negation, questions, chained commands are never interpreted");
+Assert(LocalAiActionPlan.FromUserInput("shutdown -f")==null&&LocalAiActionPlan.FromUserInput("powershell")==null&&!LocalAiActionPlan.IsAllowed(new(JarvisActionType.ElevateAdmin,-1,"x","x")),"No shell, shutdown execution or elevation on local plan");
+var previewNow=DateTime.Now;
+var privacyFixture=new HardwareSnapshot{Timestamp=previewNow,Cpu=new CpuInfo{Name="PRIVATE_CPU_NAME",PackageTempC=58,TotalLoadPercent=10},Memory=new MemoryInfo{TotalGb=8,LoadPercent=35},Motherboard=new MotherboardInfo{ComputerName="PRIVATE_PC_NAME",SerialNumber="PRIVATE_SERIAL",Uptime=TimeSpan.FromHours(33)},TopProcesses=new(){new(){Name="PRIVATE_PROCESS",Pid=123}},Fans=new(){new(){HardwareType="GpuNvidia",Name="PRIVATE_GPU_FAN",Rpm=1800}},Drives=new(){new(){SerialNumber="PRIVATE_DISK",TempC=42}}};
+string preview=LocalAiSnapshotPreview.Build(privacyFixture,previewNow,true)!;
+Assert(preview.Contains("58 °C")&&preview.Contains("8 GB")&&preview.Contains("42 °C")&&!preview.Contains("PRIVATE_")&&!preview.Contains("1800 RPM"),"Preview only whitelisted measurements, no identifiers or GPU fan mislabeled");
+Assert(LocalAiSnapshotPreview.Build(privacyFixture,previewNow.AddSeconds(31),true)==null&&LocalAiSnapshotPreview.Build(privacyFixture,previewNow.AddSeconds(-1),true)==null,"Stale and future snapshot not shared");
+Assert(LocalAiSnapshotPreview.Build(new HardwareSnapshot{Timestamp=previewNow},previewNow,true)==null,"Empty readings never presented as zero measurements");
+privacyFixture.Cpu.PackageTempC=float.PositiveInfinity;privacyFixture.Cpu.TotalLoadPercent=-1;privacyFixture.Memory.LoadPercent=101;
+preview=LocalAiSnapshotPreview.Build(privacyFixture,previewNow,false)!;
+Assert(preview.Contains("unavailable")&&!preview.Contains("Infinity")&&!preview.Contains("101%")&&!preview.Contains("-1%"),"Invalid readings shown unavailable rather than fabricated");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
