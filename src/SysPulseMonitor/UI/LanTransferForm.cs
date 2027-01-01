@@ -12,7 +12,7 @@ internal sealed class LanTransferForm : Form
     private readonly TextBox _receiveCode=new(){ReadOnly=true,Multiline=true,WordWrap=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
     private readonly TextBox _sendCode=new(){Multiline=true,WordWrap=true,MaxLength=1024,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
     private readonly TextBox _file=new(){ReadOnly=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
-    private readonly Button _receive=new(),_copy=new(),_browse=new(),_send=new(),_stop=new(),_refresh=new(),_qr=new(),_find=new(),_projection=new();
+    private readonly Button _receive=new(),_copy=new(),_browse=new(),_send=new(),_stop=new(),_refresh=new(),_qr=new(),_find=new(),_projection=new(),_assistance=new();
     private Form? _qrWindow;
     private LanPeer? _selectedPeer;
     private readonly Label _status=new(){Dock=DockStyle.Fill,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
@@ -30,7 +30,7 @@ internal sealed class LanTransferForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,122));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int height in new[]{35,26,34,55,34,37,26,55,34,37,20,36,37})grid.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
         Controls.Add(grid);
-        Span(grid,Caption(L("Chỉ mạng nội bộ · ghép một lần · mã hóa · không ghi đè file","Local network only · one-time pairing · encrypted · no overwrite")),0);
+        Span(grid,Caption(L("Truyền file LAN · ghép một lần · mã hóa · không ghi đè","LAN file transfer · one-time pairing · encrypted · no overwrite")),0);
         var recvHeader=Caption(L("NHẬN FILE","RECEIVE FILE"));recvHeader.Tag="accent";Span(grid,recvHeader,1);
         grid.Controls.Add(Caption(L("Địa chỉ LAN","LAN address")),0,2);grid.Controls.Add(_ip,1,2);
         grid.Controls.Add(Caption(L("Mã ghép phiên","Pairing code")),0,3);grid.Controls.Add(_receiveCode,1,3);
@@ -46,7 +46,8 @@ internal sealed class LanTransferForm : Form
         sendActions.Controls.AddRange(new Control[]{_browse,_send,_stop,_find});Span(grid,sendActions,9);
         Span(grid,_progress,10);Span(grid,_status,11);
         var projectionActions=Flow();ButtonStyle(_projection,L("Chiếu màn hình / TV","Project screen / TV"));
-        projectionActions.Controls.Add(_projection);Span(grid,projectionActions,12);
+        ButtonStyle(_assistance,L("Hỗ trợ từ xa","Remote assistance"));
+        projectionActions.Controls.AddRange(new Control[]{_projection,_assistance});Span(grid,projectionActions,12);
         _ip.DrawMode=DrawMode.OwnerDrawFixed;
         _ip.DrawItem+=(_,e)=>{using var bg=new SolidBrush((e.State&DrawItemState.Selected)!=0?ThemePalette.BgCardHover:ThemePalette.BgInput);e.Graphics.FillRectangle(bg,e.Bounds);if(e.Index>=0)TextRenderer.DrawText(e.Graphics,_ip.GetItemText(_ip.Items[e.Index]),_ip.Font,e.Bounds,ThemePalette.TextPrimary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);};
         _receive.Click+=async(_,_)=>await Receive();
@@ -55,6 +56,7 @@ internal sealed class LanTransferForm : Form
         _qr.Click+=(_,_)=>ShowPairingQr();
         _find.Click+=async(_,_)=>await FindDevices();
         _projection.Click+=(_,_)=>{if(_busy!=null)return;using var dlg=new ProjectionForm(_vi);dlg.ShowDialog(this);};
+        _assistance.Click+=(_,_)=>{if(_busy!=null)return;using var dlg=new AssistanceForm(_vi);dlg.ShowDialog(this);};
         _copy.Click+=(_,_)=>{if(_receiveCode.TextLength!=0)try{Clipboard.SetText(_receiveCode.Text);_status.Text=L("Đã sao chép; chỉ gửi mã cho người tin cậy","Copied; share only with trusted person");}catch{_status.Text=L("Không sao chép được","Clipboard unavailable");}};
         _browse.Click+=(_,_)=>{using var dlg=new OpenFileDialog{CheckFileExists=true,Multiselect=false};if(dlg.ShowDialog(this)==DialogResult.OK){_path=dlg.FileName;_file.Text=Path.GetFileName(_path);}};
         _stop.Click+=(_,_)=>_busy?.Cancel();
@@ -79,7 +81,7 @@ internal sealed class LanTransferForm : Form
     private void SetBusy(bool busy)
     {
         _ip.Enabled=_receive.Enabled=_refresh.Enabled=_browse.Enabled=_send.Enabled=!busy;
-        _sendCode.ReadOnly=busy;_copy.Enabled=_qr.Enabled=busy&&_receiveCode.TextLength>0;_stop.Enabled=busy;_find.Enabled=_projection.Enabled=!busy;
+        _sendCode.ReadOnly=busy;_copy.Enabled=_qr.Enabled=busy&&_receiveCode.TextLength>0;_stop.Enabled=busy;_find.Enabled=_projection.Enabled=_assistance.Enabled=!busy;
     }
     private async Task Run(Func<CancellationToken,Task> op)
     {

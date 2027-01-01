@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.24 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.25 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -353,7 +353,8 @@ internal static class Program
                 !controls.OfType<Button>().Any(b=>b.Text=="Mã QR"&&!b.Enabled)||
                 !controls.OfType<Label>().Any(l=>l.Text=="Mã ngắn PC"&&l.Visible)||
                 !controls.OfType<Button>().Any(b=>b.Text=="Tìm thiết bị"&&b.Enabled)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Chiếu màn hình / TV"&&b.Enabled))
+                !controls.OfType<Button>().Any(b=>b.Text=="Chiếu màn hình / TV"&&b.Enabled)||
+                !controls.OfType<Button>().Any(b=>b.Text=="Hỗ trợ từ xa"&&b.Enabled))
                 throw new Exception("Connect fresh UI not safe/visible");
             foreach(var width in new[]{660,560})
             {
@@ -397,6 +398,40 @@ internal static class Program
            ProjectionForm.OpenSettings(ProjectionDestination.Display,_=>throw new IOException("Synthetic error")))
             throw new Exception("Invalid projection launch succeeded");
         Console.WriteLine("Projection native four themes VI/EN, explicit fixed URI and fallback: PASS (no cast/real settings launch)");
+        // No actual remote assistance, Internet sign-in or settings changes on CI.
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            ThemePalette.ApplyTheme(skin);
+            foreach(var vi in new[]{true,false})
+            {
+                var launches=new List<AssistanceDestination>();bool succeed=true;
+                using var dialog=new AssistanceForm(vi,dest=>{launches.Add(dest);return succeed;});
+                dialog.Show();Application.DoEvents();CheckRoundedControls(dialog);
+                if(launches.Count!=0)throw new Exception("Assistance launched on open");
+                var lan=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở Remote Assistance":"Open Remote Assistance"));
+                var quick=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở Quick Assist":"Open Quick Assist"));
+                dialog.Width=540;dialog.PerformLayout();Application.DoEvents();
+                foreach(var button in new[]{lan,quick})
+                    if(!button.Visible||!button.Enabled||button.Right>button.Parent!.ClientSize.Width+1||button.Bottom>button.Parent.ClientSize.Height+1)
+                        throw new Exception("Assistance control clipped: "+button.Text);
+                using(var shot=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(shot,new Rectangle(Point.Empty,dialog.Size));shot.Save(Path.Combine("ui-evidence",$"assistance-{skin}-{(vi?"vi":"en")}.png"));}
+                lan.PerformClick();quick.PerformClick();Application.DoEvents();
+                if(!launches.SequenceEqual(new[]{AssistanceDestination.LanInvitation,AssistanceDestination.QuickAssist}))throw new Exception("Assistance destination not fixed");
+                succeed=false;quick.PerformClick();Application.DoEvents();
+                if(!Descendants(dialog).OfType<Label>().Any(l=>l.Text.Contains("Ctrl + Win + Q",StringComparison.Ordinal)))
+                    throw new Exception("Quick Assist fallback missing");
+                lan.PerformClick();Application.DoEvents();
+                if(!Descendants(dialog).OfType<Label>().Any(l=>l.Text.StartsWith(vi?"Không mở được":"Unable to open",StringComparison.Ordinal)))
+                    throw new Exception("LAN Assistance fallback missing");
+                dialog.Close();
+            }
+        }
+        int badAssistanceCalls=0;
+        if(AssistanceForm.TryLaunch((AssistanceDestination)99,_=>{badAssistanceCalls++;return true;})||badAssistanceCalls!=0||
+           AssistanceForm.TryLaunch(AssistanceDestination.QuickAssist,_=>throw new IOException("Synthetic error")))
+            throw new Exception("Assistance invalid/failed target accepted");
+        Console.WriteLine("Remote assistance native four themes VI/EN, fixed Windows tool launch and fallback: PASS (no actual remote session)");
+
 
         // QR library rendered with artificial ticket; never generates a live pairing secret in screenshots.
         using(var generator=new QRCoder.QRCodeGenerator())
