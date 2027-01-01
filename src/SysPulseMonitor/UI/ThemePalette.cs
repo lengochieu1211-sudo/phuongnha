@@ -36,7 +36,7 @@ internal static class ThemePalette
     public static Color AccentRose { get; private set; } = Color.FromArgb(248, 113, 113);
 
     public static Color AccentPrimaryBg { get; private set; } = Color.FromArgb(14, 116, 144);
-    public static Color AccentPrimaryHover { get; private set; } = Color.FromArgb(8, 145, 178);
+    public static Color AccentPrimaryHover { get; private set; } = Color.FromArgb(21, 94, 117);
     public static Color AccentSuccessBg { get; private set; } = Color.FromArgb(15, 118, 110);
     public static Color AccentDangerBg { get; private set; } = Color.FromArgb(185, 28, 28);
 
@@ -74,9 +74,9 @@ internal static class ThemePalette
             AccentAmber = Color.FromArgb(217, 119, 6);
             AccentRose = Color.FromArgb(225, 29, 72);
 
-            AccentPrimaryBg = Color.FromArgb(14, 165, 233);
-            AccentPrimaryHover = Color.FromArgb(2, 132, 199);
-            AccentSuccessBg = Color.FromArgb(5, 150, 105);
+            AccentPrimaryBg = Color.FromArgb(3, 105, 161);
+            AccentPrimaryHover = Color.FromArgb(7, 89, 133);
+            AccentSuccessBg = Color.FromArgb(4, 120, 87);
             AccentDangerBg = Color.FromArgb(225, 29, 72);
             return;
         }
@@ -107,8 +107,8 @@ internal static class ThemePalette
             AccentAmber = Color.FromArgb(251, 191, 36);
             AccentRose = Color.FromArgb(251, 113, 133);
 
-            AccentPrimaryBg = Color.FromArgb(2, 132, 199);
-            AccentPrimaryHover = Color.FromArgb(14, 165, 233);
+            AccentPrimaryBg = Color.FromArgb(3, 105, 161);
+            AccentPrimaryHover = Color.FromArgb(7, 89, 133);
             AccentSuccessBg = Color.FromArgb(15, 118, 110);
             AccentDangerBg = Color.FromArgb(190, 18, 60);
             return;
@@ -146,9 +146,9 @@ internal static class ThemePalette
             AccentAmber = Color.FromArgb(217, 119, 6);     // #D97706
             AccentRose = Color.FromArgb(220, 38, 38);      // #DC2626
 
-            AccentPrimaryBg = Color.FromArgb(2, 132, 199); // Bright crisp blue in Light mode
-            AccentPrimaryHover = Color.FromArgb(3, 105, 161);
-            AccentSuccessBg = Color.FromArgb(5, 150, 105);
+            AccentPrimaryBg = Color.FromArgb(3, 105, 161); // Bright crisp blue in Light mode
+            AccentPrimaryHover = Color.FromArgb(7, 89, 133);
+            AccentSuccessBg = Color.FromArgb(4, 120, 87);
             AccentDangerBg = Color.FromArgb(220, 38, 38);
         }
         else
@@ -176,7 +176,7 @@ internal static class ThemePalette
             AccentRose = Color.FromArgb(248, 113, 113);
 
             AccentPrimaryBg = Color.FromArgb(14, 116, 144);
-            AccentPrimaryHover = Color.FromArgb(8, 145, 178);
+            AccentPrimaryHover = Color.FromArgb(21, 94, 117);
             AccentSuccessBg = Color.FromArgb(15, 118, 110);
             AccentDangerBg = Color.FromArgb(185, 28, 28);
         }
@@ -474,7 +474,7 @@ internal static class ThemePalette
         btn.FlatAppearance.BorderSize = 0;
         btn.FlatAppearance.BorderColor = AccentCyan;
         btn.FlatAppearance.MouseOverBackColor = AccentPrimaryHover;
-        btn.FlatAppearance.MouseDownBackColor = AccentCyan;
+        btn.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(AccentPrimaryBg);
     }
 
     public static void StyleDangerButton(Button btn)
@@ -485,7 +485,7 @@ internal static class ThemePalette
         btn.ForeColor = Color.White;
         btn.FlatAppearance.BorderSize = 0;
         btn.FlatAppearance.BorderColor = AccentRose;
-        btn.FlatAppearance.MouseOverBackColor = AccentRose;
+        btn.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(AccentDangerBg);
         btn.FlatAppearance.MouseDownBackColor = AccentDangerBg;
     }
 
@@ -549,14 +549,14 @@ internal static class ThemePalette
                 btn.ForeColor = Color.White;
                 btn.FlatAppearance.BorderColor = AccentCyan;
                 btn.FlatAppearance.MouseOverBackColor = AccentPrimaryHover;
-                btn.FlatAppearance.MouseDownBackColor = AccentCyan;
+                btn.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(AccentPrimaryBg);
             }
             else if (btag == "btn-danger")
             {
                 btn.BackColor = AccentDangerBg;
                 btn.ForeColor = Color.White;
                 btn.FlatAppearance.BorderColor = AccentRose;
-                btn.FlatAppearance.MouseOverBackColor = AccentRose;
+                btn.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(AccentDangerBg);
                 btn.FlatAppearance.MouseDownBackColor = AccentDangerBg;
             }
             else if (btag == "btn-preset")

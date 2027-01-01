@@ -107,3 +107,8 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 ### 1.4.26 TEST — nhắc lịch độc lập và dữ liệu cảm biến mới
 - Nhắc lịch chạy riêng mỗi 5 giây, không đợi UAC hoặc đọc cảm biến.
 - Không ghi CSV/phát cảnh báo phần cứng với mẫu quá hạn; mẫu trùng không đánh giá lại. Thanh trạng thái ghi rõ dữ liệu cũ.
+
+### 1.4.27 TEST — đồng bộ giao diện
+- Nút chính, nút cảnh báo và trạng thái hover/nhấn có tương phản chữ trắng được kiểm tra.
+- Hai cửa sổ Connect chia thẻ nội dung, nút cùng chiều cao, trạng thái riêng; thông báo LAN dài xuống dòng thay vì bị cắt.
+- Giữ nguyên giao thức, quyền truy cập và cơ chế mở công cụ Windows.

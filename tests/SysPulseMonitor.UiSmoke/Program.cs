@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.26 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.27 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -75,12 +75,14 @@ internal static class Program
         }
         Console.WriteLine("System tools timer/process/advice actual WinForms: PASS (no power or process action executed)");
         var durations = new List<double>();
+        var capturedThemes = new HashSet<AppThemeMode>();
         foreach (var mode in new[] { AppThemeMode.Dark, AppThemeMode.Light, AppThemeMode.LiquidGlass, AppThemeMode.LiquidGlassDark, AppThemeMode.Light })
         {
             settings.ThemeMode = mode;
             ThemePalette.ApplyTheme(mode);
             form.ApplyCurrentTheme();
             Application.DoEvents();
+            bool captureTheme=capturedThemes.Add(mode);
             for (int i = 0; i < pages.Length; i++)
             {
                 var sw = Stopwatch.StartNew();
@@ -122,12 +124,12 @@ internal static class Program
                             throw new Exception($"Stale rendered cell style: {mode} tab {i} row {row.Index} expected {expected} got {style.BackColor}");
                     }
                 }
-                if(i==2 && (mode==AppThemeMode.LiquidGlass || mode==AppThemeMode.LiquidGlassDark))
+                if(captureTheme)
                 {
                     Directory.CreateDirectory("ui-evidence");
-                    using var glass=new Bitmap(form.Width,form.Height);
-                    form.DrawToBitmap(glass,new Rectangle(Point.Empty,form.Size));
-                    glass.Save(Path.Combine("ui-evidence",mode+"-board.png"));
+                    using var tabShot=new Bitmap(form.Width,form.Height);
+                    form.DrawToBitmap(tabShot,new Rectangle(Point.Empty,form.Size));
+                    tabShot.Save(Path.Combine("ui-evidence",$"main-{mode}-tab-{i:00}.png"));
                 }
                 Console.WriteLine($"{mode} tab {i}: {sw.Elapsed.TotalMilliseconds:F1} ms");
             }
@@ -351,30 +353,44 @@ internal static class Program
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {
             ThemePalette.ApplyTheme(skin);
-            using var connect=new LanTransferForm(true);connect.Show();Application.DoEvents();
-            CheckRoundedControls(connect);
-            var controls=Descendants(connect).ToArray();
-            if(!controls.OfType<Button>().Any(b=>b.Text=="Bắt đầu nhận"&&b.Visible)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Gửi file"&&b.Visible)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Sao chép mã"&&!b.Enabled)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Mã QR"&&!b.Enabled)||
-                !controls.OfType<Label>().Any(l=>l.Text=="Mã ngắn PC"&&l.Visible)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Tìm thiết bị"&&b.Enabled)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Chiếu màn hình / TV"&&b.Enabled)||
-                !controls.OfType<Button>().Any(b=>b.Text=="Hỗ trợ từ xa"&&b.Enabled))
-                throw new Exception("Connect fresh UI not safe/visible");
-            foreach(var width in new[]{660,560})
+            using(var primary=new Button())
+            using(var danger=new Button())
             {
-                connect.Width=width;connect.PerformLayout();Application.DoEvents();
-                foreach(var b in controls.OfType<Button>().Where(b=>b.Visible))
-                    if(b.Right>b.Parent!.ClientSize.Width+1||b.Bottom>b.Parent.ClientSize.Height+1)throw new Exception("Connect clipped control: "+b.Text);
-                using var shot=new Bitmap(connect.Width,connect.Height);
-                connect.DrawToBitmap(shot,new Rectangle(Point.Empty,connect.Size));
-                shot.Save(Path.Combine("ui-evidence",$"connect-{skin}-{width}.png"));
+                ThemePalette.StylePrimaryButton(primary);ThemePalette.StyleDangerButton(danger);
+                foreach(var button in new[]{primary,danger})
+                    CheckButtonContrast(button,skin.ToString());
+                if(Contrast(Color.White,ThemePalette.AccentSuccessBg)<4.5)
+                    throw new Exception("Insufficient white text contrast on success button: "+skin);
             }
-            connect.Close();
+            foreach(var vi in new[]{true,false})
+            {
+                using var connect=new LanTransferForm(vi);connect.Show();Application.DoEvents();
+                CheckRoundedControls(connect);
+                var controls=Descendants(connect).ToArray();
+                Button Find(string vietnamese,string english)=>controls.OfType<Button>().Single(b=>b.Text==(vi?vietnamese:english));
+                if(!Find("Bắt đầu nhận","Start receiving").Visible||!Find("Gửi file","Send file").Visible||
+                   Find("Dừng","Stop").Enabled||Find("Sao chép mã","Copy code").Enabled||Find("Mã QR","QR code").Enabled||
+                   !controls.OfType<Label>().Any(l=>l.Text==(vi?"Mã ngắn PC":"PC short code")&&l.Visible)||
+                   !Find("Tìm thiết bị","Find devices").Enabled||!Find("Chiếu màn hình / TV","Project screen / TV").Enabled||
+                   !Find("Hỗ trợ từ xa","Remote assistance").Enabled)
+                    throw new Exception("Connect fresh UI not safe/visible");
+                foreach(var width in new[]{660,560})
+                {
+                    connect.Size=new Size(width,connect.MinimumSize.Height);connect.PerformLayout();Application.DoEvents();
+                    CheckDialogGeometry(connect);
+                    var status=(Label)typeof(LanTransferForm).GetField("_status",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(connect)!;
+                    var saved=status.Text;
+                    status.Text=vi?"Không hoàn tất. Kiểm tra mã, Wi-Fi, quyền mạng, dung lượng và file.":"Not completed. Check pairing, Wi-Fi, network permissions, free space and file.";
+                    CheckLabelFits(status);
+                    status.Text=saved;
+                    using var shot=new Bitmap(connect.Width,connect.Height);
+                    connect.DrawToBitmap(shot,new Rectangle(Point.Empty,connect.Size));
+                    shot.Save(Path.Combine("ui-evidence",$"connect-{skin}-{(vi?"vi":"en")}-{width}.png"));
+                }
+                connect.Close();
+            }
         }
+        Console.WriteLine("Four themes primary/danger normal-hover-pressed and success text contrast >= 4.5:1 PASS");
         Console.WriteLine("SysPulse Connect native four theme UI, no network session on open: PASS");
         // Explicit documented Settings launch only, injected test launcher does not open Windows Settings.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
@@ -388,7 +404,7 @@ internal static class Program
                 if(launches.Count!=0)throw new Exception("Projection launched on open");
                 var display=Descendants(projection).OfType<Button>().Single(b=>b.Text==(vi?"Cài đặt màn hình":"Display settings"));
                 var receive=Descendants(projection).OfType<Button>().Single(b=>b.Text==(vi?"Nhận chiếu trên PC":"Project to this PC"));
-                projection.Width=520;projection.PerformLayout();Application.DoEvents();
+                projection.Size=projection.MinimumSize;projection.PerformLayout();Application.DoEvents();CheckDialogGeometry(projection);
                 foreach(var button in new[]{display,receive})
                     if(!button.Visible||!button.Enabled||button.Right>button.Parent!.ClientSize.Width+1||button.Bottom>button.Parent.ClientSize.Height+1)
                         throw new Exception("Projection control clipped: "+button.Text);
@@ -398,6 +414,7 @@ internal static class Program
                 succeed=false;display.PerformClick();Application.DoEvents();
                 if(!Descendants(projection).OfType<Label>().Any(l=>l.Text.StartsWith(vi?"Không mở được":"Unable to open",StringComparison.Ordinal)))
                     throw new Exception("Projection failure not shown");
+                CheckDialogGeometry(projection);
                 projection.Close();
             }
         }
@@ -418,7 +435,7 @@ internal static class Program
                 if(launches.Count!=0)throw new Exception("Assistance launched on open");
                 var lan=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở Remote Assistance":"Open Remote Assistance"));
                 var quick=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở Quick Assist":"Open Quick Assist"));
-                dialog.Width=540;dialog.PerformLayout();Application.DoEvents();
+                dialog.Size=dialog.MinimumSize;dialog.PerformLayout();Application.DoEvents();CheckDialogGeometry(dialog);
                 foreach(var button in new[]{lan,quick})
                     if(!button.Visible||!button.Enabled||button.Right>button.Parent!.ClientSize.Width+1||button.Bottom>button.Parent.ClientSize.Height+1)
                         throw new Exception("Assistance control clipped: "+button.Text);
@@ -431,6 +448,7 @@ internal static class Program
                 lan.PerformClick();Application.DoEvents();
                 if(!Descendants(dialog).OfType<Label>().Any(l=>l.Text.StartsWith(vi?"Không mở được":"Unable to open",StringComparison.Ordinal)))
                     throw new Exception("LAN Assistance fallback missing");
+                CheckDialogGeometry(dialog);
                 dialog.Close();
             }
         }
@@ -502,6 +520,47 @@ internal static class Program
         for (int i = 1; i < buttons.Length; i++)
             if (buttons[i-1].Right > buttons[i].Left)
                 throw new Exception("Header actions overlap");
+    }
+
+    private static double Contrast(Color fg, Color bg)
+    {
+        static double Linear(byte channel)
+        { double v=channel/255.0;return v<=0.04045?v/12.92:Math.Pow((v+0.055)/1.055,2.4); }
+        static double L(Color c)=>0.2126*Linear(c.R)+0.7152*Linear(c.G)+0.0722*Linear(c.B);
+        double a=L(fg),b=L(bg);
+        return (Math.Max(a,b)+0.05)/(Math.Min(a,b)+0.05);
+    }
+
+    private static void CheckButtonContrast(Button button,string theme)
+    {
+        foreach(var fill in new[]{button.BackColor,button.FlatAppearance.MouseOverBackColor,button.FlatAppearance.MouseDownBackColor})
+            if(Contrast(button.ForeColor,fill)<4.5)
+                throw new Exception($"Low contrast {theme} {button.Tag}: {Contrast(button.ForeColor,fill):0.00}");
+    }
+
+    private static void CheckLabelFits(Label label)
+    {
+        if(!label.Visible||string.IsNullOrEmpty(label.Text))return;
+        var size=TextRenderer.MeasureText(label.Text,label.Font,new Size(Math.Max(1,label.ClientSize.Width-2),32767),
+            TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.TextBoxControl);
+        if(size.Height>label.ClientSize.Height+3)throw new Exception("Label clipped: "+label.Text+" "+size+" / "+label.ClientSize);
+    }
+
+    private static void CheckDialogGeometry(Control root)
+    {
+        foreach(var control in Descendants(root).Where(c=>c.Visible&&(c is Button or Label)))
+        {
+            if(control.Parent is null||control.Right>control.Parent.ClientSize.Width+1||control.Bottom>control.Parent.ClientSize.Height+1||
+               control.Left<0||control.Top<0)throw new Exception("Dialog control clipped: "+control.Text);
+            if(control is Label label)CheckLabelFits(label);
+            if(control is Button b)
+            {
+                var text=TextRenderer.MeasureText(b.Text,b.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+                if(text.Width>b.ClientSize.Width-4||text.Height>b.ClientSize.Height)
+                    throw new Exception("Dialog button text clipped: "+b.Text);
+                if(b.Enabled&&((b.Tag as string) is "btn-primary" or "btn-danger"))CheckButtonContrast(b,ThemePalette.CurrentMode.ToString());
+            }
+        }
     }
 
     private static void CheckRoundedControls(Control root)
