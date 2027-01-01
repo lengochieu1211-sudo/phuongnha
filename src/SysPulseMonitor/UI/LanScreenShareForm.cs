@@ -131,7 +131,7 @@ internal sealed class LanScreenShareForm : Form
             _shareCode.Text=host.Code;_copy.Enabled=true;
             Status(L("Chờ yêu cầu (3 phút). Gửi mã riêng cho máy xem; chưa ghi hình.","Waiting for request (3 minutes). Share code privately; no screen capture yet."));
             await host.ShareAsync(Approve,token=>Task.Run(()=>Capture(screen,token),token),
-                ()=>OnUi(()=>{TopMost=true;Text=L("ĐANG CHIA SẺ · SysPulse Connect","SHARING · SysPulse Connect");Status(L("ĐANG CHIA SẺ MÀN HÌNH · chỉ xem · tự dừng sau 15 phút. Bấm Dừng để ngắt ngay.","SHARING SCREEN · view only · ends after 15 minutes. Press Stop to disconnect.");)},ct).GetAwaiter().GetResult(),ct);
+                ()=>OnUi(()=>{TopMost=true;Text=L("ĐANG CHIA SẺ · SysPulse Connect","SHARING · SysPulse Connect");Status(L("ĐANG CHIA SẺ MÀN HÌNH · chỉ xem · tự dừng sau 15 phút. Bấm Dừng để ngắt ngay.","SHARING SCREEN · view only · ends after 15 minutes. Press Stop to disconnect."));},ct).GetAwaiter().GetResult(),ct);
         });
     }
     private async Task View()
