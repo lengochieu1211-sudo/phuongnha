@@ -68,7 +68,7 @@ function setup(role){
 }
 function bind(s,dc){
  s.dc=dc;dc.binaryType='arraybuffer';dc.bufferedAmountLowThreshold=65536;
- dc.onopen=()=>activate(s).catch(e=>fail(s,e));dc.onerror=()=>fail(s,'Lỗi kênh dữ liệu');dc.onclose=()=>fail(s,'Kênh đã đóng');
+ dc.onopen=()=>activate(s).catch(e=>fail(s,e));dc.onerror=()=>fail(s,'Lỗi kênh dữ liệu');dc.onclose=()=>{if(current(s)&&s.stage==='declined')reset('Đã từ chối nhận file.');else fail(s,'Kênh đã đóng');};
  dc.onmessage=e=>{s.chain=s.chain.then(()=>onMessage(s,e.data)).catch(err=>fail(s,err));};
 }
 async function gather(s){

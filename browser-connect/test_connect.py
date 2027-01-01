@@ -1,4 +1,4 @@
-from playwright.sync_api import sync_playwright,expect
+from playwright.sync_api import sync_playwright,expect,TimeoutError as PlaywrightTimeoutError
 import pathlib,threading,functools,http.server,socketserver,hashlib,tempfile,json,base64,time,os
 root=pathlib.Path(__file__).parent
 out=root/'evidence';out.mkdir(exist_ok=True)
@@ -34,7 +34,9 @@ with sync_playwright() as p:
   expect(a.locator('#send')).to_be_enabled(timeout=22000);expect(c.locator('#send')).to_be_enabled(timeout=22000)
  def stop():
   for page in [a,c]:
-   if page.locator('#stop').is_enabled():page.locator('#stop').click()
+   if page.locator('#stop').is_enabled():
+    try: page.locator('#stop').click(timeout=1000)
+    except PlaywrightTimeoutError: expect(page.locator('#offer')).to_be_enabled(timeout=5000)
   for page in [a,c]:expect(page.locator('#offer')).to_be_enabled()
  check('initial secure context and no early send',lambda: (expect(a.locator('#send')).to_be_disabled(),expect(c.locator('#send')).to_be_disabled()))
  check('real WebRTC direct host-only pairing with bilateral verification',pair)
@@ -71,6 +73,30 @@ with sync_playwright() as p:
   c.locator('#answer').click();c.locator('#incoming').fill('SPW1:'+base64.b64encode(json.dumps(data).encode()).decode());c.locator('#apply').click()
   expect(c.locator('#notice')).to_contain_text('relay');expect(c.locator('#send')).to_be_disabled()
  check('SDP relay candidate rejected',bad_code)
+ stop();pair()
+ def corrupt():
+  a.evaluate("""() => { const original=RTCDataChannel.prototype.send; let altered=false;
+  RTCDataChannel.prototype.send=function(data){if(!altered && data instanceof ArrayBuffer && data.byteLength){altered=true;const bytes=new Uint8Array(data.slice(0));bytes[0]^=255;return original.call(this,bytes.buffer);}return original.call(this,data);};
+  window.restoreSyntheticSend=()=>RTCDataChannel.prototype.send=original; }""")
+  try:
+   a.locator('#file').set_input_files({'name':'corrupt.bin','mimeType':'application/octet-stream','buffer':b'original-bytes'})
+   a.locator('#send').click();expect(c.locator('#receive-panel')).to_be_visible();c.locator('#accept').click()
+   expect(c.locator('#notice')).to_contain_text('SHA-256 không khớp');expect(c.locator('#download')).to_be_disabled()
+  finally: a.evaluate('window.restoreSyntheticSend()')
+ check('corruption injected in test-only sender: hash mismatch blocks download',corrupt)
+ stop();pair()
+ def cancel_pending():
+  a.locator('#file').set_input_files({'name':'cancel.bin','mimeType':'application/octet-stream','buffer':b'cancel'})
+  a.locator('#send').click();expect(c.locator('#receive-panel')).to_be_visible()
+  c.locator('#stop').click();expect(c.locator('#download')).to_be_disabled();expect(a.locator('#offer')).to_be_enabled(timeout=10000)
+ check('stop pending transfer before acceptance',cancel_pending)
+ stop()
+ def expired_code():
+  a.locator('#offer').click();expect(a.locator('#outgoing')).not_to_have_value('',timeout=22000)
+  raw=a.locator('#outgoing').input_value();data=json.loads(base64.b64decode(raw[5:]));data['exp']=1
+  c.locator('#answer').click();c.locator('#incoming').fill('SPW1:'+base64.b64encode(json.dumps(data).encode()).decode());c.locator('#apply').click()
+  expect(c.locator('#notice')).to_contain_text('hết hạn');expect(c.locator('#send')).to_be_disabled()
+ check('expired pairing rejected',expired_code)
  stop()
  assert not errors,errors
  assert not external,external
