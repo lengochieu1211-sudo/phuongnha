@@ -13,9 +13,9 @@
     <AssemblyName>SysPulseMonitor.TEST</AssemblyName>
     <RootNamespace>SysPulseMonitor</RootNamespace>
     <CompactVoiceUpdate Condition="'$(CompactVoiceUpdate)' == ''">true</CompactVoiceUpdate>
-    <Version>1.4.21</Version>
-    <AssemblyVersion>1.4.21.0</AssemblyVersion>
-    <FileVersion>1.4.21.0</FileVersion>
+    <Version>1.4.22</Version>
+    <AssemblyVersion>1.4.22.0</AssemblyVersion>
+    <FileVersion>1.4.22.0</FileVersion>
     <Product>SysPulse Monitor</Product>
     <Company>SysPulse</Company>
     <Description>Native Windows 10/11 Hardware &amp; Sensor Monitor (CPU-Z + HWMonitor + Taskbar &amp; Floating Overlay, No WebView)</Description>
@@ -32,10 +32,12 @@
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="System.Management" Version="10.0.2" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
     <PackageReference Include="System.Speech" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Resources\Licenses\QRCoder-MIT.txt" LogicalName="SysPulseMonitor.Resources.Licenses.QRCoder-MIT.txt" />
     <EmbeddedResource Include="Resources\app.ico" LogicalName="SysPulseMonitor.Resources.app.ico" />
     <EmbeddedResource Include="Resources\VoicePackManifest.txt" LogicalName="SysPulseMonitor.Resources.VoicePackManifest.txt" />
     <EmbeddedResource Include="Resources\logo.png" LogicalName="SysPulseMonitor.Resources.logo.png" />

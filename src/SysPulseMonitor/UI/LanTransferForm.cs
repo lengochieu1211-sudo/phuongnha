@@ -11,9 +11,11 @@ internal sealed class LanTransferForm : Form
     private readonly TextBox _receiveCode=new(){ReadOnly=true,Multiline=true,WordWrap=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
     private readonly TextBox _sendCode=new(){Multiline=true,WordWrap=true,MaxLength=1024,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
     private readonly TextBox _file=new(){ReadOnly=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
-    private readonly Button _receive=new(),_copy=new(),_browse=new(),_send=new(),_stop=new(),_refresh=new();
+    private readonly Button _receive=new(),_copy=new(),_browse=new(),_send=new(),_stop=new(),_refresh=new(),_qr=new(),_find=new();
+    private Form? _qrWindow;
+    private LanPeer? _selectedPeer;
     private readonly Label _status=new(){Dock=DockStyle.Fill,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
-    private readonly ProgressBar _progress=new(){Dock=DockStyle.Fill,Style=ProgressBarStyle.Continuous,Maximum=100};
+    private readonly ConnectProgress _progress=new(){Dock=DockStyle.Fill};
     private CancellationTokenSource? _busy;
     private bool _closing;
     private long _total;
@@ -32,18 +34,22 @@ internal sealed class LanTransferForm : Form
         grid.Controls.Add(Caption(L("Địa chỉ LAN","LAN address")),0,2);grid.Controls.Add(_ip,1,2);
         grid.Controls.Add(Caption(L("Mã ghép phiên","Pairing code")),0,3);grid.Controls.Add(_receiveCode,1,3);
         var receiveActions=Flow();ButtonStyle(_receive,L("Bắt đầu nhận","Start receiving"),true);ButtonStyle(_copy,L("Sao chép mã","Copy code"));ButtonStyle(_refresh,L("Làm mới mạng","Refresh network"));
-        receiveActions.Controls.AddRange(new Control[]{_receive,_copy,_refresh});Span(grid,receiveActions,4);
+        ButtonStyle(_qr,L("Mã QR","QR code"));
+        receiveActions.Controls.AddRange(new Control[]{_receive,_copy,_qr,_refresh});Span(grid,receiveActions,4);
         var sendHeader=Caption(L("GỬI FILE","SEND FILE"));sendHeader.Tag="accent";Span(grid,sendHeader,5);
         grid.Controls.Add(Caption(L("Mã bên nhận","Receiver code")),0,6);grid.Controls.Add(_sendCode,1,6);
         grid.Controls.Add(Caption(L("Tệp đã chọn","Selected file")),0,7);grid.Controls.Add(_file,1,7);
         var sendActions=Flow();ButtonStyle(_browse,L("Chọn file","Choose file"));ButtonStyle(_send,L("Gửi file","Send file"),true);ButtonStyle(_stop,L("Dừng","Stop"));
-        sendActions.Controls.AddRange(new Control[]{_browse,_send,_stop});Span(grid,sendActions,8);
+        ButtonStyle(_find,L("Tìm thiết bị","Find devices"));
+        sendActions.Controls.AddRange(new Control[]{_browse,_send,_stop,_find});Span(grid,sendActions,8);
         Span(grid,_progress,9);Span(grid,_status,10);
         _ip.DrawMode=DrawMode.OwnerDrawFixed;
         _ip.DrawItem+=(_,e)=>{using var bg=new SolidBrush((e.State&DrawItemState.Selected)!=0?ThemePalette.BgCardHover:ThemePalette.BgInput);e.Graphics.FillRectangle(bg,e.Bounds);if(e.Index>=0)TextRenderer.DrawText(e.Graphics,_ip.GetItemText(_ip.Items[e.Index]),_ip.Font,e.Bounds,ThemePalette.TextPrimary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);};
         _receive.Click+=async(_,_)=>await Receive();
         _send.Click+=async(_,_)=>await Send();
         _refresh.Click+=(_,_)=>RefreshAdresses();
+        _qr.Click+=(_,_)=>ShowPairingQr();
+        _find.Click+=async(_,_)=>await FindDevices();
         _copy.Click+=(_,_)=>{if(_receiveCode.TextLength!=0)try{Clipboard.SetText(_receiveCode.Text);_status.Text=L("Đã sao chép; chỉ gửi mã cho người tin cậy","Copied; share only with trusted person");}catch{_status.Text=L("Không sao chép được","Clipboard unavailable");}};
         _browse.Click+=(_,_)=>{using var dlg=new OpenFileDialog{CheckFileExists=true,Multiselect=false};if(dlg.ShowDialog(this)==DialogResult.OK){_path=dlg.FileName;_file.Text=Path.GetFileName(_path);}};
         _stop.Click+=(_,_)=>_busy?.Cancel();
@@ -68,7 +74,7 @@ internal sealed class LanTransferForm : Form
     private void SetBusy(bool busy)
     {
         _ip.Enabled=_receive.Enabled=_refresh.Enabled=_browse.Enabled=_send.Enabled=!busy;
-        _sendCode.ReadOnly=busy;_copy.Enabled=busy&&_receiveCode.TextLength>0;_stop.Enabled=busy;
+        _sendCode.ReadOnly=busy;_copy.Enabled=_qr.Enabled=busy&&_receiveCode.TextLength>0;_stop.Enabled=busy;_find.Enabled=!busy;
     }
     private async Task Run(Func<CancellationToken,Task> op)
     {
@@ -77,14 +83,14 @@ internal sealed class LanTransferForm : Form
         try{await op(cts.Token);}
         catch(OperationCanceledException){_status.Text=L("Đã dừng hoặc hết thời gian; chưa xác nhận hoàn tất","Stopped or timed out; completion not confirmed");}
         catch{_status.Text=L("Không hoàn tất. Kiểm tra mã, Wi-Fi, quyền mạng, dung lượng và file.","Not completed. Check pairing, Wi-Fi, network permissions, free space and file.");}
-        finally{_busy=null;_receiveCode.Clear();SetBusy(false);if(_closing)Close();}
+        finally{_busy=null;_qrWindow?.Close();_receiveCode.Clear();SetBusy(false);if(_closing)Close();}
     }
     private IProgress<long> TransferProgress()=>new System.Progress<long>(n=>{if(!IsDisposed&&_busy!=null)_progress.Value=_total>0?(int)Math.Clamp(n*100.0/_total,0,100):0;});
     private async Task Send()
     {
         string? path=_path;string code=_sendCode.Text.Trim();
         if(path==null||!File.Exists(path)||string.IsNullOrWhiteSpace(code)){_status.Text=L("Chọn file và nhập mã bên nhận","Choose file and enter receiver code");return;}
-        try{LanFileTransfer.DecodeTicket(code);_total=new FileInfo(path).Length;}
+        try{var ticket=LanFileTransfer.DecodeTicket(code);if(_selectedPeer!=null&&!_selectedPeer.Matches(ticket)){_status.Text=L("Mã không khớp thiết bị đã chọn; tìm lại hoặc bỏ chọn.","Code does not match selected device; search or clear selection.");return;}_total=new FileInfo(path).Length;}
         catch{_status.Text=L("Mã hoặc file không hợp lệ","Invalid pairing or file");return;}
         if(_total>LanFileTransfer.MaxFileBytes){_status.Text=L("File vượt 2 GiB","File exceeds 2 GiB");return;}
         if(!Confirm(L($"Gửi {Path.GetFileName(path)} ({_total:N0} byte) đến thiết bị có mã này? Chỉ tiếp tục nếu mã do bên nhận tin cậy cung cấp.",$"Send {Path.GetFileName(path)} ({_total:N0} bytes) to this paired device? Continue only if the code came from the intended recipient.")))return;
@@ -97,12 +103,70 @@ internal sealed class LanTransferForm : Form
         await Run(async ct=>{
             using var session=new LanReceiveSession(address);
             _receiveCode.Text=LanFileTransfer.EncodeTicket(session.Ticket);
-            _copy.Enabled=true;
-            _status.Text=L("Đang chờ thiết bị · mã dùng một lần","Waiting for peer · one-time code");
-            string? saved=await session.ReceiveAsync(ApproveOffer,TransferProgress(),ct);
+            _copy.Enabled=_qr.Enabled=true;
+            _status.Text=L("Đang chờ · SysPulse-","Waiting · SysPulse-")+session.Ticket.CertificateSha256[..8];
+            // Optional multicast discovery is best-effort; manual ticket remains available.
+            using var advert=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var announcing=Task.Run(async()=>{try{await LanDiscovery.AdvertiseAsync(session.Ticket,advert.Token);}catch{}});
+            string? saved;
+            try{saved=await session.ReceiveAsync(ApproveOffer,TransferProgress(),ct);}
+            finally{advert.Cancel();await announcing;}
             if(saved!=null){_progress.Value=100;_status.Text=L("Đã nhận, xác minh và lưu file","Received, verified and saved");}
             else _status.Text=L("Đã từ chối nhận file","File declined");
         });
+    }
+    private void ShowPairingQr()
+    {
+        if(_receiveCode.TextLength==0||_busy==null||_qrWindow!=null)return;
+        try
+        {
+            using var generator=new QRCoder.QRCodeGenerator();
+            using var data=generator.CreateQrCode(_receiveCode.Text,QRCoder.QRCodeGenerator.ECCLevel.M);
+            using var renderer=new QRCoder.QRCode(data);
+            using var bitmap=renderer.GetGraphic(6);
+            using var dlg=new Form{Text=L("Mã ghép một lần · chỉ chia sẻ với người tin cậy","One-time pairing · trusted recipient only"),Size=new Size(430,465),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,Tag="window"};
+            var tip=new Label{Dock=DockStyle.Bottom,Height=44,Text=L("Quét bằng SysPulse Connect hoặc sao chép mã. Không đăng mã công khai.","Scan in SysPulse Connect or copy code. Never publish this code."),TextAlign=ContentAlignment.MiddleCenter};
+            var view=new PictureBox{Dock=DockStyle.Fill,Image=bitmap,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.White};
+            dlg.Controls.Add(view);dlg.Controls.Add(tip);ThemePalette.RefreshControlTree(dlg,true);
+            _qrWindow=dlg;dlg.ShowDialog(this);
+        }
+        catch{_status.Text=L("Không tạo được QR, dùng sao chép mã.","QR unavailable; copy code instead.");}
+        finally{_qrWindow=null;}
+    }
+    private async Task FindDevices()
+    {
+        if(_ip.SelectedItem is not IPAddress local){_status.Text=L("Chọn địa chỉ LAN riêng","Select private LAN address");return;}
+        _selectedPeer=null;
+        await Run(async ct=>{
+            _status.Text=L("Đang tìm phiên nhận cùng mạng…","Searching active receivers…");
+            var peers=await LanDiscovery.FindAsync(local,ct);
+            if(_closing)return;
+            using var dlg=new Form{Text=L("Thiết bị tìm thấy (chưa xác minh)","Discovered devices (unverified)"),StartPosition=FormStartPosition.CenterParent,Size=new Size(510,300),Tag="window"};
+            var list=new ListBox{Dock=DockStyle.Fill,BackColor=ThemePalette.BgInput,ForeColor=ThemePalette.TextPrimary,IntegralHeight=false};
+            foreach(var peer in peers)list.Items.Add(peer);
+            list.DisplayMember=nameof(LanPeer.Display);
+            var hint=new Label{Dock=DockStyle.Top,Height=48,Text=L("Chọn thiết bị và nhập mã ghép của đúng bên nhận. Tìm thấy không đồng nghĩa tin cậy.","Select a device and enter its pairing code. Discovery is not authentication.")};
+            var buttons=Flow();buttons.Dock=DockStyle.Bottom;buttons.Height=36;
+            var select=new Button();var manual=new Button();ButtonStyle(select,L("Chọn thiết bị","Select peer"),true);ButtonStyle(manual,L("Dùng mã trực tiếp","Use code directly"));
+            select.Enabled=false;list.SelectedIndexChanged+=(_,_)=>select.Enabled=list.SelectedItem is LanPeer;
+            select.Click+=(_,_)=>{_selectedPeer=list.SelectedItem as LanPeer;dlg.DialogResult=DialogResult.OK;};
+            manual.Click+=(_,_)=>{_selectedPeer=null;dlg.Close();};buttons.Controls.AddRange(new Control[]{select,manual});
+            dlg.Controls.Add(list);dlg.Controls.Add(hint);dlg.Controls.Add(buttons);ThemePalette.RefreshControlTree(dlg,true);RoundedChrome.AttachTree(dlg);
+            dlg.ShowDialog(this);
+            _status.Text=_selectedPeer==null?L($"{peers.Count} thiết bị tìm thấy; có thể dùng mã trực tiếp.",$"{peers.Count} devices found; direct code remains available."):_selectedPeer.Display+L(" · chưa xác minh"," · unverified");
+        });
+    }
+    private sealed class ConnectProgress:Control
+    {
+        private int _value;
+        public int Value{get=>_value;set{int v=Math.Clamp(value,0,100);if(v==_value)return;_value=v;Invalidate();}}
+        public ConnectProgress(){SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint,true);}
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);var rect=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));
+            using var bg=new SolidBrush(ThemePalette.BgInput);using var border=new Pen(ThemePalette.BorderSubtle);using var fill=new SolidBrush(ThemePalette.AccentPrimaryBg);
+            e.Graphics.FillRectangle(bg,rect);int w=(int)(rect.Width*_value/100.0);if(w>0)e.Graphics.FillRectangle(fill,1,1,Math.Max(0,w-1),Math.Max(0,rect.Height-1));e.Graphics.DrawRectangle(border,rect);
+        }
     }
     private Task<string?> ApproveOffer(LanOffer offer,CancellationToken ct)
     {

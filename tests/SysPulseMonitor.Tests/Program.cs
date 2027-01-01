@@ -1148,6 +1148,26 @@ try
     }
 }
 finally{Directory.Delete(lanRoot,true);}
+
+// UDP discovery is never authorization. Loopback fixture verifies actual query/reply.
+var discoveryTicket=new LanTicket("192.168.1.3",5555,new string('A',64),new string('B',32));
+string discoveryQuery=LanDiscovery.NewQuery();
+string discoveryReply=LanDiscovery.ReplyFor(discoveryQuery,discoveryTicket)!;
+Assert(!discoveryReply.Contains(discoveryTicket.Token)&&LanDiscovery.ReplyFor("unrelated",discoveryTicket)==null,"Discovery response omits pairing secret and ignores other protocols");
+var discovered=LanDiscovery.ParseReply(discoveryReply,discoveryQuery,System.Net.IPAddress.Parse("192.168.1.3"));
+Assert(discovered!=null&&discovered.Matches(discoveryTicket)&&!discovered.Matches(discoveryTicket with{Port=5556})&&!discovered.Matches(discoveryTicket with{CertificateSha256=new string('C',64)}),"Discovered device must match separately supplied full ticket");
+Assert(LanDiscovery.ParseReply(discoveryReply,LanDiscovery.NewQuery(),System.Net.IPAddress.Parse("192.168.1.3"))==null&&LanDiscovery.ParseReply(discoveryReply,discoveryQuery,System.Net.IPAddress.Parse("8.8.8.8"))==null,"Discovery rejects wrong nonce and public source");
+Assert(LanDiscovery.SameSubnet(System.Net.IPAddress.Parse("192.168.1.3"),System.Net.IPAddress.Parse("192.168.1.9"),System.Net.IPAddress.Parse("255.255.255.0"))&&!LanDiscovery.SameSubnet(System.Net.IPAddress.Parse("192.168.1.3"),System.Net.IPAddress.Parse("192.168.2.9"),System.Net.IPAddress.Parse("255.255.255.0")),"Discovery scoped to chosen subnet");
+using(var responder=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0)))
+using(var seeker=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0)))
+using(var discoverCts=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+{
+    var mask=System.Net.IPAddress.Parse("255.0.0.0");
+    var replyLoop=LanDiscovery.RespondAsync(responder,discoveryTicket,System.Net.IPAddress.Loopback,mask,discoverCts.Token,true);
+    var peers=await LanDiscovery.FindCoreAsync(seeker,(System.Net.IPEndPoint)responder.Client.LocalEndPoint!,System.Net.IPAddress.Loopback,mask,discoverCts.Token,true);
+    Assert(peers.Count==1&&peers[0].Port==5555&&peers[0].CertificateSha256==discoveryTicket.CertificateSha256,"Actual UDP loopback query and nonce-bound response");
+    discoverCts.Cancel();try{await replyLoop;}catch(OperationCanceledException){}
+}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
