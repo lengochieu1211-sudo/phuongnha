@@ -100,6 +100,23 @@ public sealed class SystemHealthReport
 
 public static class DiagnosticsService
 {
+    public static string NetworkTargetLabel(string name,bool vi)=>name switch
+    {
+        "Router / Gateway"=>vi?"Bộ định tuyến / Cổng mạng":"Router / Gateway",
+        "Google Web"=>vi?"Trang Google":"Google Web",
+        _=>name
+    };
+    public static (string Category,string Summary) EventLabel(SystemErrorEntry e,bool vi)
+    {
+        string source=e.Source;
+        if(source=="Microsoft-Windows-Kernel-Power")
+            return (vi?"Tắt nguồn bất thường":"Unexpected shutdown",vi?"Windows ghi nhận lần tắt không đúng quy trình; chưa xác định nguyên nhân.":"Windows recorded an improper shutdown; cause not determined.");
+        if(source is "BugCheck" or "Microsoft-Windows-WER-SystemErrorReporting")
+            return (vi?"Màn hình xanh (BSOD)":"Blue screen (BSOD)",vi?"Windows ghi nhận sự kiện BugCheck; cần đối chiếu mã lỗi.":"Windows recorded a BugCheck event; review the stop code.");
+        if(source=="Microsoft-Windows-WHEA-Logger")
+            return (vi?"Sự kiện phần cứng WHEA":"WHEA hardware event",vi?"Windows ghi nhận sự kiện WHEA; chưa xác định linh kiện lỗi.":"Windows recorded a WHEA event; the faulty component is not established.");
+        return (vi?"Sự kiện ổ đĩa / NTFS":"Disk / NTFS event",vi?$"Windows ghi nhận sự kiện {source} (ID {e.EventId}).":$"Windows recorded a {source} event (ID {e.EventId}).");
+    }
     /// <summary>
     /// Runs a multi-threaded CPU stress test with automatic thermal safety cutoff and thermal throttling detection.
     /// </summary>

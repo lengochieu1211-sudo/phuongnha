@@ -35,6 +35,27 @@ public static class FormattingHelper
         _ => value // Preserve vendor/Windows status when not recognized.
     };
 
+    public static string VoiceStatusLabel(string code,bool vi)=>code switch
+    {
+        "voice:prepare-error" => vi ? "Không chuẩn bị được giọng Việt R2. Kiểm tra gói cài và dung lượng." : "Unable to prepare Vietnamese R2 voice. Check the installer and free space.",
+        "voice:standard-user" => vi ? "Mở SysPulse bằng quyền người dùng thường để dùng giọng tích hợp." : "Open SysPulse as a standard user to use the bundled voice.",
+        "voice:permissions" => vi ? "Chưa xác minh được quyền chạy giọng nói." : "Voice process permissions could not be verified.",
+        "voice:legacy-missing" => vi ? "Chưa có gói giọng Việt R1. Chọn giọng tích hợp R2." : "Vietnamese R1 voice unavailable. Select bundled R2.",
+        "voice:speak-error" => vi ? "Không phát được giọng Việt. Kiểm tra gói giọng và thử lại." : "Unable to play Vietnamese voice. Check the voice pack and retry.",
+        "voice:cancel" => vi ? "Đã dừng chuẩn bị giọng AI." : "Voice preparation cancelled.",
+        _ => code
+    };
+    public static string HardwareTypeLabel(string value,bool vi) => value.Trim().ToUpperInvariant() switch
+    {
+        "" or "UNKNOWN" => vi?"Chưa xác minh":"Unverified",
+        "DISK" => vi?"Ổ đĩa":"Drive",
+        _ => value
+    };
+    public static string DriveMetricLabel(string? media,bool vi) =>
+        media?.Contains("NVMe",StringComparison.OrdinalIgnoreCase)==true?"NVMe":
+        media?.Contains("SSD",StringComparison.OrdinalIgnoreCase)==true?"SSD":
+        media?.Contains("HDD",StringComparison.OrdinalIgnoreCase)==true?"HDD":vi?"Ổ đĩa":"Drive";
+
     public static float ToDisplayTemp(float tempC, bool useFahrenheit) =>
         useFahrenheit ? (tempC * 9f / 5f) + 32f : tempC;
 
@@ -161,12 +182,12 @@ public static class FormattingHelper
 
         if (sel.CpuClock && snap.Cpu.CurrentClockMhz.HasValue)
         {
-            items.Add(("CLK", FormatClock(snap.Cpu.CurrentClockMhz), accentCyan));
+            items.Add((settings.IsVietnamese?"Xung":"CLK", FormatClock(snap.Cpu.CurrentClockMhz), accentCyan));
         }
 
         if (sel.CpuPower && snap.Cpu.PackagePowerW.HasValue)
         {
-            items.Add(("PWR", $"{snap.Cpu.PackagePowerW.Value:0.#}W", accentPurple));
+            items.Add((settings.IsVietnamese?"C.suất":"PWR", $"{snap.Cpu.PackagePowerW.Value:0.#}W", accentPurple));
         }
 
         var gpu = snap.PrimaryGpu;
@@ -188,7 +209,7 @@ public static class FormattingHelper
 
         if (sel.RamUsage)
         {
-            string val = compactLabels
+            string val = snap.Memory.TotalGb<=0||!double.IsFinite(snap.Memory.TotalGb)||!float.IsFinite(snap.Memory.LoadPercent)?"--":compactLabels
                 ? $"{snap.Memory.LoadPercent:0}%"
                 : $"{snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.#}G ({snap.Memory.LoadPercent:0}%)";
             items.Add(("RAM", val, accentPurple));
@@ -201,11 +222,7 @@ public static class FormattingHelper
                 int idx = 1;
                 foreach (var d in snap.Drives.Where(d => d.TempC.HasValue).Take(4))
                 {
-                    string tag = d.MediaType.Contains("NVMe", StringComparison.OrdinalIgnoreCase)
-                        ? $"NVMe{idx}"
-                        : d.MediaType.Contains("SSD", StringComparison.OrdinalIgnoreCase)
-                            ? $"SSD{idx}"
-                            : $"HDD{idx}";
+                    string tag = DriveMetricLabel(d.MediaType,settings.IsVietnamese)+idx;
                     items.Add((
                         tag,
                         FormatTempShort(d.TempC, settings.UseFahrenheit),
@@ -216,9 +233,8 @@ public static class FormattingHelper
             else
             {
                 float? hottest = snap.HottestDriveTempC;
-                string label = snap.Drives.Any(d => d.MediaType.Contains("SSD", StringComparison.OrdinalIgnoreCase) || d.MediaType.Contains("NVMe", StringComparison.OrdinalIgnoreCase))
-                    ? "SSD"
-                    : "HDD";
+                var hottestDrive=snap.Drives.Where(d=>TelemetryValues.Finite(d.TempC).HasValue).OrderByDescending(d=>d.TempC).FirstOrDefault();
+                string label=DriveMetricLabel(hottestDrive?.MediaType,settings.IsVietnamese);
                 items.Add((
                     label,
                     FormatTempShort(hottest, settings.UseFahrenheit),
@@ -257,7 +273,7 @@ public static class FormattingHelper
 
         if (sel.FanRpm && snap.PrimaryFanRpm.HasValue)
         {
-            items.Add(("FAN", $"{snap.PrimaryFanRpm.Value:0} RPM", normalVal));
+            items.Add((settings.IsVietnamese?"Quạt":"Fan", $"{snap.PrimaryFanRpm.Value:0} RPM", normalVal));
         }
 
         if (sel.LunarDate)

@@ -392,7 +392,7 @@ internal sealed class SettingsPanel : Panel
         var chkWrap = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
         var chkStartup = CreateCheckBox(vi ? "Khởi động cùng Windows (quyền thường)" : "Start with Windows (standard user)", _settings.StartWithWindows);
         var chkSensorAuto = CreateCheckBox(vi ? "Ghi nhớ mở quyền cảm biến (lần khởi động sau)" : "Remember sensor access (next launch)", _settings.RememberSensorAccess);
-        string sensorHelp=vi ? "Bản cài đặt trong Program Files: chỉ xin quyền một lần khi cửa sổ mở; vẫn cần xác nhận UAC. Portable mở quyền thủ công."
+        string sensorHelp=vi ? "Bản cài đặt trong Program Files: chỉ xin quyền một lần khi cửa sổ mở; vẫn cần xác nhận UAC. Bản chạy độc lập mở quyền thủ công."
             : "Installed in Program Files: request once when window opens; UAC confirmation still required. Portable requires manual access.";
         _tips.SetToolTip(chkSensorAuto,sensorHelp);
         chkSensorAuto.AccessibleDescription=sensorHelp;
@@ -616,12 +616,12 @@ internal sealed class SettingsPanel : Panel
             }
             catch(OperationCanceledException)
             {
-                _localVoiceStatus = vi ? "Đã dừng chuẩn bị giọng AI." : "Voice preparation cancelled.";
+                _localVoiceStatus = "voice:cancel";
                 UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
             }
             catch(Exception ex)
             {
-                _localVoiceStatus = (vi ? "Chuẩn bị giọng AI lỗi: " : "Voice preparation failed: ") + ex.Message;
+                _localVoiceStatus = "voice:prepare-error";
                 UpdateJarvisVoiceStatusLabel(_settings.IsVietnamese);
             }
             finally
@@ -704,7 +704,7 @@ internal sealed class SettingsPanel : Panel
         if (_lblJarvisVoiceStatus == null || _lblJarvisVoiceStatus.IsDisposed) return;
         if (!string.IsNullOrWhiteSpace(_localVoiceStatus))
         {
-            _lblJarvisVoiceStatus.Text = _localVoiceStatus;
+            _lblJarvisVoiceStatus.Text = FormattingHelper.VoiceStatusLabel(_localVoiceStatus,vi);
             _lblJarvisVoiceStatus.ForeColor = ThemePalette.AccentAmber;
             return;
         }
@@ -719,7 +719,7 @@ internal sealed class SettingsPanel : Panel
         {
             if (_jarvisVoice?.IsCompactVoiceUpdate==true && !_jarvisVoice.BundledVoiceFilesPresent)
             {
-                _lblJarvisVoiceStatus.Text=vi ? "R2 chưa có. Bản cập nhật gọn không kèm giọng; cần Setup đầy đủ cùng phiên bản hoặc mới hơn." : "R2 missing. Compact update excludes the voice pack; use full same-or-newer Setup.";
+                _lblJarvisVoiceStatus.Text=vi ? "R2 chưa có. Bản cập nhật gọn không kèm giọng; cần bộ cài đầy đủ cùng phiên bản hoặc mới hơn." : "R2 missing. Compact update excludes the voice pack; use full same-or-newer Setup.";
                 _lblJarvisVoiceStatus.ForeColor=ThemePalette.AccentAmber;
                 return;
             }

@@ -1489,6 +1489,19 @@ Assert(UpgradeAdvisor.Describe(new HardwareSnapshot(),false).Contains("Physical 
        !UpgradeAdvisor.Describe(new HardwareSnapshot(),false).Contains("0 GB"),"Missing upgrade data is unverified, not zero capacity");
 var upgradeIntent=new JarvisAssistantService().ProcessQuery("Tôi muốn nâng cấp RAM",upgradeFixture,jSettingsVi,Array.Empty<ReminderItem>());
 Assert(upgradeIntent.DirectAction==JarvisActionType.None&&upgradeIntent.Text==upgradeVi,"Pulse upgrade uses same read-only evidence");
+var cloudErrorVi=new CloudAiException("HTTP 401: API key / authentication failed.");
+Assert(cloudErrorVi.LocalizedMessage(true).Contains("Không xác thực")&&cloudErrorVi.LocalizedMessage(false).Contains("authentication"),"Cloud AI HTTP errors localize without raw provider body");
+Assert(new CloudAiException("HTTP 503: provider request failed.").LocalizedMessage(true).Contains("HTTP 503")&&new CloudAiException("unexpected fixture secret").LocalizedMessage(true).Contains("Yêu cầu AI thất bại"),"Unknown cloud error is safe and localized");
+Assert(FormattingHelper.VoiceStatusLabel("voice:standard-user",true).Contains("quyền người dùng thường")&&FormattingHelper.VoiceStatusLabel("voice:standard-user",false).Contains("standard user"),"Voice errors are language-specific without mixed UI text");
+var enEvent=DiagnosticsService.EventLabel(new SystemErrorEntry{Source="Microsoft-Windows-WHEA-Logger",EventId="18"},false);
+var viEvent=DiagnosticsService.EventLabel(new SystemErrorEntry{Source="Microsoft-Windows-WHEA-Logger",EventId="18"},true);
+Assert(enEvent.Category=="WHEA hardware event"&&enEvent.Summary.Contains("not established")&&viEvent.Summary.Contains("chưa xác định"),"Bilingual event summary avoids invented hardware diagnosis");
+var overlayFixture=new HardwareSnapshot{Drives=new(){new(){MediaType="SSD",TempC=38},new(){MediaType="HDD",TempC=55}}};
+var overlaySettings=new AppSettings{Language="vi"};
+var overlaySelect=new MetricSelection{RamUsage=true,DiskTemp=true,DiskAllDrives=false};
+var tokens=FormattingHelper.BuildMetricTokens(overlayFixture,overlaySelect,overlaySettings,true);
+Assert(tokens.Any(x=>x.Label=="RAM"&&x.Value=="--")&&tokens.Any(x=>x.Label=="HDD"&&x.Value.Contains("55"))&&!tokens.Any(x=>x.Label=="SSD"&&x.Value.Contains("55")),"Unknown RAM is not zero; hottest HDD is not mislabelled SSD");
+Assert(FormattingHelper.DriveMetricLabel("Disk",true)=="Ổ đĩa"&&FormattingHelper.DriveMetricLabel("Disk",false)=="Drive","Unknown storage type is not guessed HDD");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

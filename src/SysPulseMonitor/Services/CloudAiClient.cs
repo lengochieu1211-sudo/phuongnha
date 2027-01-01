@@ -9,7 +9,31 @@ namespace SysPulseMonitor.Services;
 
 public enum CloudAiProvider { OpenAI, Gemini, Claude, Groq }
 public sealed record CloudAiTurn(string Role, string Text);
-public sealed class CloudAiException(string message) : Exception(message);
+public sealed class CloudAiException(string message) : Exception(message)
+{
+    public string LocalizedMessage(bool vi)
+    {
+        if(!vi)return Message;
+        return Message switch
+        {
+            "API key missing or invalid format."=>"Thiếu khóa API hoặc định dạng khóa không hợp lệ.",
+            "HTTP 401: API key / authentication failed."=>"HTTP 401: Không xác thực được khóa API.",
+            "HTTP 403: access denied."=>"HTTP 403: Không có quyền truy cập.",
+            "HTTP 404: endpoint or model unavailable."=>"HTTP 404: Địa chỉ API hoặc mô hình không khả dụng.",
+            "HTTP 429: quota / rate limit."=>"HTTP 429: Đã vượt hạn mức hoặc giới hạn tần suất.",
+            "Provider response exceeds 2 MiB."=>"Phản hồi của nhà cung cấp vượt quá 2 MiB.",
+            "Model catalog exceeds limit; no partial list saved."=>"Danh sách mô hình vượt giới hạn; không lưu danh sách thiếu.",
+            "Invalid model pagination; no partial list saved."=>"Phân trang danh sách mô hình không hợp lệ; không lưu danh sách thiếu.",
+            "Model catalog exceeds page limit; no partial list saved."=>"Danh sách mô hình vượt giới hạn số trang; không lưu danh sách thiếu.",
+            "Select a valid model ID."=>"Chọn mã mô hình hợp lệ.",
+            "Invalid or oversized chat context."=>"Ngữ cảnh trò chuyện không hợp lệ hoặc vượt giới hạn.",
+            "Provider returned no text."=>"Nhà cung cấp không trả về nội dung.",
+            "Provider returned oversized text."=>"Nội dung phản hồi vượt giới hạn.",
+            _ when Message.StartsWith("HTTP ",StringComparison.Ordinal)&&Message.Length>=8&&int.TryParse(Message.Substring(5,3),out int code)=>$"HTTP {code}: Yêu cầu tới nhà cung cấp thất bại.",
+            _=>"Yêu cầu AI thất bại. Kiểm tra kết nối và cấu hình API."
+        };
+    }
+}
 
 /// <summary>Explicit text-only requests. No tools, automatic fallback, telemetry, retry or background requests.</summary>
 public sealed class CloudAiClient : IDisposable

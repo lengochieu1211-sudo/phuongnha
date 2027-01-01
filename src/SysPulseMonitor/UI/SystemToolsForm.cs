@@ -25,11 +25,29 @@ internal sealed class SystemToolsForm : Form
     private readonly TextBox _advice=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,WordWrap=true};
     private readonly TabControl _tabs=new(){Dock=DockStyle.Fill};
     private bool Vi=>_settings.IsVietnamese;
+    private bool _lastVi;
+    private string _adviceProfile="general";
+    private readonly Dictionary<string,(string Vi,string En)> _labels=new(StringComparer.Ordinal);
+    private string T(string vi,string en){_labels[vi]=(vi,en);_labels[en]=(vi,en);return Vi?vi:en;}
+    internal void RefreshLanguage()
+    {
+        if(_lastVi==Vi)return;
+        _lastVi=Vi;
+        SuspendLayout();
+        void Visit(Control root){if(_labels.TryGetValue(root.Text,out var pair))root.Text=Vi?pair.Vi:pair.En;foreach(Control child in root.Controls)Visit(child);}
+        Visit(this);
+        int action=Math.Max(0,_action.SelectedIndex);
+        _action.Items.Clear();_action.Items.AddRange(Vi?new[]{"Tắt máy","Khởi động lại"}:new[]{"Shut down","Restart"});_action.SelectedIndex=action;
+        var headers=Vi?new[]{"Ứng dụng / PID","CPU","RAM","Loại"}:new[]{"App / PID","CPU","RAM","Type"};
+        for(int i=0;i<_processGrid.Columns.Count;i++)_processGrid.Columns[i].HeaderText=headers[i];
+        foreach(DataGridViewRow row in _processGrid.Rows)if(row.Tag is TopProcessInfo item)row.Cells[3].Value=item.HasWindow?(Vi?"Có cửa sổ":"Window"):(Vi?"Không có cửa sổ":"No window");
+        RefreshAdvice(_adviceProfile);UpdatePlanText();_tabs.Invalidate();ResumeLayout(true);
+    }
 
     internal SystemToolsForm(AppSettings settings,Func<HardwareSnapshot> snapshot,Action<string,string,bool> notify)
     {
-        _settings=settings;_snapshot=snapshot;_notify=notify;
-        Text=Vi?"Nguồn điện và kiểm tra máy":"Power and system tools";Icon=ThemePalette.LoadAppIcon();
+        _settings=settings;_snapshot=snapshot;_notify=notify;_lastVi=Vi;
+        Text=T("Nguồn điện và kiểm tra máy","Power and system tools");Icon=ThemePalette.LoadAppIcon();
         StartPosition=FormStartPosition.CenterScreen;Size=new Size(690,480);MinimumSize=new Size(560,410);
         BackColor=ThemePalette.BgWindow;ForeColor=ThemePalette.TextPrimary;Font=new Font("Segoe UI",9.5f);
         Tag="window";
@@ -58,7 +76,8 @@ internal sealed class SystemToolsForm : Form
     {
         if(!_plan.Action.HasValue && minutes is >=1 and <=1440) _minutes.Value=minutes;
         _tabs.SelectedIndex=Math.Clamp(tab,0,_tabs.TabPages.Count-1);
-        if(tab==1) RefreshProcesses(); if(tab==2) RefreshAdvice("general");
+        RefreshLanguage();
+        if(tab==1) RefreshProcesses(); if(tab==2) RefreshAdvice(_adviceProfile);
         UpdatePlanText();Show(); if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
         BringToFront();Activate();
     }
@@ -77,25 +96,25 @@ internal sealed class SystemToolsForm : Form
     private FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=ThemePalette.BgCard,Tag="card",Padding=new Padding(0,4,0,4)};
     private void BuildPower()
     {
-        var page=Page(Vi?"Nguồn điện · Hẹn giờ":"Power · Timer");
-        var intro=new Label{Text=Vi?"Hẹn giờ chỉ chạy trong phiên SysPulse. Đóng hộp thoại chỉ ẩn; thoát SysPulse hoặc lỡ thời điểm khi máy ngủ sẽ hủy lịch. Không buộc đóng ứng dụng.":"Timer runs in this SysPulse session. Closing this dialog hides it; app exit or a missed timer during sleep cancels it. No forced app closure.",Dock=DockStyle.Top,Height=67};
+        var page=Page(T("Nguồn điện · Hẹn giờ","Power · Timer"));
+        var intro=new Label{Text=T("Hẹn giờ chỉ chạy trong phiên SysPulse. Đóng hộp thoại chỉ ẩn; thoát SysPulse hoặc lỡ thời điểm khi máy ngủ sẽ hủy lịch. Không buộc đóng ứng dụng.","Timer runs in this SysPulse session. Closing this dialog hides it; app exit or a missed timer during sleep cancels it. No forced app closure."),Dock=DockStyle.Top,Height=67};
         _action.Items.AddRange(Vi?new[]{"Tắt máy","Khởi động lại"}:new[]{"Shut down","Restart"});_action.SelectedIndex=0;
-        var timing=Flow();timing.Controls.Add(_action);timing.Controls.Add(new Label{Text=Vi?"Sau":"After",AutoSize=true,Margin=new Padding(0,8,3,0)});timing.Controls.Add(_minutes);
-        timing.Controls.Add(new Label{Text=Vi?"phút":"minutes",AutoSize=true,Margin=new Padding(0,8,8,0)});
-        _atTime.Text=Vi?"Theo giờ":"At time";_atTime.CheckedChanged+=(_,_)=>UpdatePlanText();
+        var timing=Flow();timing.Controls.Add(_action);timing.Controls.Add(new Label{Text=T("Sau","After"),AutoSize=true,Margin=new Padding(0,8,3,0)});timing.Controls.Add(_minutes);
+        timing.Controls.Add(new Label{Text=T("phút","minutes"),AutoSize=true,Margin=new Padding(0,8,8,0)});
+        _atTime.Text=T("Theo giờ","At time");_atTime.CheckedChanged+=(_,_)=>UpdatePlanText();
         var suggested=DateTime.Now.AddHours(1);_hour.Value=suggested.Hour;_minute.Value=suggested.Minute;
         timing.Controls.Add(_atTime);timing.Controls.Add(_hour);timing.Controls.Add(new Label{Text=":",AutoSize=true,Margin=new Padding(0,6,0,0)});timing.Controls.Add(_minute);
         var scheduleActions=Flow();
-        _start.Text=Vi?"Đặt hẹn giờ":"Schedule";_start.AutoSize=true;_start.Height=30;ThemePalette.StylePrimaryButton(_start);_start.Click+=(_,_)=>Schedule();
-        _cancel.Text=Vi?"Hủy lịch":"Cancel timer";_cancel.AutoSize=true;_cancel.Height=30;ThemePalette.StyleNeutralButton(_cancel);_cancel.Click+=(_,_)=>{_plan.Cancel();UpdatePlanText();};
+        _start.Text=T("Đặt hẹn giờ","Schedule");_start.AutoSize=true;_start.Height=30;ThemePalette.StylePrimaryButton(_start);_start.Click+=(_,_)=>Schedule();
+        _cancel.Text=T("Hủy lịch","Cancel timer");_cancel.AutoSize=true;_cancel.Height=30;ThemePalette.StyleNeutralButton(_cancel);_cancel.Click+=(_,_)=>{_plan.Cancel();UpdatePlanText();};
         scheduleActions.Controls.AddRange(new Control[]{_start,_cancel});
         var immediate=Flow();
-        immediate.Controls.Add(Btn(Vi?"Tắt máy ngay":"Shut down now",()=>ConfirmImmediate(LocalPowerAction.Shutdown)));
-        immediate.Controls.Add(Btn(Vi?"Khởi động lại ngay":"Restart now",()=>ConfirmImmediate(LocalPowerAction.Restart)));
-        immediate.Controls.Add(Btn(Vi?"Ngủ":"Sleep",()=>ConfirmImmediate(LocalPowerAction.Sleep)));
-        immediate.Controls.Add(Btn(Vi?"Khóa màn hình":"Lock",()=>ConfirmImmediate(LocalPowerAction.Lock)));
+        immediate.Controls.Add(Btn(T("Tắt máy ngay","Shut down now"),()=>ConfirmImmediate(LocalPowerAction.Shutdown)));
+        immediate.Controls.Add(Btn(T("Khởi động lại ngay","Restart now"),()=>ConfirmImmediate(LocalPowerAction.Restart)));
+        immediate.Controls.Add(Btn(T("Ngủ","Sleep"),()=>ConfirmImmediate(LocalPowerAction.Sleep)));
+        immediate.Controls.Add(Btn(T("Khóa màn hình","Lock"),()=>ConfirmImmediate(LocalPowerAction.Lock)));
         page.Controls.Add(immediate);page.Controls.Add(_status);page.Controls.Add(scheduleActions);page.Controls.Add(timing);page.Controls.Add(intro);
-        page.Controls.Add(new Label{Text=Vi?"Không thể tự bật nguồn máy đã tắt hẳn; cần hỗ trợ đánh thức từ phần cứng/thiết bị khác.":"A powered-off PC cannot start itself through this app; supported hardware/external wake is required.",Dock=DockStyle.Bottom,Height=46});
+        page.Controls.Add(new Label{Text=T("Không thể tự bật nguồn máy đã tắt hẳn; cần hỗ trợ đánh thức từ phần cứng/thiết bị khác.","A powered-off PC cannot start itself through this app; supported hardware/external wake is required."),Dock=DockStyle.Bottom,Height=46});
     }
 
     private string ActionLabel(LocalPowerAction action)=>action switch{
@@ -128,7 +147,7 @@ internal sealed class SystemToolsForm : Form
     {
         bool active=_plan.Action.HasValue&&_plan.DueUtc.HasValue;
         _start.Enabled=!active&&!_powerRequestInProgress;_cancel.Enabled=active;_minutes.Enabled=!active&&!_atTime.Checked;_action.Enabled=!active;_atTime.Enabled=!active;_hour.Enabled=_minute.Enabled=!active&&_atTime.Checked;
-        _status.Text=active?$"{ActionLabel(_plan.Action!.Value)} • {_plan.DueUtc!.Value.ToLocalTime():HH:mm dd/MM} • {TimeSpan.FromSeconds(Math.Max(0,(_plan.DueUtc.Value-DateTimeOffset.UtcNow).TotalSeconds)):hh\\:mm\\:ss}"
+        _status.Text=active?$"{ActionLabel(_plan.Action!.Value)} • {_plan.DueUtc!.Value.ToLocalTime().ToString(Vi?"HH:mm dd/MM":"HH:mm yyyy-MM-dd")} • {TimeSpan.FromSeconds(Math.Max(0,(_plan.DueUtc.Value-DateTimeOffset.UtcNow).TotalSeconds)):hh\\:mm\\:ss}"
             :Vi?"Không có lịch đang chạy.":"No active timer.";
     }
     private void TickPlan()
@@ -169,16 +188,16 @@ internal sealed class SystemToolsForm : Form
 
     private void BuildProcesses()
     {
-        var page=Page(Vi?"Ứng dụng & tác vụ":"Apps & tasks");
-        var actions=Flow();actions.Controls.Add(Btn(Vi?"Làm mới":"Refresh",RefreshProcesses,true));
-        actions.Controls.Add(Btn(Vi?"Task Manager":"Task Manager",()=>OpenWindowsTool(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"))));
-        actions.Controls.Add(Btn(Vi?"Ứng dụng khởi động":"Startup apps",()=>OpenWindowsTool("ms-settings:startupapps")));
-        var closeActions=Flow();closeActions.Controls.Add(Btn(Vi?"Yêu cầu đóng ứng dụng":"Request app close",()=>CloseSelected(false)));
-        closeActions.Controls.Add(Btn(Vi?"Buộc dừng ứng dụng treo":"Force close hung app",()=>CloseSelected(true)));
+        var page=Page(T("Ứng dụng & tác vụ","Apps & tasks"));
+        var actions=Flow();actions.Controls.Add(Btn(T("Làm mới","Refresh"),RefreshProcesses,true));
+        actions.Controls.Add(Btn(T("Task Manager","Task Manager"),()=>OpenWindowsTool(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"))));
+        actions.Controls.Add(Btn(T("Ứng dụng khởi động","Startup apps"),()=>OpenWindowsTool("ms-settings:startupapps")));
+        var closeActions=Flow();closeActions.Controls.Add(Btn(T("Yêu cầu đóng ứng dụng","Request app close"),()=>CloseSelected(false)));
+        closeActions.Controls.Add(Btn(T("Buộc dừng ứng dụng treo","Force close hung app"),()=>CloseSelected(true)));
         foreach(string col in (Vi?new[]{"Ứng dụng / PID","CPU","RAM","Loại"}:new[]{"App / PID","CPU","RAM","Type"})) _processGrid.Columns.Add(col,col);
         ThemePalette.StyleDataGridView(_processGrid);
         page.Controls.Add(_processGrid);page.Controls.Add(closeActions);page.Controls.Add(actions);
-        page.Controls.Add(new Label{Text=Vi?"Không tự dừng tiến trình hệ thống. Yêu cầu đóng chỉ dùng với cửa sổ ứng dụng đã xác minh. Tác vụ nền hoặc treo cứng: xem Task Manager.":"No automatic system-process termination. Close request only for a verified app window. Use Task Manager for background or unresponsive processes.",Height=57,Dock=DockStyle.Bottom});
+        page.Controls.Add(new Label{Text=T("Không tự dừng tiến trình hệ thống. Yêu cầu đóng chỉ dùng với cửa sổ ứng dụng đã xác minh. Tác vụ nền hoặc treo cứng: xem Task Manager.","No automatic system-process termination. Close request only for a verified app window. Use Task Manager for background or unresponsive processes."),Height=57,Dock=DockStyle.Bottom});
     }
     private void RefreshProcesses()
     {
@@ -220,16 +239,16 @@ internal sealed class SystemToolsForm : Form
     {try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});}catch{MessageBox.Show(this,Vi?"Không mở được công cụ Windows.":"Unable to open Windows tool.");}}
     private void BuildAdvice()
     {
-        var page=Page(Vi?"Cấu hình & tư vấn":"Configuration & advice");
+        var page=Page(T("Cấu hình & tư vấn","Configuration & advice"));
         var buttons=Flow();
-        buttons.Controls.Add(Btn(Vi?"Tổng quan":"Overview",()=>RefreshAdvice("general"),true));
+        buttons.Controls.Add(Btn(T("Tổng quan","Overview"),()=>RefreshAdvice("general"),true));
         buttons.Controls.Add(Btn("CAD",()=>RefreshAdvice("cad")));
         buttons.Controls.Add(Btn("Excel",()=>RefreshAdvice("excel")));
-        buttons.Controls.Add(Btn("AI Offline",()=>RefreshAdvice("ai")));
+        buttons.Controls.Add(Btn(T("AI ngoại tuyến","Offline AI"),()=>RefreshAdvice("ai")));
         buttons.Controls.Add(Btn("Windows 11",()=>OpenWindowsTool("https://learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements")));
-        buttons.Controls.Add(Btn(Vi?"Yêu cầu AutoCAD":"AutoCAD requirements",()=>OpenWindowsTool("https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Which-hardware-components-are-significant-for-the-use-of-AutoCAD.html")));
+        buttons.Controls.Add(Btn(T("Yêu cầu AutoCAD","AutoCAD requirements"),()=>OpenWindowsTool("https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Which-hardware-components-are-significant-for-the-use-of-AutoCAD.html")));
         _advice.BackColor=ThemePalette.BgCard;_advice.ForeColor=ThemePalette.TextPrimary;
         page.Controls.Add(_advice);page.Controls.Add(buttons);
     }
-    private void RefreshAdvice(string profile)=>_advice.Text=WorkloadAdviceService.Describe(_snapshot(),Vi,profile);
+    private void RefreshAdvice(string profile){_adviceProfile=profile;_advice.Text=WorkloadAdviceService.Describe(_snapshot(),Vi,profile);}
 }

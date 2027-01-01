@@ -30,18 +30,18 @@ internal sealed class LanTransferForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,122));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int height in new[]{35,26,34,55,34,37,26,55,34,37,20,52,37})grid.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
         Controls.Add(grid);
-        Span(grid,Caption(L("Truyền file LAN · ghép một lần · mã hóa · không ghi đè","LAN file transfer · one-time pairing · encrypted · no overwrite")),0);
-        var recvHeader=Caption(L("NHẬN FILE","RECEIVE FILE"));recvHeader.Tag="primary";recvHeader.Font=new Font(Font,FontStyle.Bold);Span(grid,recvHeader,1);
+        Span(grid,Caption(L("Truyền tệp LAN · ghép một lần · mã hóa · không ghi đè","LAN file transfer · one-time pairing · encrypted · no overwrite")),0);
+        var recvHeader=Caption(L("NHẬN TỆP","RECEIVE FILE"));recvHeader.Tag="primary";recvHeader.Font=new Font(Font,FontStyle.Bold);Span(grid,recvHeader,1);
         grid.Controls.Add(Caption(L("Địa chỉ LAN","LAN address")),0,2);grid.Controls.Add(_ip,1,2);
         grid.Controls.Add(Caption(L("Mã ghép phiên","Pairing code")),0,3);grid.Controls.Add(_receiveCode,1,3);
         grid.Controls.Add(Caption(L("Mã ngắn PC","PC short code")),0,4);grid.Controls.Add(_shortCode,1,4);
         var receiveActions=Flow();ButtonStyle(_receive,L("Bắt đầu nhận","Start receiving"),true);ButtonStyle(_copy,L("Sao chép mã","Copy code"));ButtonStyle(_refresh,L("Làm mới mạng","Refresh network"));
         ButtonStyle(_qr,L("Mã QR","QR code"));
         receiveActions.Controls.AddRange(new Control[]{_receive,_copy,_qr,_refresh});Span(grid,receiveActions,5);
-        var sendHeader=Caption(L("GỬI FILE","SEND FILE"));sendHeader.Tag="primary";sendHeader.Font=new Font(Font,FontStyle.Bold);Span(grid,sendHeader,6);
+        var sendHeader=Caption(L("GỬI TỆP","SEND FILE"));sendHeader.Tag="primary";sendHeader.Font=new Font(Font,FontStyle.Bold);Span(grid,sendHeader,6);
         grid.Controls.Add(Caption(L("Mã bên nhận","Receiver code")),0,7);grid.Controls.Add(_sendCode,1,7);
         grid.Controls.Add(Caption(L("Tệp đã chọn","Selected file")),0,8);grid.Controls.Add(_file,1,8);
-        var sendActions=Flow();ButtonStyle(_browse,L("Chọn file","Choose file"));ButtonStyle(_send,L("Gửi file","Send file"),true);ButtonStyle(_stop,L("Dừng","Stop"));
+        var sendActions=Flow();ButtonStyle(_browse,L("Chọn tệp","Choose file"));ButtonStyle(_send,L("Gửi tệp","Send file"),true);ButtonStyle(_stop,L("Dừng","Stop"));
         ButtonStyle(_find,L("Tìm thiết bị","Find devices"));
         sendActions.Controls.AddRange(new Control[]{_browse,_send,_stop,_find});Span(grid,sendActions,9);
         Span(grid,_progress,10);Span(grid,ConnectDialogLayout.Footer(_status),11);
@@ -88,14 +88,14 @@ internal sealed class LanTransferForm : Form
         using var cts=new CancellationTokenSource();_busy=cts;_progress.Value=0;SetBusy(true);
         try{await op(cts.Token);}
         catch(OperationCanceledException){_status.Text=L("Đã dừng hoặc hết thời gian; chưa xác nhận hoàn tất","Stopped or timed out; completion not confirmed");}
-        catch{_status.Text=L("Không hoàn tất. Kiểm tra mã, Wi-Fi, quyền mạng, dung lượng và file.","Not completed. Check pairing, Wi-Fi, network permissions, free space and file.");}
+        catch{_status.Text=L("Không hoàn tất. Kiểm tra mã, Wi-Fi, quyền mạng, dung lượng và tệp.","Not completed. Check pairing, Wi-Fi, network permissions, free space and file.");}
         finally{_busy=null;_qrWindow?.Close();_receiveCode.Clear();_shortCode.Clear();SetBusy(false);if(_closing)Close();}
     }
     private IProgress<long> TransferProgress()=>new System.Progress<long>(n=>{if(!IsDisposed&&_busy!=null)_progress.Value=_total>0?(int)Math.Clamp(n*100.0/_total,0,100):0;});
     private async Task Send()
     {
         string? path=_path;string code=_sendCode.Text.Trim();
-        if(path==null||!File.Exists(path)||string.IsNullOrWhiteSpace(code)){_status.Text=L("Chọn file và nhập mã bên nhận","Choose file and enter receiver code");return;}
+        if(path==null||!File.Exists(path)||string.IsNullOrWhiteSpace(code)){_status.Text=L("Chọn tệp và nhập mã bên nhận","Choose file and enter receiver code");return;}
         bool shortMode=!code.StartsWith("SP1:",StringComparison.Ordinal);
         var peer=_selectedPeer;
         try
@@ -112,15 +112,15 @@ internal sealed class LanTransferForm : Form
             }
             _total=new FileInfo(path).Length;
         }
-        catch{_status.Text=L("Mã hoặc file không hợp lệ","Invalid pairing or file");return;}
-        if(_total>LanFileTransfer.MaxFileBytes){_status.Text=L("File vượt 2 GiB","File exceeds 2 GiB");return;}
+        catch{_status.Text=L("Mã hoặc tệp không hợp lệ","Invalid pairing or file");return;}
+        if(_total>LanFileTransfer.MaxFileBytes){_status.Text=L("Tệp vượt 2 GiB","File exceeds 2 GiB");return;}
         if(!Confirm(L($"Gửi {Path.GetFileName(path)} ({_total:N0} byte) đến thiết bị có mã này? Chỉ tiếp tục nếu mã do bên nhận tin cậy cung cấp.",$"Send {Path.GetFileName(path)} ({_total:N0} bytes) to this paired device? Continue only if the code came from the intended recipient.")))return;
         await Run(async ct=>{_status.Text=L("Đang chuẩn bị và gửi; chờ bên nhận xác nhận…","Preparing and sending; waiting for receiver…");if(shortMode)await LanFileTransfer.SendShortAsync(peer!,code,path,TransferProgress(),ct);else await LanFileTransfer.SendAsync(code,path,TransferProgress(),ct);_progress.Value=100;_status.Text=L("Đã gửi; bên nhận xác minh SHA-256","Sent; receiver verified SHA-256");_sendCode.Clear();});
     }
     private async Task Receive()
     {
         if(_ip.SelectedItem is not IPAddress address){_status.Text=L("Chọn địa chỉ LAN riêng","Select private LAN address");return;}
-        if(!Confirm(L("Mở phiên nhận một file trong tối đa 5 phút chờ ghép? Chỉ gửi mã cho thiết bị bạn muốn nhận. Có thể cần cho phép mạng riêng trong Windows.","Open one-file receiving session with a 5-minute pairing window? Share code only with intended device. Windows may require private network permission.")))return;
+        if(!Confirm(L("Mở phiên nhận một tệp trong tối đa 5 phút chờ ghép? Chỉ gửi mã cho thiết bị bạn muốn nhận. Có thể cần cho phép mạng riêng trong Windows.","Open one-file receiving session with a 5-minute pairing window? Share code only with intended device. Windows may require private network permission.")))return;
         await Run(async ct=>{
             using var session=new LanReceiveSession(address);
             _receiveCode.Text=LanFileTransfer.EncodeTicket(session.Ticket);
@@ -133,8 +133,8 @@ internal sealed class LanTransferForm : Form
             string? saved;
             try{saved=await session.ReceiveAsync(ApproveOffer,TransferProgress(),ct);}
             finally{advert.Cancel();await announcing;}
-            if(saved!=null){_progress.Value=100;_status.Text=L("Đã nhận, xác minh và lưu file","Received, verified and saved");}
-            else _status.Text=L("Đã từ chối nhận file","File declined");
+            if(saved!=null){_progress.Value=100;_status.Text=L("Đã nhận, xác minh và lưu tệp","Received, verified and saved");}
+            else _status.Text=L("Đã từ chối nhận tệp","File declined");
         });
     }
     private void ShowPairingQr()
@@ -196,11 +196,11 @@ internal sealed class LanTransferForm : Form
         // UI consent only; sender cannot supply destination path.
         try{BeginInvoke(new Action(()=>{
             if(ct.IsCancellationRequested||_closing||IsDisposed){tcs.TrySetResult(null);return;}
-            if(!Confirm(L($"Nhận file {offer.Name} ({offer.Size:N0} byte)?",$"Receive file {offer.Name} ({offer.Size:N0} bytes)?"))){tcs.TrySetResult(null);return;}
+            if(!Confirm(L($"Nhận tệp {offer.Name} ({offer.Size:N0} byte)?",$"Receive file {offer.Name} ({offer.Size:N0} bytes)?"))){tcs.TrySetResult(null);return;}
             if(ct.IsCancellationRequested){tcs.TrySetResult(null);return;}
             using var dlg=new SaveFileDialog{FileName=offer.Name,OverwritePrompt=false,CheckPathExists=true,AddExtension=false};
             if(dlg.ShowDialog(this)!=DialogResult.OK||ct.IsCancellationRequested){tcs.TrySetResult(null);return;}
-            if(File.Exists(dlg.FileName)){_status.Text=L("Không ghi đè file đã có","Existing file not overwritten");tcs.TrySetResult(null);return;}
+            if(File.Exists(dlg.FileName)){_status.Text=L("Không ghi đè tệp đã có","Existing file not overwritten");tcs.TrySetResult(null);return;}
             _total=offer.Size;_status.Text=L("Đang nhận dữ liệu mã hóa…","Receiving encrypted data…");tcs.TrySetResult(dlg.FileName);
         }));}
         catch{tcs.TrySetResult(null);}

@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.39 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.40 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -87,6 +87,27 @@ internal static class Program
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-process-review.png"));}
             tools.OpenTools(2);Application.DoEvents();CheckRoundedControls(tools);
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-workload-advice.png"));}
+            // Language toggle on the existing window preserves the selected time and active test-only schedule.
+            var minutesControl=(NumericUpDown)typeof(SystemToolsForm).GetField("_minutes",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(tools)!;
+            var activePlan=(PowerScheduleState)typeof(SystemToolsForm).GetField("_plan",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(tools)!;
+            minutesControl.Value=45;
+            if(!activePlan.TrySchedule(LocalPowerAction.Shutdown,120,DateTimeOffset.UtcNow))throw new Exception("Fixture timer setup failed");
+            var due=activePlan.DueUtc;
+            foreach(var theme in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+            {
+                ThemePalette.ApplyTheme(theme);tools.ApplyThemeColors();
+                foreach(var lang in new[]{"en","vi"})
+                {
+                    settings.Language=lang;tools.RefreshLanguage();tools.OpenTools(0);Application.DoEvents();
+                    string expected=lang=="vi"?"Đặt hẹn giờ":"Schedule";
+                    if(!Descendants(tools).OfType<Button>().Any(b=>b.Text==expected)||minutesControl.Value!=45||activePlan.DueUtc!=due)
+                        throw new Exception("Persistent power window language or timer state regressed");
+                    using var shot=new Bitmap(tools.Width,tools.Height);tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));
+                    shot.Save(Path.Combine("ui-evidence",$"system-power-localized-{theme}-{lang}.png"));
+                }
+            }
+            activePlan.Cancel();
+            ThemePalette.ApplyTheme(settings.ThemeMode);
             tools.Hide();
         }
         Console.WriteLine("System tools timer/process/advice actual WinForms: PASS (no power or process action executed)");
@@ -393,6 +414,32 @@ internal static class Program
         Console.WriteLine("Native upgrade advice: 8 theme-language combinations PASS");
         File.Delete(baselinePathUi);
         Console.WriteLine("Native hardware baseline: 8 theme-language combinations PASS (simulated inventory, no real hardware modified)");
+        // Preserve diagnostic results and correctly render localized target names, errors and unverified status.
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            var diag=(DiagnosticsPanel)pages[6];var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            typeof(DiagnosticsPanel).GetField("_lastNetResults",flags)!.SetValue(diag,new List<NetworkPingTargetResult>{new(){Name="Router / Gateway",Host="192.168.1.1",Sent=5,Received=0}});
+            typeof(DiagnosticsPanel).GetField("_lastErrors",flags)!.SetValue(diag,new List<SystemErrorEntry>{new(){Source="Microsoft-Windows-WHEA-Logger",EventId="18",TimeText="2027-01-01",Category="Lỗi phần cứng",Summary="Fixture"}});
+            typeof(DiagnosticsPanel).GetField("_errorsVerified",flags)!.SetValue(diag,true);
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{6});Application.DoEvents();
+                var net=(DataGridView)typeof(DiagnosticsPanel).GetField("_dgvNet",flags)!.GetValue(diag)!;
+                var errors=(DataGridView)typeof(DiagnosticsPanel).GetField("_dgvErrors",flags)!.GetValue(diag)!;
+                if(net.Rows.Count!=1||!net.Rows[0].Cells[0].Value!.ToString()!.Contains(lang=="vi"?"Bộ định tuyến":"Router / Gateway")||net.Rows[0].Cells[1].Value!.ToString()!=(lang=="vi"?"Hết giờ":"Timeout")||
+                    errors.Rows.Count!=1||!errors.Rows[0].Cells[1].Value!.ToString()!.Contains(lang=="vi"?"Sự kiện phần cứng":"WHEA hardware event"))
+                    throw new Exception("Diagnostic results lost or wrong language after rebuild");
+                var card=net.Parent!;diag.ScrollControlIntoView(card);Application.DoEvents();
+                using var shot=new Bitmap(card.Width,card.Height);card.DrawToBitmap(shot,new Rectangle(Point.Empty,card.Size));shot.Save(Path.Combine("ui-evidence",$"network-errors-localized-{skin}-{lang}.png"));
+            }
+            typeof(DiagnosticsPanel).GetField("_errorsVerified",flags)!.SetValue(diag,false);
+            typeof(DiagnosticsPanel).GetField("_lastErrors",flags)!.SetValue(diag,new List<SystemErrorEntry>());
+            form.RefreshLanguage();Application.DoEvents();
+            var unverified=(DataGridView)typeof(DiagnosticsPanel).GetField("_dgvErrors",flags)!.GetValue(diag)!;
+            if(unverified.Rows[0].Cells[1].Value?.ToString()!="Unverified")throw new Exception("Unverified event log incorrectly clean");
+        }
+        Console.WriteLine("Persistent power language/state and cached diagnostic result localization: 8 theme-language combinations PASS");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {
@@ -633,8 +680,8 @@ internal static class Program
             using var cloud=new CloudAiForm(true,()=>snap);cloud.Show();Application.DoEvents();
             CheckRoundedControls(cloud);
             var controls=Descendants(cloud).ToArray();
-            if(!controls.OfType<Button>().Any(b=>b.Text=="Tải model"&&b.Visible)||
-               !controls.OfType<Button>().Any(b=>b.Text=="Gửi AI"&&b.Visible)||
+            if(!controls.OfType<Button>().Any(b=>b.Text=="Tải mô hình"&&b.Visible)||
+               !controls.OfType<Button>().Any(b=>b.Text=="Gửi"&&b.Visible)||
                !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
                !controls.OfType<Button>().Any(b=>b.Text=="Thêm thông số máy"&&b.Visible&&b.Enabled)||
                !controls.OfType<Button>().Any(b=>b.Text=="Thao tác cục bộ"&&b.Visible&&b.Enabled)||
@@ -691,7 +738,7 @@ internal static class Program
                 CheckRoundedControls(connect);
                 var controls=Descendants(connect).ToArray();
                 Button Find(string vietnamese,string english)=>controls.OfType<Button>().Single(b=>b.Text==(vi?vietnamese:english));
-                if(!Find("Bắt đầu nhận","Start receiving").Visible||!Find("Gửi file","Send file").Visible||
+                if(!Find("Bắt đầu nhận","Start receiving").Visible||!Find("Gửi tệp","Send file").Visible||
                    Find("Dừng","Stop").Enabled||Find("Sao chép mã","Copy code").Enabled||Find("Mã QR","QR code").Enabled||
                    !controls.OfType<Label>().Any(l=>l.Text==(vi?"Mã ngắn PC":"PC short code")&&l.Visible)||
                    !Find("Tìm thiết bị","Find devices").Enabled||!Find("Chiếu màn hình / TV","Project screen / TV").Enabled||
@@ -703,7 +750,7 @@ internal static class Program
                     CheckDialogGeometry(connect);
                     var status=(Label)typeof(LanTransferForm).GetField("_status",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(connect)!;
                     var saved=status.Text;
-                    status.Text=vi?"Không hoàn tất. Kiểm tra mã, Wi-Fi, quyền mạng, dung lượng và file.":"Not completed. Check pairing, Wi-Fi, network permissions, free space and file.";
+                    status.Text=vi?"Không hoàn tất. Kiểm tra mã, Wi-Fi, quyền mạng, dung lượng và tệp.":"Not completed. Check pairing, Wi-Fi, network permissions, free space and file.";
                     CheckLabelFits(status);
                     status.Text=saved;
                     using var shot=new Bitmap(connect.Width,connect.Height);

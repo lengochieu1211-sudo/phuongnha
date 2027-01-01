@@ -432,8 +432,8 @@ internal sealed class MainForm : Form
         _secBoard.Text = vi ? "Bo mạch chủ, BIOS và hệ điều hành" : "Motherboard, BIOS & Operating System";
         _secRam.Text = vi ? "Chi tiết từng thanh RAM (DIMM)" : "Memory Modules (RAM DIMMs)";
         SetHeaders(_dgvBoardSpecs, vi ? new[] { "Thông số", "Giá trị" } : new[] { "Property", "Value" });
-        SetHeaders(_dgvRamModules, vi ? new[] { "Khe cắm", "Hãng", "Loại RAM", "Dung lượng", "Bus (MHz)", "Điện áp", "Mã linh kiện" }
-                                      : new[] { "Slot", "Vendor", "Type", "Capacity", "Speed", "Voltage", "Part Number" });
+        SetHeaders(_dgvRamModules, vi ? new[] { "Khe cắm", "Hãng", "Loại RAM", "Dung lượng", "Tốc độ (MHz)", "Điện áp", "Mã linh kiện" }
+                                      : new[] { "Slot", "Vendor", "Type", "Capacity", "Speed (MHz)", "Voltage", "Part Number" });
 
         _secGpu.Text = vi ? "Card đồ họa (GPU)" : "Graphics (GPU)";
         _secDrives.Text = vi ? "Ổ cứng: nhiệt độ và tình trạng (HDD / SSD / NVMe)" : "Storage Drives — HDD / SSD / NVMe Temperature & SMART";
@@ -1342,7 +1342,7 @@ internal sealed class MainForm : Form
                 snap.Memory.TotalGb>0?$"{snap.Memory.LoadPercent:0.#}%":"--",
                 snap.Memory.TotalGb>0 ? $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB" : (vi?"Chưa đọc được RAM":"RAM data unavailable"),
                 snap.Memory.Modules.Count > 0
-                    ? $"{snap.Memory.Modules.Count}× {snap.Memory.Modules[0].MemoryType} @ {snap.Memory.Modules[0].SpeedMhz} MHz"
+                    ? $"{snap.Memory.Modules.Count}× {FormattingHelper.HardwareTypeLabel(snap.Memory.Modules[0].MemoryType,vi)}"+(snap.Memory.Modules[0].SpeedMhz>0?$" @ {snap.Memory.Modules[0].SpeedMhz} MHz":"")
                     : (snap.Memory.TotalGb>0 ? (vi ? $"Khả dụng: {snap.Memory.AvailableGb:0.00} GB" : $"Free: {snap.Memory.AvailableGb:0.00} GB") : "--"),
                 snap.Memory.TotalGb>0?snap.Memory.LoadPercent:null,
                 ThemePalette.AccentPurple);
@@ -1352,7 +1352,7 @@ internal sealed class MainForm : Form
                 vi ? "Ổ CỨNG (HDD/SSD)" : "STORAGE (HDD/SSD)",
                 FormattingHelper.FormatTemp(snap.HottestDriveTempC, f),
                 hottestDrive != null
-                    ? $"{hottestDrive.MediaType} • {(vi ? "Sức khỏe" : "Life")}: {FormattingHelper.FormatPercent(hottestDrive.RemainingLifePercent)}"
+                    ? $"{FormattingHelper.HardwareTypeLabel(hottestDrive.MediaType,vi)} • {(vi ? "Sức khỏe" : "Life")}: {FormattingHelper.FormatPercent(hottestDrive.RemainingLifePercent)}"
                     : (vi ? "Không có dữ liệu SMART" : "No SMART data"),
                 hottestDrive?.Name ?? (vi ? "Chưa phát hiện ổ đĩa" : "No drives detected"),
                 hottestDrive?.UsedSpacePercent,
@@ -1464,7 +1464,7 @@ internal sealed class MainForm : Form
             {
                 m.Slot,
                 m.Manufacturer,
-                $"{m.MemoryType} ({m.FormFactor})",
+                $"{FormattingHelper.HardwareTypeLabel(m.MemoryType,vi)} ({FormattingHelper.HardwareTypeLabel(m.FormFactor,vi)})",
                 $"{m.CapacityGb:0.#} GB",
                 m.SpeedMhz > 0 ? $"{m.SpeedMhz} MHz" : "--",
                 m.Voltage,
@@ -1487,7 +1487,7 @@ internal sealed class MainForm : Form
             ReplaceRows(_dgvDrives, snap.Drives.Select(d => new object[]
             {
                 d.Name,
-                string.IsNullOrWhiteSpace(d.InterfaceType) ? d.MediaType : $"{d.MediaType} ({d.InterfaceType})",
+                string.IsNullOrWhiteSpace(d.InterfaceType) ? FormattingHelper.HardwareTypeLabel(d.MediaType,vi) : $"{FormattingHelper.HardwareTypeLabel(d.MediaType,vi)} ({FormattingHelper.HardwareTypeLabel(d.InterfaceType,vi)})",
                 d.SizeGb > 0 ? $"{d.SizeGb:0.#} GB" : "--",
                 FormattingHelper.FormatTemp(d.TempC, f),
                 FormattingHelper.FormatPercent(d.RemainingLifePercent) + (d.DataWrittenGb.HasValue ? $" ({d.DataWrittenGb / 1024f:0.0} TBW)" : ""),

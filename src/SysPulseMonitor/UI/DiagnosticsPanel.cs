@@ -161,6 +161,8 @@ internal sealed class DiagnosticsPanel : Panel
 
         _flow = flow;
         Controls.Add(flow);
+        if(_lastNetResults.Count>0)PopulateNetworkGrid();
+        PopulateErrorGrid();
         AdjustCardWidths();
 
         // Populate initial Health summary from current snapshot without blocking UI
@@ -741,9 +743,9 @@ internal sealed class DiagnosticsPanel : Panel
         _dgvNet = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvNet);
         _dgvNet.Columns.Add("Host", vi ? "Máy chủ" : "Target");
-        _dgvNet.Columns.Add("Avg", "Ping Avg");
-        _dgvNet.Columns.Add("Jitter", "Jitter");
-        _dgvNet.Columns.Add("Loss", "Loss");
+        _dgvNet.Columns.Add("Avg", vi?"Ping TB":"Mean ping");
+        _dgvNet.Columns.Add("Jitter", vi?"Dao động":"Jitter");
+        _dgvNet.Columns.Add("Loss", vi?"Mất gói":"Loss");
         _dgvNet.Columns[0].FillWeight = 42;
         _dgvNet.Columns[1].FillWeight = 22;
         _dgvNet.Columns[2].FillWeight = 20;
@@ -793,7 +795,7 @@ internal sealed class DiagnosticsPanel : Panel
             _errorsVerified=true;
             if (_disposed || _dgvHealth.IsDisposed) return;
             PopulateErrorGrid();
-            var report = DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified);
+            var report = DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, _settings.IsVietnamese, _settings.UseFahrenheit,errorsVerified:_errorsVerified);
             RenderHealthReport(report);
         }
         catch (Exception ex)
@@ -1041,23 +1043,14 @@ internal sealed class DiagnosticsPanel : Panel
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             _lastNetResults = await DiagnosticsService.RunNetworkDiagnosticAsync(null, cts.Token);
             if (_disposed || _dgvNet.IsDisposed) return;
-            _dgvNet.Rows.Clear();
-            foreach (var r in _lastNetResults)
-            {
-                int idx = _dgvNet.Rows.Add(
-                    $"{r.Name} ({r.Host})",
-                    r.AvgMs.HasValue ? $"{r.AvgMs:0.#} ms" : "Timeout",
-                    r.JitterMs.HasValue ? $"{r.JitterMs:0.#} ms" : "--",
-                    $"{r.LossPercent:0}%");
-                _dgvNet.Rows[idx].Cells[3].Style.ForeColor = r.LossPercent == 0 ? ThemePalette.AccentEmerald : ThemePalette.AccentRose;
-            }
+            PopulateNetworkGrid();
         }
         catch (OperationCanceledException)
         {
             if (!_disposed && !_dgvNet.IsDisposed)
             {
                 _dgvNet.Rows.Clear();
-                _dgvNet.Rows.Add(vi ? "Hết thời gian chờ (Timeout)" : "Timed out", "--", "--", "--");
+                _dgvNet.Rows.Add(_settings.IsVietnamese ? "Hết thời gian chờ" : "Timed out", "--", "--", "--");
             }
         }
         catch (Exception ex)
@@ -1065,7 +1058,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!_disposed && !_dgvNet.IsDisposed)
             {
                 _dgvNet.Rows.Clear();
-                _dgvNet.Rows.Add(ex.Message, "--", "--", "--");
+                _dgvNet.Rows.Add(_settings.IsVietnamese?"Không đo được mạng":"Network test unavailable", "--", "--", "--");
             }
         }
         finally
@@ -1074,6 +1067,16 @@ internal sealed class DiagnosticsPanel : Panel
         }
     }
 
+    private void PopulateNetworkGrid()
+    {
+        if(_disposed||_dgvNet.IsDisposed)return;
+        bool vi=_settings.IsVietnamese;_dgvNet.Rows.Clear();
+        foreach(var r in _lastNetResults)
+        {
+            int idx=_dgvNet.Rows.Add($"{DiagnosticsService.NetworkTargetLabel(r.Name,vi)} ({r.Host})",r.AvgMs.HasValue?$"{r.AvgMs:0.#} ms":vi?"Hết giờ":"Timeout",r.JitterMs.HasValue?$"{r.JitterMs:0.#} ms":"--",$"{r.LossPercent:0}%");
+            _dgvNet.Rows[idx].Cells[3].Style.ForeColor=r.LossPercent==0?ThemePalette.AccentEmerald:ThemePalette.AccentRose;
+        }
+    }
     private async Task RunErrorScanAsync()
     {
         bool vi = _settings.IsVietnamese;
@@ -1088,14 +1091,14 @@ internal sealed class DiagnosticsPanel : Panel
             _errorsVerified=true;
             if (_disposed || _dgvErrors.IsDisposed) return;
             PopulateErrorGrid();
-            RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
+            RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, _settings.IsVietnamese, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
         }
         catch (Exception ex)
         {
             if (!_disposed && !_dgvErrors.IsDisposed)
             {
                 _dgvErrors.Rows.Clear();
-                _dgvErrors.Rows.Add("--", vi ? "Lỗi quét" : "Scan Error", ex.Message);
+                _dgvErrors.Rows.Add("--", _settings.IsVietnamese ? "Chưa xác minh" : "Unverified", _settings.IsVietnamese?"Không đọc được nhật ký Windows.":"Unable to read Windows event log.");
             }
         }
         finally
@@ -1109,6 +1112,7 @@ internal sealed class DiagnosticsPanel : Panel
         if (_disposed || _dgvErrors.IsDisposed) return;
         bool vi = _settings.IsVietnamese;
         _dgvErrors.Rows.Clear();
+        if(!_errorsVerified){_dgvErrors.Rows.Add("--",vi?"Chưa xác minh":"Unverified",vi?"Chưa đọc được nhật ký Windows.":"Windows event log has not been verified.");return;}
         if (_lastErrors.Count == 0)
         {
             int idx = _dgvErrors.Rows.Add("--", vi ? "✓ Sạch lỗi" : "✓ Clean",
@@ -1120,7 +1124,8 @@ internal sealed class DiagnosticsPanel : Panel
 
         foreach (var err in _lastErrors)
         {
-            int idx = _dgvErrors.Rows.Add(err.TimeText, err.Category, err.Summary);
+            var localized=DiagnosticsService.EventLabel(err,vi);
+            int idx = _dgvErrors.Rows.Add(err.TimeText, localized.Category, localized.Summary);
             _dgvErrors.Rows[idx].Cells[1].Style.ForeColor = err.Category.Contains("BSOD") ? ThemePalette.AccentRose : ThemePalette.AccentAmber;
         }
     }
@@ -1171,11 +1176,11 @@ internal sealed class DiagnosticsPanel : Panel
         {
             sb.AppendLine(L("[ĐO PING MẠNG]","[NETWORK PING]"));
             foreach (var n in _lastNetResults)
-                sb.AppendLine($"  - {n.Name} ({n.Host}): {L("Trung bình","Average")}={n.AvgMs?.ToString("0.#") ?? L("Hết thời gian","Timed out")} ms, {L("Độ dao động","Jitter")}={n.JitterMs?.ToString("0.#") ?? "--"} ms, {L("Mất gói","Loss")}={n.LossPercent:0}%");
+                sb.AppendLine($"  - {DiagnosticsService.NetworkTargetLabel(n.Name,vi)} ({n.Host}): {L("Trung bình","Average")}={n.AvgMs?.ToString("0.#") ?? L("Hết thời gian","Timed out")} ms, {L("Độ dao động","Jitter")}={n.JitterMs?.ToString("0.#") ?? "--"} ms, {L("Mất gói","Loss")}={n.LossPercent:0}%");
         }
         sb.AppendLine($"{L("[NHẬT KÝ LỖI WINDOWS (30 NGÀY)]","[WINDOWS HARDWARE/CRASH EVENTS (30 DAYS)]")} {L("Số lượng","Count")}: {(_errorsVerified?_lastErrors.Count.ToString():L("Chưa xác minh","Unverified"))}");
         foreach (var e in _lastErrors)
-            sb.AppendLine($"  - {e.TimeText} | {e.Category} | {e.Source} ({e.EventId}) — {e.Summary}");
+            sb.AppendLine($"  - {e.TimeText} | {DiagnosticsService.EventLabel(e,vi).Category} | {e.Source} ({e.EventId}) — {DiagnosticsService.EventLabel(e,vi).Summary}");
         return sb.ToString();
     }
 

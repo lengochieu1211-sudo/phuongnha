@@ -140,7 +140,7 @@ internal sealed class JarvisHudForm : Form
             _audioLevel = level;
             if (_isListening) _wavePanel.Invalidate();
         });
-        _voice.VoiceError += error => SafeUi(() => { _lblMicStatus.Text = error; });
+        _voice.VoiceError += error => SafeUi(() => { _lblMicStatus.Text = FormattingHelper.VoiceStatusLabel(error,_settings.UseJarvisVietnamese); });
         _voice.CommandRecognized += cmd => SafeUi(() => PlaceRecognizedText(cmd));
     }
 

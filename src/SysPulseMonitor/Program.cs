@@ -737,6 +737,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _taskbarForm.ApplySettings();
         _jarvisOrb.ApplySettings();
         _jarvisHud.RefreshLocalizedChrome();
+        _systemTools?.RefreshLanguage();
         _trayManager.RebuildMenus();
         _mainForm.UpdateQuickToggleButtons();
 

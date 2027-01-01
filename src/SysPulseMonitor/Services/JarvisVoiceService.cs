@@ -58,7 +58,7 @@ public sealed class JarvisVoiceService : IDisposable
             {
                 try { await InstallBundledVoiceAsync(null,token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (Exception ex) { if (!token.IsCancellationRequested) VoiceError?.Invoke("Voice R2: " + ex.Message); }
+                catch (Exception ex) { if (!token.IsCancellationRequested) VoiceError?.Invoke("voice:prepare-error"); }
             });
             return _bundlePreparation;
         }
@@ -218,13 +218,13 @@ public sealed class JarvisVoiceService : IDisposable
                     using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
                     if (new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
                     {
-                        VoiceError?.Invoke("Mở SysPulse ở quyền thường để dùng giọng AI tích hợp / Open SysPulse as a standard user for bundled voice.");
+                        VoiceError?.Invoke("voice:standard-user");
                         _isSpeaking = false;
                         SpeakingStateChanged?.Invoke(false);
                         return;
                     }
                 }
-                catch { VoiceError?.Invoke("Cannot verify standard-user voice process."); return; }
+                catch { VoiceError?.Invoke("voice:permissions"); return; }
                 StartLocalVietnameseLocked(spokenVi, rate, volume, bundled: true);
                 return; // Never fall back silently.
             }
@@ -236,7 +236,7 @@ public sealed class JarvisVoiceService : IDisposable
                 {
                     _isSpeaking = false;
                     SpeakingStateChanged?.Invoke(false);
-                    VoiceError?.Invoke("Gói giọng Việt cũ không có; chọn giọng Việt tích hợp R2 / Legacy pack absent; select bundled R2.");
+                    VoiceError?.Invoke("voice:legacy-missing");
                     return;
                 }
                 StartLocalVietnameseLocked(spokenVi, rate, volume);
@@ -317,7 +317,7 @@ public sealed class JarvisVoiceService : IDisposable
             catch (Exception ex)
             {
                 if (!ct.IsCancellationRequested)
-                    VoiceError?.Invoke("Giọng Việt AI chưa đọc được / Local voice error: " + ex.Message);
+                    VoiceError?.Invoke("voice:speak-error");
             }
             finally
             {

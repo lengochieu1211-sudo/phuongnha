@@ -175,3 +175,6 @@ Sources: [Win32_PhysicalMemory](https://learn.microsoft.com/en-us/windows/win32/
 
 ### TEST 1.4.39 – Hardware baseline readability
 Selected rows show complete previous/current model, slot and capacity in a compact scrollable read-only detail. No raw serial or digest is displayed. Grid height is bounded by row count; existing explicit save/acknowledgement remains required.
+
+### TEST 1.4.40 – Language and telemetry consistency
+Localized Cloud AI errors, voice status, LAN wording, persistent power window, diagnostic network/Windows event results and hardware labels in Vietnamese and English. Cached diagnostics survive language switch. Unknown RAM is not 0%; the hottest drive's actual type determines its overlay label. Test fixtures do not send requests, change Windows settings, or perform a power action.
