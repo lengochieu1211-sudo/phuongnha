@@ -124,6 +124,35 @@ Assert(restored != null && !restored.IsVietnamese && restored.ThemeMode == AppTh
        restored.BatteryChargeLimitPercent == 85 && restored.DiskTempAlertC == 58f && restored.TaskbarMonitorIndex == 2,
     "Settings round-trip preserves ThemeMode, Hotkeys, ChargeLimit=85%, DiskAlert=58C, Multi-Monitor=2");
 
+// Independent calendar tick: absent/stalled hardware cannot suppress a due reminder,
+// and neither path consumes the other path's event or duplicates it.
+var independentPath=Path.Combine(Path.GetTempPath(),"syspulse-schedule-"+Guid.NewGuid()+".json");
+try
+{
+    var independent=new ReminderService(independentPath);
+    var at=new DateTime(2026,5,10,14,0,0);
+    independent.ReplaceAll(new[]{new ReminderItem{Id="daily",Title="Daily",Enabled=true,ScheduleType=ReminderScheduleType.SolarDaily,Hour=14,Minute=0}});
+    var independentSettings=AppSettings.CreateDefault();
+    independentSettings.EnableMung1RamAutoRemind=false;
+    independentSettings.EnableTempAlertNotification=true;
+    var hot=new HardwareSnapshot{Cpu=new CpuInfo{PackageTempC=99}};
+    var hardwareOnly=independent.EvaluateHardware(at,hot,independentSettings);
+    Assert(hardwareOnly.Any(r=>r.Id=="hw-cpu-temp") && hardwareOnly.All(r=>r.IsHardwareAlert),"Hardware tick does not consume calendar events");
+    var calendarOnly=independent.EvaluateScheduled(at,independentSettings);
+    Assert(calendarOnly.Count==1 && calendarOnly[0].Id=="daily" && !calendarOnly[0].IsHardwareAlert,
+        "Calendar tick still fires without sensor data");
+    Assert(independent.EvaluateScheduled(at.AddSeconds(5),independentSettings).Count==0 &&
+        independent.EvaluateHardware(at,hot,independentSettings).Count==0,"Separate ticks preserve independent deduplication");
+    var recovered=new ReminderService(independentPath); recovered.Load();
+    Assert(recovered.EvaluateScheduled(at.AddSeconds(10),independentSettings).Count==0,"Calendar dedup survives reload");
+}
+finally { if(File.Exists(independentPath)) File.Delete(independentPath); }
+var freshnessNow=DateTime.UtcNow;
+Assert(SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(-30),freshnessNow) &&
+    SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(2),freshnessNow) &&
+    !SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(-31),freshnessNow) &&
+    !SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(3),freshnessNow),"Sensor source timestamp rejects stale and future samples");
+
 // 7. ReminderService end-to-end verification (Round 3 audit fixes)
 string tmpRem = Path.Combine(Path.GetTempPath(), $"syspulse-rem-{Guid.NewGuid():N}.json");
 try

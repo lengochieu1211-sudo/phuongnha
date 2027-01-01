@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.25 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.26 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -52,6 +52,14 @@ internal static class Program
         for (int i = 0; i < 500; i++) snap.AllSensors.Add(new SensorEntry { HardwareName = "Synthetic", Name = "Sensor " + i,
             HardwareType = "Cpu", SensorType = "Temperature", Unit = "°C", Value = 58, Min = 45, Max = 64 });
         form.UpdateSnapshot(snap);
+        var statusInfo=(Label)typeof(MainForm).GetField("_lblStatusInfo",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        snap.Timestamp=DateTime.Now.AddMinutes(-2);
+        form.RefreshTelemetryAge();
+        if(!statusInfo.Text.Contains("Dữ liệu cũ"))throw new Exception("Stale sensor footer not shown");
+        snap.Timestamp=DateTime.Now;
+        form.RefreshTelemetryAge();
+        if(!statusInfo.Text.Contains("Cập nhật")||statusInfo.Text.Contains("Dữ liệu cũ"))throw new Exception("Fresh sensor footer not restored");
+        Console.WriteLine("Native stale/fresh telemetry footer PASS");
         snap.TopProcesses.Add(new TopProcessInfo{Name="UI fixture CAD",Pid=4200,CpuPercent=35.4f,MemoryMb=1800,HasWindow=true});
         snap.TopMemoryProcesses.Add(new TopProcessInfo{Name="UI fixture browser",Pid=4201,CpuPercent=2.1f,MemoryMb=2200,HasWindow=true});
         using(var tools=new SystemToolsForm(settings,()=>snap,(_,_,_)=>{}))

@@ -186,108 +186,122 @@ public sealed class ReminderService
         }
     }
 
-    public List<TriggeredReminder> EvaluateDue(DateTime nowLocal, HardwareSnapshot snap, AppSettings settings)
+    // Calendar reminders must not depend on a successful sensor poll. The combined
+    // entry point remains compatible with callers/tests; the app uses separate paths.
+    public List<TriggeredReminder> EvaluateScheduled(DateTime nowLocal, AppSettings settings) =>
+        EvaluateDue(nowLocal, null, settings);
+
+    public List<TriggeredReminder> EvaluateHardware(DateTime nowLocal, HardwareSnapshot snap, AppSettings settings) =>
+        EvaluateDue(nowLocal, snap, settings, includeScheduled: false);
+
+    public List<TriggeredReminder> EvaluateDue(DateTime nowLocal, HardwareSnapshot? snap, AppSettings settings, bool includeScheduled = true)
     {
         var triggered = new List<TriggeredReminder>();
-        var lunar = VietnameseLunarCalendar.FromSolar(nowLocal);
         bool vi = settings.IsVietnamese;
-        bool changed = false;
-        bool hasCustomLunarDayReminder = false;
 
         lock (_lock)
         {
-            foreach (var r in _items)
+            if (includeScheduled)
             {
-                if (!r.Enabled) continue;
-
-                if (r.ScheduleType == ReminderScheduleType.LunarMonthly && r.Day == lunar.Day)
-                    hasCustomLunarDayReminder = true;
-
-                // Snooze check
-                if (r.SnoozeUntilLocal.HasValue)
+                var lunar = VietnameseLunarCalendar.FromSolar(nowLocal);
+                bool changed = false;
+                bool hasCustomLunarDayReminder = false;
+                foreach (var r in _items)
                 {
-                    if (nowLocal >= r.SnoozeUntilLocal.Value)
+                    if (!r.Enabled) continue;
+
+                    if (r.ScheduleType == ReminderScheduleType.LunarMonthly && r.Day == lunar.Day)
+                        hasCustomLunarDayReminder = true;
+
+                    // Snooze check
+                    if (r.SnoozeUntilLocal.HasValue)
                     {
-                        r.SnoozeUntilLocal = null;
-                        changed = true;
-                        triggered.Add(new TriggeredReminder(
-                            r.Id,
-                            r.Title,
-                            string.IsNullOrWhiteSpace(r.Note) ? r.FormatSchedule(vi) : r.Note));
+                        if (nowLocal >= r.SnoozeUntilLocal.Value)
+                        {
+                            r.SnoozeUntilLocal = null;
+                            changed = true;
+                            triggered.Add(new TriggeredReminder(
+                                r.Id,
+                                r.Title,
+                                string.IsNullOrWhiteSpace(r.Note) ? r.FormatSchedule(vi) : r.Note));
+                        }
+                        continue;
                     }
-                    continue;
-                }
 
-                if (r.ScheduleType == ReminderScheduleType.IntervalMinutes)
-                {
-                    int mins = Math.Clamp(r.IntervalMinutes, 1, 1440);
-                    if (!r.LastIntervalTriggerUtc.HasValue)
+                    if (r.ScheduleType == ReminderScheduleType.IntervalMinutes)
                     {
-                        r.LastIntervalTriggerUtc = DateTime.UtcNow;
-                        changed = true;
+                        int mins = Math.Clamp(r.IntervalMinutes, 1, 1440);
+                        if (!r.LastIntervalTriggerUtc.HasValue)
+                        {
+                            r.LastIntervalTriggerUtc = DateTime.UtcNow;
+                            changed = true;
+                        }
+                        else if ((DateTime.UtcNow - r.LastIntervalTriggerUtc.Value).TotalMinutes >= mins)
+                        {
+                            r.LastIntervalTriggerUtc = DateTime.UtcNow;
+                            changed = true;
+                            triggered.Add(new TriggeredReminder(
+                                r.Id,
+                                r.Title,
+                                string.IsNullOrWhiteSpace(r.Note) ? r.FormatSchedule(vi) : r.Note));
+                        }
+                        continue;
                     }
-                    else if ((DateTime.UtcNow - r.LastIntervalTriggerUtc.Value).TotalMinutes >= mins)
+
+                    var scheduled = new DateTime(nowLocal.Year, nowLocal.Month, nowLocal.Day, Math.Clamp(r.Hour, 0, 23), Math.Clamp(r.Minute, 0, 59), 0);
+                    double diffMin = (nowLocal - scheduled).TotalMinutes;
+                    if (diffMin < 0 || diffMin > 15) continue;
+
+                    // Check on-the-day match
+                    bool matchToday = MatchesDate(r, nowLocal, lunar);
+                    // Check advance notice (RemindDaysBefore) match
+                    int earlyDays = Math.Clamp(r.RemindDaysBefore, 0, 7);
+                    bool matchEarly = false;
+                    if (!matchToday && earlyDays > 0 && r.ScheduleType != ReminderScheduleType.SolarDaily)
                     {
-                        r.LastIntervalTriggerUtc = DateTime.UtcNow;
-                        changed = true;
-                        triggered.Add(new TriggeredReminder(
-                            r.Id,
-                            r.Title,
-                            string.IsNullOrWhiteSpace(r.Note) ? r.FormatSchedule(vi) : r.Note));
+                        var targetSolar = nowLocal.Date.AddDays(earlyDays);
+                        var targetLunar = VietnameseLunarCalendar.FromSolar(targetSolar);
+                        matchEarly = MatchesDate(r, targetSolar, targetLunar);
                     }
-                    continue;
+
+                    if (!matchToday && !matchEarly) continue;
+
+                    string suffix = matchEarly ? $"-early{earlyDays}" : "";
+                    string key = $"{nowLocal:yyyyMMdd}-{r.Hour:00}{r.Minute:00}{suffix}";
+                    if (!string.Equals(r.LastTriggeredKey, key, StringComparison.Ordinal))
+                    {
+                        r.LastTriggeredKey = key;
+                        changed = true;
+
+                        string title = matchEarly
+                            ? (vi ? $"[Sắp tới - còn {earlyDays} ngày] {r.Title}" : $"[Upcoming in {earlyDays}d] {r.Title}")
+                            : r.Title;
+                        string body = string.IsNullOrWhiteSpace(r.Note)
+                            ? $"{r.FormatSchedule(vi)} • {lunar.ShortLabel(vi)}"
+                            : r.Note;
+                        triggered.Add(new TriggeredReminder(r.Id, title, body));
+                    }
                 }
 
-                var scheduled = new DateTime(nowLocal.Year, nowLocal.Month, nowLocal.Day, Math.Clamp(r.Hour, 0, 23), Math.Clamp(r.Minute, 0, 59), 0);
-                double diffMin = (nowLocal - scheduled).TotalMinutes;
-                if (diffMin < 0 || diffMin > 15) continue;
+                if (changed) SaveLocked();
 
-                // Check on-the-day match
-                bool matchToday = MatchesDate(r, nowLocal, lunar);
-                // Check advance notice (RemindDaysBefore) match
-                int earlyDays = Math.Clamp(r.RemindDaysBefore, 0, 7);
-                bool matchEarly = false;
-                if (!matchToday && earlyDays > 0 && r.ScheduleType != ReminderScheduleType.SolarDaily)
+                // Built-in auto Mùng 1 / Rằm notification (only if user has no enabled LunarMonthly reminder for today)
+                if (settings.EnableMung1RamAutoRemind && lunar.IsMung1OrRam && !hasCustomLunarDayReminder && nowLocal.Hour >= 8 && nowLocal.Hour <= 20)
                 {
-                    var targetSolar = nowLocal.Date.AddDays(earlyDays);
-                    var targetLunar = VietnameseLunarCalendar.FromSolar(targetSolar);
-                    matchEarly = MatchesDate(r, targetSolar, targetLunar);
+                    string autoKey = $"{nowLocal:yyyyMMdd}";
+                    if (_lastAutoMung1RamKey != autoKey)
+                    {
+                        _lastAutoMung1RamKey = autoKey;
+                        string title = lunar.IsMung1
+                            ? (vi ? "Hôm nay là Mùng 1 Âm lịch" : "Today is Lunar 1st Day")
+                            : (vi ? "Hôm nay là Ngày Rằm (15 Âm lịch)" : "Today is Lunar Full Moon (15th)");
+                        triggered.Add(new TriggeredReminder("auto-lunar", title, lunar.FullLabel(vi)));
+                    }
                 }
 
-                if (!matchToday && !matchEarly) continue;
-
-                string suffix = matchEarly ? $"-early{earlyDays}" : "";
-                string key = $"{nowLocal:yyyyMMdd}-{r.Hour:00}{r.Minute:00}{suffix}";
-                if (!string.Equals(r.LastTriggeredKey, key, StringComparison.Ordinal))
-                {
-                    r.LastTriggeredKey = key;
-                    changed = true;
-
-                    string title = matchEarly
-                        ? (vi ? $"[Sắp tới - còn {earlyDays} ngày] {r.Title}" : $"[Upcoming in {earlyDays}d] {r.Title}")
-                        : r.Title;
-                    string body = string.IsNullOrWhiteSpace(r.Note)
-                        ? $"{r.FormatSchedule(vi)} • {lunar.ShortLabel(vi)}"
-                        : r.Note;
-                    triggered.Add(new TriggeredReminder(r.Id, title, body));
-                }
             }
 
-            if (changed) SaveLocked();
-
-            // Built-in auto Mùng 1 / Rằm notification (only if user has no enabled LunarMonthly reminder for today)
-            if (settings.EnableMung1RamAutoRemind && lunar.IsMung1OrRam && !hasCustomLunarDayReminder && nowLocal.Hour >= 8 && nowLocal.Hour <= 20)
-            {
-                string autoKey = $"{nowLocal:yyyyMMdd}";
-                if (_lastAutoMung1RamKey != autoKey)
-                {
-                    _lastAutoMung1RamKey = autoKey;
-                    string title = lunar.IsMung1
-                        ? (vi ? "Hôm nay là Mùng 1 Âm lịch" : "Today is Lunar 1st Day")
-                        : (vi ? "Hôm nay là Ngày Rằm (15 Âm lịch)" : "Today is Lunar Full Moon (15th)");
-                    triggered.Add(new TriggeredReminder("auto-lunar", title, lunar.FullLabel(vi)));
-                }
-            }
+            if (snap is null) return triggered; // No sensor reading: never synthesize a hardware alert.
 
             // Hardware Alert 1: CPU / GPU Critical Temperature (5 min cooldown)
             if (settings.EnableTempAlertNotification)

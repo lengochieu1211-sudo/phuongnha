@@ -41,7 +41,9 @@ internal sealed class ElevatedSensorBridge : IDisposable
     {
         lock (_gate)
         {
-            if (_latest == null || DateTime.UtcNow - _receivedUtc > TimeSpan.FromSeconds(20)) return null;
+            var now = DateTime.UtcNow;
+            if (_latest == null || now - _receivedUtc > TimeSpan.FromSeconds(20) ||
+                !SensorBridgeProtocol.IsFreshSample(_latest.Timestamp, now)) return null;
             return _latest;
         }
     }

@@ -1255,9 +1255,7 @@ internal sealed class MainForm : Form
             : _sensorAccessNotice=="disconnected" ? (vi ? "Tiến trình cảm biến đã ngắt; bấm để mở lại thủ công." : "Sensor worker disconnected; click to retry manually.") : "";
         _lblStatusAdmin.ForeColor = snap.SensorAccessElevated ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
         _lblStatusAdmin.Cursor = snap.SensorAccessElevated ? Cursors.Default : Cursors.Hand;
-        _lblStatusInfo.Text = (vi
-            ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
-            : $"Sensors: {snap.AllSensors.Count}  |  Updated: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}");
+        RefreshTelemetryAge();
 
         if (_activeTab == 0)
         {
@@ -1498,6 +1496,19 @@ internal sealed class MainForm : Form
         {
             PopulateSensorsGrid(snap);
         }
+    }
+
+    internal void RefreshTelemetryAge()
+    {
+        if (_lblStatusInfo is null || !Visible || WindowState == FormWindowState.Minimized) return;
+        var snap = _lastSnapshot;
+        bool vi = _settings.IsVietnamese;
+        bool stale = !SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow);
+        string status = stale
+            ? (vi ? $"Dữ liệu cũ · {snap.Timestamp:HH:mm:ss}" : $"Stale data · {snap.Timestamp:HH:mm:ss}")
+            : (vi ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
+                  : $"Sensors: {snap.AllSensors.Count}  |  Updated: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}");
+        if (_lblStatusInfo.Text != status) _lblStatusInfo.Text = status;
     }
 
     internal void ShowSensorBridgePending()

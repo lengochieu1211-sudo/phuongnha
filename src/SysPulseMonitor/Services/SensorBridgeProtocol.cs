@@ -16,6 +16,13 @@ internal static class SensorBridgeProtocol
         IgnoreReadOnlyProperties = true
     };
 
+    // Receipt freshness alone is insufficient if a slow worker sends an old reading.
+    internal static bool IsFreshSample(DateTime timestamp, DateTime nowUtc)
+    {
+        var utc = timestamp.ToUniversalTime();
+        return utc <= nowUtc.AddSeconds(2) && nowUtc - utc <= TimeSpan.FromSeconds(30);
+    }
+
     internal static byte[] Encode(HardwareSnapshot snapshot) =>
         JsonSerializer.SerializeToUtf8Bytes(snapshot, Options);
 

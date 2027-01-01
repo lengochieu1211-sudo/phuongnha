@@ -181,6 +181,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private readonly HardwareMonitorService _monitor;
     private readonly ElevatedSensorBridge _sensorBridge = new();
     private DateTime _lastCsvTimestamp = DateTime.MinValue;
+    private DateTime? _lastEvaluatedTimestamp;
     private readonly ReminderService _reminders;
     private readonly CsvLoggerService _csvLogger;
     private readonly JarvisAssistantService _jarvisBrain;
@@ -193,6 +194,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private readonly JarvisHudForm _jarvisHud;
     private readonly TrayIconManager _trayManager;
     private readonly System.Windows.Forms.Timer _pollTimer;
+    private readonly System.Windows.Forms.Timer _reminderTimer;
     private readonly CancellationTokenSource _wakeCts = new();
     private bool _isPolling;
     private bool _initialHardwareDone;
@@ -308,6 +310,10 @@ internal sealed class SysPulseAppContext : ApplicationContext
             Interval = Math.Clamp(_settings.RefreshIntervalMs, 500, 10000)
         };
         _pollTimer.Tick += async (_, _) => await PollOnceAsync();
+        // Separate wall-clock reminders from hardware initialization, UAC and stalled drivers.
+        _reminderTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+        _reminderTimer.Tick += (_, _) => EvaluateScheduledReminders();
+        _reminderTimer.Start();
 
         // Ensure Win32 handle exists for global hotkeys, wake-up listener & BeginInvoke
         _ = _mainForm.Handle;
@@ -348,7 +354,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     {
                         if (_exiting) return;
                         _initialHardwareDone = true;
-                        ApplySnapshotToUi(initial);
+                        if (SensorBridgeProtocol.IsFreshSample(initial.Timestamp, DateTime.UtcNow)) ApplySnapshotToUi(initial);
                         _pollTimer.Start();
                         TryPrepareVoiceAfterUiOpened();
                         TryRememberedSensorAccess();
@@ -539,6 +545,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     value = fresh == null ? null : _monitor.AdoptWorkerSnapshot(fresh);
                 }
                 else value = _monitor.Poll();
+                if (value != null && !SensorBridgeProtocol.IsFreshSample(value.Timestamp, DateTime.UtcNow)) value=null;
                 bool wasLogging = _csvLogger.IsLogging;
                 if (wasLogging && value != null && value.Timestamp != _lastCsvTimestamp)
                 {
@@ -547,15 +554,18 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 }
                 return (snapshot:value,csvError:wasLogging&&!_csvLogger.IsLogging?_csvLogger.LastWriteError:null);
             });
+            if (_exiting) return;
+            if(result.csvError!=null)
+            {
+                _mainForm.UpdateCsvButtonState();
+                _trayManager.ShowBalloon(_settings.IsVietnamese?"Ghi CSV bị dừng":"CSV logging stopped",result.csvError,true);
+            }
             var snap=result.snapshot;
-            if (snap == null) return; // waiting for real worker data; no stale alert/CSV sample
+            if (snap == null || !SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow)) return; // no stale hardware alerts
+            if (_lastEvaluatedTimestamp == snap.Timestamp) return; // worker may reuse its last sample
+            _lastEvaluatedTimestamp = snap.Timestamp;
             if (!_exiting)
             {
-                if(result.csvError!=null)
-                {
-                    _mainForm.UpdateCsvButtonState();
-                    _trayManager.ShowBalloon(_settings.IsVietnamese?"Ghi CSV bị dừng":"CSV logging stopped",result.csvError,true);
-                }
                 // Both notification paths and the UI consume the same observation.
                 var nowUtc=DateTime.UtcNow;
                 var sampledUtc=snap.Timestamp.ToUniversalTime();
@@ -569,13 +579,10 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 EvaluateOwnLoad(snap,nowUtc);
                 TryRememberedSensorAccess();
 
-                var due = _reminders.EvaluateDue(DateTime.Now, snap, _settings);
+                var due = _reminders.EvaluateHardware(DateTime.Now, snap, _settings);
                 foreach (var trig in due)
                     ShowReminderNotification(trig);
-                var saveError=_reminders.LastPersistenceError??SettingsService.LastPersistenceError;
-                if(saveError!=null && saveError!=_lastPersistenceNotice)
-                    _trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được cấu hình/nhắc nhở":"Settings/reminders not saved",saveError,true);
-                _lastPersistenceNotice=saveError;
+
 
                 // Proactive Pulse Sentinel alerts (with root-cause guidance & spoken warnings)
                 var sentinelAlerts = _jarvisBrain.EvaluateProactiveAlerts(snap, _settings, DateTime.UtcNow);
@@ -599,6 +606,22 @@ internal sealed class SysPulseAppContext : ApplicationContext
         {
             _isPolling = false;
         }
+    }
+
+    private void EvaluateScheduledReminders()
+    {
+        if (_exiting) return;
+        try
+        {
+            _mainForm.RefreshTelemetryAge();
+            foreach (var trig in _reminders.EvaluateScheduled(DateTime.Now, _settings))
+                ShowReminderNotification(trig);
+            var saveError=_reminders.LastPersistenceError??SettingsService.LastPersistenceError;
+            if(saveError!=null && saveError!=_lastPersistenceNotice)
+                _trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được cấu hình/nhắc nhở":"Settings/reminders not saved",saveError,true);
+            _lastPersistenceNotice=saveError;
+        }
+        catch (Exception ex) { Program.WriteStartupLog("Scheduled reminders: "+ex.GetType().Name); }
     }
 
     private void ShowReminderNotification(TriggeredReminder trig)
@@ -697,6 +720,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _exiting = true;
         try { _wakeCts.Cancel(); } catch { }
         _pollTimer.Stop();
+        _reminderTimer.Stop();
+        _reminderTimer.Dispose();
         // Flush the latest UI settings before the process exits.
         SettingsService.Save(_settings);
         _pollTimer.Dispose();
