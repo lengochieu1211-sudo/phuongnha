@@ -179,6 +179,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
 {
     private readonly AppSettings _settings;
     private readonly HardwareMonitorService _monitor;
+    private readonly HardwareBaselineMonitor _baseline;
     private readonly ElevatedSensorBridge _sensorBridge = new();
     private DateTime _lastCsvTimestamp = DateTime.MinValue;
     private DateTime? _lastEvaluatedTimestamp;
@@ -213,6 +214,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _rememberSensorAtLaunch = settings.RememberSensorAccess;
         _protectedInstallAtLaunch = SettingsService.IsProtectedInstalledExecutable();
         _monitor = new HardwareMonitorService();
+        _baseline = new HardwareBaselineMonitor(Path.Combine(SettingsService.SettingsDirectory,"hardware-baseline-v1.json"),HardwareIdentityProbe.Read);
         _reminders = new ReminderService();
         _reminders.Load();
         _csvLogger = new CsvLoggerService();
@@ -230,7 +232,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
             ShowReminderNotification,
             ToggleJarvisHud,
             BeginElevatedSensorAccess,
-            ExitApplication);
+            ExitApplication,_baseline);
         _mainForm.SystemToolsRequested=()=>OpenSystemTools(0);
 
         _miniLunarForm = new MiniLunarPopupForm(
@@ -299,6 +301,15 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 OnSettingsChanged();
             },
             onExit: ExitApplication, onSystemTools:()=>OpenSystemTools(0));
+        _baseline.ChangeDetected+=count=>
+        {
+            if(_exiting)return;
+            bool vi=_settings.IsVietnamese;
+            string title=vi?"Phần cứng khác mốc đã lưu":"Hardware differs from saved baseline";
+            string detail=vi?$"{count} thay đổi qua hai lần quét. Mở Kiểm tra máy để đối chiếu; có thể do nâng cấp, cấu hình hoặc trình điều khiển.":$"{count} differences across two scans. Open Diagnostics to review; upgrades, configuration or drivers may explain changes.";
+            _trayManager.ShowBalloon(title,detail,true);
+        };
+
 
         if(!string.IsNullOrWhiteSpace(SettingsService.LoadWarning))
             _trayManager.ShowBalloon("SysPulse",SettingsService.LoadWarning,true);
@@ -595,6 +606,10 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 snap.DriveThermal=drive==null?_driveThermalTrend.ObserveUnavailable(nowUtc):_driveThermalTrend.Observe(sampledUtc,nowUtc,
                     drive.Name+"|"+drive.SerialNumber+"|"+snap.SensorWorkerActive,drive.TempC,drive.ActivityPercent,
                     Math.Max(20f,_settings.DiskTempAlertC-8f),_settings.DiskTempAlertC,desired);
+                snap.HardwareBaselineAvailable=_baseline.Baseline!=null;
+                snap.HardwareBaselineScanUtc=_baseline.Current?.ScannedUtc;
+                snap.HardwareVerifiedKinds=_baseline.Current?.CompleteKinds.ToArray()??Array.Empty<string>();
+                snap.HardwareChanges=_baseline.ConfirmedChanges.Select(x=>new HardwareChangeView(x.Kind,x.Change,x.Before?.Display??"",x.After?.Display??"")).ToList();
                 ApplySnapshotToUi(snap);
                 EvaluateOwnLoad(snap,nowUtc);
                 TryRememberedSensorAccess();
@@ -634,6 +649,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         try
         {
             _mainForm.RefreshTelemetryAge();
+            if(_initialHardwareDone)_baseline.Tick(DateTime.UtcNow);
             foreach (var trig in _reminders.EvaluateScheduled(DateTime.Now, _settings))
                 ShowReminderNotification(trig);
             var saveError=_reminders.LastPersistenceError??SettingsService.LastPersistenceError;

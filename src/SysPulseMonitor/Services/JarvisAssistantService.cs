@@ -434,6 +434,15 @@ public sealed class JarvisAssistantService
         if (string.IsNullOrWhiteSpace(q))
             return BuildHelpResponse(settings);
 
+        if(ContainsAny(q,"thay doi phan cung","thay linh kien","mat linh kien","hardware change","hardware replacement"))
+        {
+            string detail=!snap.HardwareBaselineAvailable?(vi?"Chưa lưu mốc phần cứng. Mở Kiểm tra máy, quét và lưu mốc.":"No hardware baseline saved. Open Diagnostics, scan and save a baseline."):
+                snap.HardwareBaselineScanUtc==null?(vi?"Đang chờ quét thiết bị.":"Waiting for a device scan."):
+                snap.HardwareChanges.Count==0?(vi?$"Chưa có thay đổi được xác minh; đã quét {snap.HardwareVerifiedKinds.Length}/5 nhóm. Không kết luận các nhóm thiếu dữ liệu.":$"No confirmed differences; {snap.HardwareVerifiedKinds.Length}/5 categories scanned. Unverified categories remain unknown."):
+                string.Join("\n",snap.HardwareChanges.Select(x=>$"{x.Kind}: {x.Before} → {x.After}"));
+            return new JarvisResponse(detail,"","",JarvisSeverity.Info,new(){new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)});
+        }
+
         // Maintenance questions are read-only and always reuse the same evidence as the diagnostics UI.
         if(ContainsAny(q,"bao tri","bao duong","maintenance","health assessment","kiem tra smart","smart health"))
             return new JarvisResponse(MaintenanceAdvisor.Describe(snap,vi,f,DateTime.UtcNow),"","",JarvisSeverity.Info,

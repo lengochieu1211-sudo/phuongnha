@@ -1434,6 +1434,49 @@ Assert(ThermalAdviser.CanConnect(graphFixture.MinutePoints[0],graphFixture.Minut
        !ThermalAdviser.CanConnect(graphFixture.MinutePoints[0],new ThermalMinutePoint{AtUtc=graphFixture.MinutePoints[0].AtUtc.AddMinutes(2),Samples=60,CoveredSeconds=60}) &&
        !ThermalAdviser.CanConnect(graphFixture.MinutePoints[0],new ThermalMinutePoint{AtUtc=graphFixture.MinutePoints[0].AtUtc.AddMinutes(1),Samples=5,CoveredSeconds=4,Gaps=1}),
        "Graph joins only adjacent sufficiently covered minutes and breaks gaps");
+var rawInventorySerial="TEST-SERIAL-PRIVATE-1369";
+var oldRam=new HardwareIdentity("RAM","DIMM0","KIT-A","Fixture",8L*1024*1024*1024,HardwareIdentity.DigestSerial(rawInventorySerial));
+var newRam=oldRam with { Model="KIT-B",SerialDigest=HardwareIdentity.DigestSerial("TEST-SERIAL-NEW") };
+var secondRam=oldRam with {Slot="DIMM1"};
+var sampleBaseline=new HardwareBaselineDocument{SavedUtc=DateTime.UtcNow,Items=new(){oldRam,secondRam},CompleteKinds=new(){"RAM"}};
+HardwareInventoryScan InventoryScan(params HardwareIdentity[] items)=>new(){Items=items.ToList(),CompleteKinds=new(){"RAM"},ScannedUtc=DateTime.UtcNow};
+Assert(HardwareBaselineComparer.Compare(sampleBaseline,InventoryScan(secondRam,oldRam)).Count==0,"Inventory reorder is not a hardware change");
+var replaced=HardwareBaselineComparer.Compare(sampleBaseline,InventoryScan(newRam,secondRam));
+Assert(replaced.Count==1&&replaced[0].Change=="Changed"&&replaced[0].Before?.Model=="KIT-A"&&replaced[0].After?.Model=="KIT-B",
+       "Unique RAM slot replacement displays previous and current evidence");
+Assert(HardwareBaselineComparer.Compare(sampleBaseline,new HardwareInventoryScan()).Count==0,"Incomplete categories never infer physical removal");
+Assert(HardwareBaselineComparer.Compare(sampleBaseline,InventoryScan(secondRam)).Single().Change=="Removed","Complete scan identifies actually absent known slot");
+Assert(HardwareBaselineComparer.Compare(sampleBaseline,InventoryScan(oldRam,secondRam,newRam with{Slot="DIMM2"})).Single().Change=="Added","Complete scan identifies added module");
+Assert(HardwareBaselineComparer.Compare(sampleBaseline,InventoryScan(oldRam with{SerialDigest=""},secondRam)).Count==0&&
+       !JsonSerializer.Serialize(sampleBaseline).Contains(rawInventorySerial)&&!oldRam.Display.Contains(rawInventorySerial),
+       "Missing serial alone is not replacement, baseline stores hash and UI omits raw serial");
+var fixturePath=Path.Combine(Path.GetTempPath(),"syspulse-baseline-"+Guid.NewGuid()+".json");
+try
+{
+    HardwareInventoryScan response=InventoryScan(oldRam,secondRam);
+    var baselineMonitor=new HardwareBaselineMonitor(fixturePath,()=>response);
+    int notifications=0;baselineMonitor.ChangeDetected+=_=>notifications++;
+    var scanClock=DateTime.UtcNow;
+    void FinishBaseline(DateTime at)
+    {
+        for(int i=0;i<200;i++){baselineMonitor.Tick(at);if(!baselineMonitor.Busy)return;Thread.Sleep(5);}
+        throw new Exception("Baseline fixture did not finish");
+    }
+    baselineMonitor.RequestScan();baselineMonitor.Tick(scanClock);FinishBaseline(scanClock);
+    Assert(!File.Exists(fixturePath)&&baselineMonitor.SaveCurrentBaseline()&&File.Exists(fixturePath),"Initial baseline file requires explicit save");
+    response=InventoryScan(newRam,secondRam);
+    baselineMonitor.RequestScan();baselineMonitor.Tick(scanClock.AddSeconds(1));FinishBaseline(scanClock.AddSeconds(1));
+    Assert(notifications==0&&baselineMonitor.ConfirmedChanges.Count==0,"One candidate scan does not alert");
+    baselineMonitor.Tick(scanClock.AddSeconds(13));FinishBaseline(scanClock.AddSeconds(13));
+    Assert(notifications==1&&baselineMonitor.ConfirmedChanges.Single().Change=="Changed","Two scans at least ten seconds apart produce one change alert");
+    Assert(baselineMonitor.Acknowledge()&&baselineMonitor.Baseline!.Items.First().Model=="KIT-A","Acknowledgment preserves original baseline");
+    Assert(baselineMonitor.SaveCurrentBaseline()&&baselineMonitor.Baseline!.Items.Any(x=>x.Model=="KIT-B")&&baselineMonitor.ConfirmedChanges.Count==0,
+           "Accepting current inventory updates baseline explicitly and clears differences");
+}
+finally { foreach(var file in Directory.GetFiles(Path.GetDirectoryName(fixturePath)!,Path.GetFileName(fixturePath)+"*"))File.Delete(file); }
+var hardwareIntentFixture=new HardwareSnapshot{HardwareBaselineAvailable=true,HardwareBaselineScanUtc=DateTime.UtcNow,HardwareChanges=new(){new("RAM","Changed","KIT-A","KIT-B")}};
+var hardwareIntentResponse=new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",hardwareIntentFixture,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(hardwareIntentResponse.DirectAction==JarvisActionType.None&&hardwareIntentResponse.Text.Contains("KIT-B"),"Pulse hardware comparison intent is read-only");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

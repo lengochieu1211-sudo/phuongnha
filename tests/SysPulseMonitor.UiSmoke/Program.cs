@@ -20,7 +20,18 @@ internal static class Program
         using var voice = new JarvisVoiceService();
         var reminders = new ReminderService(Path.Combine(Path.GetTempPath(), "syspulse-smoke-" + Guid.NewGuid() + ".json"));
         int pulseOpens=0,settingsChanges=0;
-        using var form = new MainForm(settings, monitor, reminders, logger, voice, () => settingsChanges++, () => {}, _ => {}, () => pulseOpens++, () => {}, () => {});
+        var oldIdentityUi=new HardwareIdentity("RAM","DIMM0","Fixture original","Fixture vendor",8L*1024*1024*1024,"ABC123HASH");
+        var baselinePathUi=Path.Combine(Path.GetTempPath(),"syspulse-baseline-ui-"+Guid.NewGuid()+".json");
+        var baselineResponseUi=new HardwareInventoryScan{Items=new(){oldIdentityUi},CompleteKinds=new(){"RAM"}};
+        var baselineUi=new HardwareBaselineMonitor(baselinePathUi,()=>baselineResponseUi);
+        var scanClockUi=DateTime.UtcNow;
+        void FinishBaselineUi(DateTime at){for(int k=0;k<200;k++){baselineUi.Tick(at);if(!baselineUi.Busy)return;Thread.Sleep(5);}throw new Exception("Baseline fixture timeout");}
+        baselineUi.RequestScan();baselineUi.Tick(scanClockUi);FinishBaselineUi(scanClockUi);
+        if(!baselineUi.SaveCurrentBaseline())throw new Exception("Baseline fixture save failed");
+        baselineResponseUi=new HardwareInventoryScan{Items=new(){oldIdentityUi with{Model="Fixture replacement",SerialDigest="DEF456HASH"}},CompleteKinds=new(){"RAM"}};
+        baselineUi.RequestScan();baselineUi.Tick(scanClockUi.AddSeconds(1));FinishBaselineUi(scanClockUi.AddSeconds(1));
+        baselineUi.Tick(scanClockUi.AddSeconds(13));FinishBaselineUi(scanClockUi.AddSeconds(13));
+        using var form = new MainForm(settings, monitor, reminders, logger, voice, () => settingsChanges++, () => {}, _ => {}, () => pulseOpens++, () => {}, () => {}, baselineUi);
         form.Show();
         Application.DoEvents();
         form.Size = new Size(1200, 750);
@@ -31,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.36 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.37 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -351,6 +362,24 @@ internal static class Program
         }
         snap.Memory=new MemoryInfo();snap.MemoryPressure=null;snap.Drives.Clear();
         Console.WriteLine("Native hardware maintenance evidence: 8 theme-language combinations PASS");
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{6});Application.DoEvents();
+                var diag=(DiagnosticsPanel)pages[6];var inventoryCard=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="HardwareBaselineCard");
+                diag.ScrollControlIntoView(inventoryCard);Application.DoEvents();
+                var grid=Descendants(inventoryCard).OfType<DataGridView>().Single(x=>x.Name=="BaselineChanges");
+                if(!grid.Rows.Cast<DataGridViewRow>().Any(x=>x.Cells[2].Value?.ToString()?.Contains("Fixture original")==true&&x.Cells[3].Value?.ToString()?.Contains("Fixture replacement")==true))
+                    throw new Exception("Confirmed hardware change absent from native UI");
+                var baselineStatus=Descendants(inventoryCard).OfType<Label>().Single(x=>x.Name=="BaselineStatus");
+                if(!baselineStatus.Text.Contains("1/5")||!baselineStatus.Text.Contains(lang=="vi"?"Chưa xác minh":"Unverified"))throw new Exception("Incomplete groups not clearly labeled");
+                using var shot=new Bitmap(inventoryCard.Width,inventoryCard.Height);inventoryCard.DrawToBitmap(shot,new Rectangle(Point.Empty,inventoryCard.Size));shot.Save(Path.Combine("ui-evidence",$"hardware-baseline-{skin}-{lang}.png"));
+            }
+        }
+        File.Delete(baselinePathUi);
+        Console.WriteLine("Native hardware baseline: 8 theme-language combinations PASS (simulated inventory, no real hardware modified)");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {

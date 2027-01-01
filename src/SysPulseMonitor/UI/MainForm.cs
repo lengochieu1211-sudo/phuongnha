@@ -14,6 +14,7 @@ internal sealed class MainForm : Form
 
     private readonly AppSettings _settings;
     private readonly HardwareMonitorService _monitor;
+    private readonly HardwareBaselineMonitor? _baseline;
     private readonly ReminderService _reminders;
     private readonly CsvLoggerService _csvLogger;
     private readonly JarvisVoiceService _jarvisVoice;
@@ -126,10 +127,11 @@ internal sealed class MainForm : Form
         Action<TriggeredReminder> onTestToast,
         Action onToggleJarvisHud,
         Action onElevateAdmin,
-        Action onExitRequested)
+        Action onExitRequested, HardwareBaselineMonitor? baseline=null)
     {
         _settings = settings;
         _monitor = monitor;
+        _baseline = baseline;
         _reminders = reminders;
         _csvLogger = csvLogger;
         _jarvisVoice = jarvisVoice;
@@ -901,7 +903,7 @@ internal sealed class MainForm : Form
         // Paint the visible page once instead of stacking host and page backdrops.
         for (int i = 0; i < 6; i++)
             ThemePalette.ApplyBackdropPaint(_pages[i]);
-        _diagnosticsPanel = new DiagnosticsPanel(_settings, () => _lastSnapshot);
+        _diagnosticsPanel = new DiagnosticsPanel(_settings, () => _lastSnapshot,_baseline);
         _pages[6] = _diagnosticsPanel;
         _softwarePanel = new SoftwareInstallerPanel(_settings);
         _pages[7] = _softwarePanel;

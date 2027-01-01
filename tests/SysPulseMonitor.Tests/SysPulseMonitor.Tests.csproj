@@ -35,6 +35,7 @@
     <Compile Include="../../src/SysPulseMonitor/Services/FormattingHelper.cs" Link="Services/FormattingHelper.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/ThermalAdviser.cs" Link="Services/ThermalAdviser.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/MaintenanceAdvisor.cs" Link="Services/MaintenanceAdvisor.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/HardwareInventoryBaseline.cs" Link="Services/HardwareInventoryBaseline.cs" />
   </ItemGroup>
 
 </Project>

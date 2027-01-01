@@ -123,6 +123,13 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
 
+### 1.4.37 TEST — mốc phần cứng và cảnh báo thay đổi có xác minh
+
+- Tự quét nền sau khi người dùng chủ động lưu mốc; kiểm tra khi khởi động và định kỳ 15 phút. Cảnh báo sau hai lần quét độc lập cách ít nhất 10 giây. Không tự cập nhật mốc.
+- CPU, bo mạch, RAM, GPU và ổ cứng đã xác minh; ổ USB/removable mặc định loại trừ. Nhóm chưa đọc đủ không suy ra mất thiết bị. GPU có thể đổi theo dock/driver.
+- Mốc cục bộ lưu mã băm serial khi có, không công bố serial/hash trong bảng thay đổi; hiển thị cấu hình cũ/mới, thời gian, nhóm thiếu dữ liệu. Có đánh dấu đã xem và cập nhật mốc với xác nhận.
+- Pulse trả lời đọc-only về khác biệt. Không kết luận mất cắp, không tự thay đổi phần cứng. TEST.
+
 ### 1.4.36 TEST — biểu đồ xu hướng nhiệt gọn nhẹ
 
 - Chọn CPU/GPU/ổ nóng nhất, 15 phút / 1 giờ / 24 giờ; điểm theo trung bình phút thực đo, thanh thấp/cao, ngưỡng vàng/đỏ theo cấu hình. Khoảng không đo, mẫu thưa hoặc gián đoạn không nối đường.

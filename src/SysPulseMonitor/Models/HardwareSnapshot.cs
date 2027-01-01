@@ -296,8 +296,13 @@ public sealed class MemoryPressureObservation
     public int Samples { get; set; }
     public bool NewWarning { get; set; }
 }
+public sealed record HardwareChangeView(string Kind,string Change,string Before,string After);
 public class HardwareSnapshot
 {
+    public bool HardwareBaselineAvailable {get;set;}
+    public DateTime? HardwareBaselineScanUtc {get;set;}
+    public string[] HardwareVerifiedKinds {get;set;}=Array.Empty<string>();
+    public List<HardwareChangeView> HardwareChanges {get;set;}=new();
     public MemoryPressureObservation? MemoryPressure { get; set; }
     public ThermalObservation? CpuThermal { get; set; }
     public ThermalObservation? GpuThermal { get; set; }
