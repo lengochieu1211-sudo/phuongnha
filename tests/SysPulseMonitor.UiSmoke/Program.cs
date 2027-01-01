@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.40 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.41 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -440,6 +440,35 @@ internal static class Program
             if(unverified.Rows[0].Cells[1].Value?.ToString()!="Unverified")throw new Exception("Unverified event log incorrectly clean");
         }
         Console.WriteLine("Persistent power language/state and cached diagnostic result localization: 8 theme-language combinations PASS");
+        // Native software read states: no winget process is launched; simulate explicit successful empty and failure.
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            var software=(SoftwareInstallerPanel)pages[7];var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var read=(WingetReadState)typeof(SoftwareInstallerPanel).GetField("_manageRead",flags)!.GetValue(software)!;
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{7});
+                typeof(SoftwareInstallerPanel).GetMethod("SwitchSubMode",flags)!.Invoke(software,new object[]{2});
+                long gen=read.Begin(SoftwareCatalogService.ReadKind.Upgrades);read.Complete(gen,Array.Empty<WingetSearchItem>());
+                typeof(SoftwareInstallerPanel).GetMethod("RenderManageRead",flags)!.Invoke(software,null);Application.DoEvents();
+                var grid=(DataGridView)typeof(SoftwareInstallerPanel).GetField("_dgvManage",flags)!.GetValue(software)!;
+                var act=(Button)typeof(SoftwareInstallerPanel).GetField("_btnActionSelected",flags)!.GetValue(software)!;
+                if(act.Enabled||grid.Rows[0].Tag!=null||!grid.Rows[0].Cells[0].Value!.ToString()!.Contains(lang=="vi"?"Không xác nhận":"does not certify"))throw new Exception("Successful empty winget falsely says current or selectable");
+                using(var shot=new Bitmap(software.Width,software.Height)){software.DrawToBitmap(shot,new Rectangle(Point.Empty,software.Size));shot.Save(Path.Combine("ui-evidence",$"winget-empty-{skin}-{lang}.png"));}
+                gen=read.Begin(SoftwareCatalogService.ReadKind.Upgrades);read.Fail(gen,false,"exit",-1);
+                typeof(SoftwareInstallerPanel).GetMethod("RenderManageRead",flags)!.Invoke(software,null);Application.DoEvents();
+                if(act.Enabled||grid.Rows[0].Tag!=null||!grid.Rows[0].Cells[0].Value!.ToString()!.Contains(lang=="vi"?"Chưa xác minh":"unverified"))throw new Exception("Failed winget read incorrectly actionable");
+                using(var shot=new Bitmap(software.Width,software.Height)){software.DrawToBitmap(shot,new Rectangle(Point.Empty,software.Size));shot.Save(Path.Combine("ui-evidence",$"winget-failed-{skin}-{lang}.png"));}
+                gen=read.Begin(SoftwareCatalogService.ReadKind.Installed);read.Complete(gen,new[]{new WingetSearchItem("Fixture app","Fixture.App","1")});
+                typeof(SoftwareInstallerPanel).GetMethod("RenderManageRead",flags)!.Invoke(software,null);
+                if(!act.Enabled||grid.Rows[0].Tag is not WingetSearchItem)throw new Exception("Verified installed result not actionable");
+                form.RefreshLanguage();Application.DoEvents();
+                grid=(DataGridView)typeof(SoftwareInstallerPanel).GetField("_dgvManage",flags)!.GetValue(software)!;
+                if(grid.Rows.Count!=1||grid.Rows[0].Tag is not WingetSearchItem)throw new Exception("Software results lost during language rebuild");
+            }
+        }
+        Console.WriteLine("Native winget successful-empty vs failed, verified rows and language state: 8 theme-language combinations PASS");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {

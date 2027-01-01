@@ -35,6 +35,19 @@ public static class FormattingHelper
         _ => value // Preserve vendor/Windows status when not recognized.
     };
 
+    public static string OperationErrorLabel(Exception e,bool vi)=>e switch
+    {
+        UnauthorizedAccessException => vi?"Không có quyền truy cập.":"Access denied.",
+        System.IO.FileNotFoundException => vi?"Không tìm thấy tệp.":"File not found.",
+        System.IO.DirectoryNotFoundException => vi?"Không tìm thấy thư mục.":"Folder not found.",
+        System.IO.InvalidDataException => vi?"Dữ liệu không hợp lệ.":"Invalid data.",
+        System.IO.IOException => vi?"Lỗi đọc hoặc ghi tệp.":"File read or write failed.",
+        TimeoutException => vi?"Hết thời gian chờ.":"Timed out.",
+        OperationCanceledException => vi?"Đã hủy tác vụ.":"Operation cancelled.",
+        _ => vi?"Tác vụ không hoàn tất. Hãy thử lại.":"Operation incomplete. Please retry."
+    };
+    public static string HottestDriveLabel(HardwareSnapshot snap,bool vi)=>
+        DriveMetricLabel(snap.Drives.Where(d=>TelemetryValues.Finite(d.TempC).HasValue).OrderByDescending(d=>d.TempC).FirstOrDefault()?.MediaType,vi);
     public static string VoiceStatusLabel(string code,bool vi)=>code switch
     {
         "voice:prepare-error" => vi ? "Không chuẩn bị được giọng Việt R2. Kiểm tra gói cài và dung lượng." : "Unable to prepare Vietnamese R2 voice. Check the installer and free space.",
@@ -233,8 +246,7 @@ public static class FormattingHelper
             else
             {
                 float? hottest = snap.HottestDriveTempC;
-                var hottestDrive=snap.Drives.Where(d=>TelemetryValues.Finite(d.TempC).HasValue).OrderByDescending(d=>d.TempC).FirstOrDefault();
-                string label=DriveMetricLabel(hottestDrive?.MediaType,settings.IsVietnamese);
+                string label=HottestDriveLabel(snap,settings.IsVietnamese);
                 items.Add((
                     label,
                     FormatTempShort(hottest, settings.UseFahrenheit),

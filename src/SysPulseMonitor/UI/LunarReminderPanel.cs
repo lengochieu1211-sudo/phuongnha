@@ -536,7 +536,7 @@ internal sealed class LunarReminderPanel : Panel
         try{action();return true;}
         catch(Exception ex)
         {
-            MessageBox.Show(this,(_settings.IsVietnamese?"Không lưu được nhắc nhở: ":"Reminder not saved: ")+ex.Message,
+            MessageBox.Show(this,(_settings.IsVietnamese?"Không lưu được nhắc nhở: ":"Reminder not saved: ")+FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese),
                 "SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             return false;
         }

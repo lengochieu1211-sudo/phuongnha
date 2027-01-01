@@ -220,35 +220,56 @@ public static class SoftwareCatalogService
         return (ok, fail);
     }
 
-    public static async Task<List<WingetSearchItem>> SearchOnlineAsync(string query, CancellationToken ct)
+    public enum ReadKind { Search, Upgrades, Installed }
+    public sealed class ScanException(string reason,int? code=null):Exception(reason)
     {
-        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(query))
-            return new List<WingetSearchItem>();
-
-        var output = await CaptureWingetOutputAsync(
-            new[] { "search", query.Trim(), "--accept-source-agreements", "-n", "40" }, ct).ConfigureAwait(false);
-        return ParseWingetTable(output, hasAvailableColumn: false);
+        public string Reason {get;}=reason;
+        public int? ExitCode {get;}=code;
+        public string LocalizedMessage(bool vi) => Reason switch
+        {
+            "exit" => vi?$"winget kết thúc với mã {ExitCode}. Chưa xác minh kết quả.":$"winget exited with code {ExitCode}. Results unverified.",
+            "format" => vi?"Không xác minh được định dạng kết quả hoặc nguồn winget.":"winget output format or source could not be verified.",
+            _ => vi?"Không chạy được winget. Kiểm tra App Installer và nguồn dữ liệu.":"Unable to run winget. Check App Installer and its sources."
+        };
     }
-
-    public static async Task<List<WingetSearchItem>> ListUpgradesAsync(CancellationToken ct)
+    public static List<WingetSearchItem> ParseVerifiedScan(ReadKind kind,int exitCode,string output,string error,CancellationToken ct=default)
     {
-        if (!OperatingSystem.IsWindows())
-            return new List<WingetSearchItem>();
-
-        var output = await CaptureWingetOutputAsync(
-            new[] { "upgrade", "--accept-source-agreements" }, ct).ConfigureAwait(false);
-        return ParseWingetTable(output, hasAvailableColumn: true);
+        ct.ThrowIfCancellationRequested();
+        if(exitCode!=0)throw new ScanException("exit",exitCode);
+        // A successful process with a source warning or unrecognized/empty output is not verified.
+        if(!string.IsNullOrWhiteSpace(error)||string.IsNullOrWhiteSpace(output)||
+            output.Split('\n').Any(l=>Regex.IsMatch(l.Trim(),@"^(Failed (when|to)|An unexpected error|Error:|A source error)",RegexOptions.IgnoreCase)))
+            throw new ScanException("format");
+        var rows=ParseWingetTable(output,kind==ReadKind.Upgrades);
+        if(rows.Count>0)
+        {
+            if(kind==ReadKind.Upgrades&&rows.Any(x=>string.IsNullOrWhiteSpace(x.AvailableVersion)))throw new ScanException("format");
+            ct.ThrowIfCancellationRequested();return rows;
+        }
+        var lines=output.Replace("\r","").Split('\n').Select(x=>x.Trim()).Where(x=>x.Length>0).ToArray();
+        // Recognize explicit successful no-match/no-upgrade statements only; other locales/formats remain unverified, not empty.
+        string[] emptyStatements=kind switch{
+            ReadKind.Upgrades=>new[]{"No applicable update found.","No available upgrade found.","No applicable upgrade found.","No installed package found matching input criteria."},
+            ReadKind.Search=>new[]{"No package found matching input criteria.","No packages found matching input criteria."},
+            _=>new[]{"No installed package found matching input criteria."}};
+        if(lines.Any(l=>emptyStatements.Contains(l,StringComparer.OrdinalIgnoreCase))&&
+            !lines.Any(l=>l.Contains("failed",StringComparison.OrdinalIgnoreCase)||l.Contains("error",StringComparison.OrdinalIgnoreCase)))
+            {ct.ThrowIfCancellationRequested();return rows;}
+        throw new ScanException("format");
     }
-
-    public static async Task<List<WingetSearchItem>> ListInstalledAsync(CancellationToken ct)
+    private static async Task<List<WingetSearchItem>> ReadAsync(ReadKind kind,string[] args,CancellationToken ct)
     {
-        if (!OperatingSystem.IsWindows())
-            return new List<WingetSearchItem>();
-
-        var output = await CaptureWingetOutputAsync(
-            new[] { "list", "--accept-source-agreements" }, ct).ConfigureAwait(false);
-        return ParseWingetTable(output, hasAvailableColumn: false);
+        if(!OperatingSystem.IsWindows())throw new ScanException("launch");
+        var (exitCode,output,error)=await CaptureWingetOutputAsync(args,ct).ConfigureAwait(false);
+        return ParseVerifiedScan(kind,exitCode,output,error,ct);
     }
+    public static Task<List<WingetSearchItem>> SearchOnlineAsync(string query,CancellationToken ct)
+        =>string.IsNullOrWhiteSpace(query)?Task.FromResult(new List<WingetSearchItem>()):
+          ReadAsync(ReadKind.Search,new[]{"search",query.Trim(),"--accept-source-agreements","--disable-interactivity","-n","40"},ct);
+    public static Task<List<WingetSearchItem>> ListUpgradesAsync(CancellationToken ct)
+        =>ReadAsync(ReadKind.Upgrades,new[]{"upgrade","--accept-source-agreements","--disable-interactivity"},ct);
+    public static Task<List<WingetSearchItem>> ListInstalledAsync(CancellationToken ct)
+        =>ReadAsync(ReadKind.Installed,new[]{"list","--accept-source-agreements","--disable-interactivity"},ct);
 
     public static Task<int> UpgradeAllAsync(IProgress<string>? log, CancellationToken ct) =>
         RunWingetCommandAsync(new[] { "upgrade", "--all", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity" }, log, ct);
@@ -337,7 +358,7 @@ public static class SoftwareCatalogService
         return items;
     }
 
-    private static async Task<string> CaptureWingetOutputAsync(string[] args, CancellationToken ct)
+    private static async Task<(int ExitCode,string Output,string Error)> CaptureWingetOutputAsync(string[] args, CancellationToken ct)
     {
         try
         {
@@ -353,19 +374,19 @@ public static class SoftwareCatalogService
             foreach (var a in args) psi.ArgumentList.Add(a);
 
             using var proc = Process.Start(psi);
-            if (proc == null) return "";
+            if (proc == null) throw new ScanException("launch");
 
             using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
             var outTask = proc.StandardOutput.ReadToEndAsync(ct);
             var errTask = proc.StandardError.ReadToEndAsync(ct);
             await Task.WhenAll(outTask, errTask).ConfigureAwait(false);
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-            return outTask.Result;
+            ct.ThrowIfCancellationRequested();
+            return (proc.ExitCode,outTask.Result,errTask.Result);
         }
-        catch
-        {
-            return "";
-        }
+        catch(OperationCanceledException){throw;}
+        catch(ScanException){throw;}
+        catch{ct.ThrowIfCancellationRequested();throw new ScanException("launch");}
     }
 
     private static async Task<int> RunWingetCommandAsync(string[] args, IProgress<string>? log, CancellationToken ct)
@@ -440,5 +461,33 @@ public static class SoftwareCatalogService
         // Filter out noisy single-character spinner frames (-, \, |, /)
         if (s.Length <= 2 && (s == "-" || s == "\\" || s == "|" || s == "/")) return "";
         return s;
+    }
+}
+
+
+// Session-local read-only result gate. A newer request immediately invalidates previous selectable results.
+public sealed class WingetReadState
+{
+    public enum Phase{Idle,Reading,Verified,Unverified,Cancelled}
+    public long Generation{get;private set;}
+    public Phase Status{get;private set;}
+    public SoftwareCatalogService.ReadKind Kind{get;private set;}
+    public IReadOnlyList<WingetSearchItem> Rows{get;private set;}=Array.Empty<WingetSearchItem>();
+    public string ErrorCode{get;private set;}="";
+    public int? ExitCode{get;private set;}
+    public void Invalidate(){Generation++;Status=Phase.Idle;Rows=Array.Empty<WingetSearchItem>();ErrorCode="";ExitCode=null;}
+    public long Begin(SoftwareCatalogService.ReadKind kind)
+    {
+        Kind=kind;Status=Phase.Reading;Rows=Array.Empty<WingetSearchItem>();ErrorCode="";ExitCode=null;return ++Generation;
+    }
+    public bool Complete(long generation,IReadOnlyList<WingetSearchItem> rows)
+    {
+        if(generation!=Generation||Status!=Phase.Reading)return false;
+        Rows=rows.ToArray();Status=Phase.Verified;return true;
+    }
+    public bool Fail(long generation,bool cancelled,string reason="",int? code=null)
+    {
+        if(generation!=Generation||Status!=Phase.Reading)return false;
+        Status=cancelled?Phase.Cancelled:Phase.Unverified;Rows=Array.Empty<WingetSearchItem>();ErrorCode=reason;ExitCode=code;return true;
     }
 }

@@ -1502,6 +1502,32 @@ var overlaySelect=new MetricSelection{RamUsage=true,DiskTemp=true,DiskAllDrives=
 var tokens=FormattingHelper.BuildMetricTokens(overlayFixture,overlaySelect,overlaySettings,true);
 Assert(tokens.Any(x=>x.Label=="RAM"&&x.Value=="--")&&tokens.Any(x=>x.Label=="HDD"&&x.Value.Contains("55"))&&!tokens.Any(x=>x.Label=="SSD"&&x.Value.Contains("55")),"Unknown RAM is not zero; hottest HDD is not mislabelled SSD");
 Assert(FormattingHelper.DriveMetricLabel("Disk",true)=="Ổ đĩa"&&FormattingHelper.DriveMetricLabel("Disk",false)=="Drive","Unknown storage type is not guessed HDD");
+bool ScanFails(int code,string output,string error="")
+{
+    try{SoftwareCatalogService.ParseVerifiedScan(SoftwareCatalogService.ReadKind.Upgrades,code,output,error);return false;}
+    catch(SoftwareCatalogService.ScanException){return true;}
+}
+Assert(SoftwareCatalogService.ParseVerifiedScan(SoftwareCatalogService.ReadKind.Upgrades,0,"No applicable update found.","").Count==0,
+    "Successful explicitly empty winget scan means no applicable upgrades, not all apps current");
+Assert(ScanFails(-1,"No applicable update found.")&&ScanFails(0,"")&&ScanFails(0,"Unrecognized localized output")&&ScanFails(0,"No applicable update found.","Source unavailable"),
+    "Nonzero, empty, unrecognized or source error never become verified empty scan");
+bool cancelledScan=false;using(var cts=new CancellationTokenSource()){cts.Cancel();try{SoftwareCatalogService.ParseVerifiedScan(SoftwareCatalogService.ReadKind.Upgrades,0,"No applicable update found.","",cts.Token);}catch(OperationCanceledException){cancelledScan=true;}}
+Assert(cancelledScan,"Cancelled winget read is not reclassified as success");
+var queryState=new WingetReadState();
+long oldGen=queryState.Begin(SoftwareCatalogService.ReadKind.Upgrades);
+long newGen=queryState.Begin(SoftwareCatalogService.ReadKind.Installed);
+Assert(!queryState.Complete(oldGen,new[]{new WingetSearchItem("Old","Fixture.Old","1","2")})&&queryState.Rows.Count==0&&queryState.Status==WingetReadState.Phase.Reading,
+    "Late upgrade scan cannot overwrite newer installed-app request");
+Assert(queryState.Complete(newGen,new[]{new WingetSearchItem("New","Fixture.New","1")})&&queryState.Kind==SoftwareCatalogService.ReadKind.Installed&&queryState.Rows.Count==1,
+    "Latest verified scan owns selected action mode");
+long failedGen=queryState.Begin(SoftwareCatalogService.ReadKind.Upgrades);
+Assert(queryState.Fail(failedGen,false,"exit",-1)&&queryState.Status==WingetReadState.Phase.Unverified&&queryState.Rows.Count==0,
+    "Failed read invalidates previous actionable rows");
+long cancelGen=queryState.Begin(SoftwareCatalogService.ReadKind.Upgrades);
+Assert(queryState.Fail(cancelGen,true)&&!queryState.Complete(cancelGen,new[]{new WingetSearchItem("Late","Fixture.Late","1","2")})&&queryState.Status==WingetReadState.Phase.Cancelled,
+    "Cancelled read rejects late results");
+Assert(FormattingHelper.HottestDriveLabel(overlayFixture,true)=="HDD"&&FormattingHelper.HottestDriveLabel(new HardwareSnapshot(),true)=="Ổ đĩa","Pulse/tray common hottest-drive label");
+Assert(FormattingHelper.OperationErrorLabel(new UnauthorizedAccessException("fixture path"),true)=="Không có quyền truy cập."&&FormattingHelper.OperationErrorLabel(new UnauthorizedAccessException("fixture path"),false)=="Access denied.","Localized error summaries omit raw exception path");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

@@ -151,7 +151,7 @@ internal sealed class TrayIconManager : IDisposable
                 ? $" | Pin {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)} (Chai {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)})"
                 : $" | Bat {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)} (Wear {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)})")
             : "";
-        string tip = $"SysPulse: CPU {cpuStr} | GPU {gpuStr} | SSD {dskStr}{batStr} | {lunar.ShortLabel(vi)}";
+        string tip = $"SysPulse: CPU {cpuStr} | GPU {gpuStr} | {FormattingHelper.HottestDriveLabel(snap,vi)} {dskStr}{batStr} | {lunar.ShortLabel(vi)}";
         _mainTray.Text = tip.Truncate(127);
 
         // Optional GPU temp tray icon
@@ -171,7 +171,7 @@ internal sealed class TrayIconManager : IDisposable
             float v = FormattingHelper.ToDisplayTemp(snap.HottestDriveTempC!.Value, _settings.UseFahrenheit);
             Color c = FormattingHelper.GetDiskTemperatureColor(snap.HottestDriveTempC, _settings, ThemePalette.AccentPurple);
             SetDynamicIcon(_diskTray, ref _diskDynamicIcon, ref _diskIconKey, $"{Math.Round(v):0}", c);
-            _diskTray.Text = $"HDD/SSD: {FormattingHelper.FormatTemp(snap.HottestDriveTempC, _settings.UseFahrenheit)}".Truncate(127);
+            _diskTray.Text = $"{FormattingHelper.HottestDriveLabel(snap,vi)}: {FormattingHelper.FormatTemp(snap.HottestDriveTempC, _settings.UseFahrenheit)}".Truncate(127);
         }
 
         // Optional Battery wear tray icon

@@ -602,7 +602,7 @@ internal sealed class JarvisHudForm : Form
         string gpu = FormattingHelper.FormatTempShort(snap.PrimaryGpu?.CoreTempC, f);
         string ssd = FormattingHelper.FormatTempShort(snap.HottestDriveTempC, f);
         string bat = snap.Battery.Present ? $" • {(vi ? "PIN" : "BAT")} {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)}" : "";
-        _lblTelemetryStrip.Text = $"CPU {cpu} • GPU {gpu} • RAM {(snap.Memory.TotalGb > 0 ? FormattingHelper.FormatPercent(snap.Memory.LoadPercent) : "--")} • SSD {ssd}{bat} • {lunar.ShortLabel(vi)}";
+        _lblTelemetryStrip.Text = $"CPU {cpu} • GPU {gpu} • RAM {(snap.Memory.TotalGb > 0 ? FormattingHelper.FormatPercent(snap.Memory.LoadPercent) : "--")} • {FormattingHelper.HottestDriveLabel(snap,vi)} {ssd}{bat} • {lunar.ShortLabel(vi)}";
     }
 
     public void ShowAnchoredNear(Point orbLocation, Size orbSize)

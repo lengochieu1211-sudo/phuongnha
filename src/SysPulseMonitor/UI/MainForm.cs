@@ -1232,7 +1232,7 @@ internal sealed class MainForm : Form
                 : "If often plugged in, look for Smart Charging or charge limits in the manufacturer's official app/BIOS. SysPulse only reads power status; not charging does not confirm a hardware limit.\n\nOpen Microsoft's official help?";
             if (MessageBox.Show(this,msg,"SysPulse",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://support.microsoft.com/en-au/windows/experience/power-battery/use-smart-charging-in-windows"){UseShellExecute=true}); }
-                catch(Exception ex) { MessageBox.Show(this,ex.Message,"SysPulse"); }
+                catch(Exception ex) { MessageBox.Show(this,FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese),"SysPulse"); }
         };
         careRow.Controls.Add(_btnBatteryCare);
         page.Controls.Add(split);
@@ -1627,7 +1627,7 @@ internal sealed class MainForm : Form
             catch (Exception ex)
             {
                 MessageBox.Show(this,
-                    vi ? $"Không thể tạo tệp CSV. Kiểm tra quyền ghi vào thư mục Tài liệu:\n{ex.Message}" : $"Could not start CSV logging:\n{ex.Message}",
+                    vi ? $"Không thể tạo tệp CSV. Kiểm tra quyền ghi vào thư mục Tài liệu:\n{FormattingHelper.OperationErrorLabel(ex,true)}" : $"Could not start CSV logging:\n{FormattingHelper.OperationErrorLabel(ex,false)}",
                     "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -1701,7 +1701,7 @@ internal sealed class MainForm : Form
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, _settings.IsVietnamese ? "Lỗi xuất báo cáo" : "Report export error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese), _settings.IsVietnamese ? "Lỗi xuất báo cáo" : "Report export error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

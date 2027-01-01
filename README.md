@@ -178,3 +178,6 @@ Selected rows show complete previous/current model, slot and capacity in a compa
 
 ### TEST 1.4.40 – Language and telemetry consistency
 Localized Cloud AI errors, voice status, LAN wording, persistent power window, diagnostic network/Windows event results and hardware labels in Vietnamese and English. Cached diagnostics survive language switch. Unknown RAM is not 0%; the hottest drive's actual type determines its overlay label. Test fixtures do not send requests, change Windows settings, or perform a power action.
+
+### TEST 1.4.41 – Verified app inventory and update reads
+Read-only WinGet queries require successful completion and recognized output. Empty/failed/cancelled/partial/unrecognized scans remain unverified. Explicit successful no-applicable-upgrade is not a claim that all installed apps are current. New queries invalidate prior selectable rows; late completions cannot change newer action mode. CLI log details retained separately from localized status. See [Microsoft WinGet return codes](https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md). No network or package changes in automated fixture tests.

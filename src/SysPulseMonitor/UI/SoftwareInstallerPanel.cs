@@ -50,6 +50,9 @@ internal sealed class SoftwareInstallerPanel : Panel
     private Button _btnImportList = null!;
     private DataGridView _dgvManage = null!;
     private bool _manageShowingUpgrades = true;
+    private readonly WingetReadState _manageRead=new(),_searchRead=new();
+    private CancellationTokenSource? _manageReadCts,_searchReadCts;
+    private string _searchText="";
 
     // Shared Progress + Live Console Output
     private ProgressBar _pbInstall = null!;
@@ -292,7 +295,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         _dgvCatalog.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = vi ? "Phần mềm" : "Application", ReadOnly = true, FillWeight = 26 });
         _dgvCatalog.Columns.Add(new DataGridViewTextBoxColumn { Name = "Cat", HeaderText = vi ? "Danh mục" : "Category", ReadOnly = true, FillWeight = 20 });
         _dgvCatalog.Columns.Add(new DataGridViewTextBoxColumn { Name = "Desc", HeaderText = vi ? "Mô tả" : "Description", ReadOnly = true, FillWeight = 36 });
-        _dgvCatalog.Columns.Add(new DataGridViewTextBoxColumn { Name = "Id", HeaderText = "Winget ID", ReadOnly = true, FillWeight = 18 });
+        _dgvCatalog.Columns.Add(new DataGridViewTextBoxColumn { Name = "Id", HeaderText = vi?"Mã gói":"Winget ID", ReadOnly = true, FillWeight = 18 });
 
         _dgvCatalog.CurrentCellDirtyStateChanged += (_, _) =>
         {
@@ -343,6 +346,8 @@ internal sealed class SoftwareInstallerPanel : Panel
             PlaceholderText = vi ? "Nhập tên phần mềm bất kỳ (vd: WinSCP, Figma, AutoHotkey, Telegram...)" : "Search any app on Microsoft winget (e.g. Figma, WinSCP, VLC...)",
             Margin = new Padding(0, 2, 10, 4)
         };
+        _txtOnlineQuery.Text=_searchText;
+        _txtOnlineQuery.TextChanged+=(_,_)=>{if(_searchText!=_txtOnlineQuery.Text){_searchText=_txtOnlineQuery.Text;_searchReadCts?.Cancel();_searchRead.Invalidate();RenderOnlineRead();}};
         _txtOnlineQuery.KeyDown += async (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
@@ -365,11 +370,12 @@ internal sealed class SoftwareInstallerPanel : Panel
         _dgvOnline = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvOnline);
         _dgvOnline.Columns.Add("Name", vi ? "Tên phần mềm" : "Application Name");
-        _dgvOnline.Columns.Add("Id", "Package ID (winget)");
+        _dgvOnline.Columns.Add("Id", vi?"Mã gói (winget)":"Package ID (winget)");
         _dgvOnline.Columns.Add("Ver", vi ? "Phiên bản" : "Version");
         _dgvOnline.Columns[0].FillWeight = 44;
         _dgvOnline.Columns[1].FillWeight = 38;
         _dgvOnline.Columns[2].FillWeight = 18;
+        RenderOnlineRead();
 
         panel.Controls.Add(_dgvOnline);
         panel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent });
@@ -412,13 +418,14 @@ internal sealed class SoftwareInstallerPanel : Panel
         _dgvManage = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvManage);
         _dgvManage.Columns.Add("Name", vi ? "Phần mềm" : "Application");
-        _dgvManage.Columns.Add("Id", "Package ID");
+        _dgvManage.Columns.Add("Id", vi?"Mã gói":"Package ID");
         _dgvManage.Columns.Add("Cur", vi ? "Đang cài" : "Installed");
         _dgvManage.Columns.Add("New", vi ? "Bản mới" : "Available");
         _dgvManage.Columns[0].FillWeight = 36;
         _dgvManage.Columns[1].FillWeight = 34;
         _dgvManage.Columns[2].FillWeight = 15;
         _dgvManage.Columns[3].FillWeight = 15;
+        RenderManageRead();
 
         panel.Controls.Add(_dgvManage);
         panel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent });
@@ -548,52 +555,47 @@ internal sealed class SoftwareInstallerPanel : Panel
 
     private async Task RunOnlineSearchAsync()
     {
-        bool vi = _settings.IsVietnamese;
-        string q = _txtOnlineQuery.Text.Trim();
-        if (string.IsNullOrWhiteSpace(q)) return;
-        if (!await EnsureWingetReadyWithPromptAsync()) return;
-
-        _btnOnlineSearch.Enabled = false;
-        _dgvOnline.Rows.Clear();
-        _dgvOnline.Rows.Add(vi ? "Đang tìm trên kho Microsoft winget..." : "Searching Microsoft winget catalog...", "...", "...");
-
+        string q=_txtOnlineQuery.Text.Trim();if(q.Length==0||_isBusy)return;
+        _searchReadCts?.Cancel();
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(30));_searchReadCts=cts;
+        long gen=_searchRead.Begin(SoftwareCatalogService.ReadKind.Search);RenderOnlineRead();
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var items = await SoftwareCatalogService.SearchOnlineAsync(q, cts.Token);
-            if (_disposed || _dgvOnline.IsDisposed) return;
-            _dgvOnline.Rows.Clear();
-            if (items.Count == 0)
-            {
-                _dgvOnline.Rows.Add(vi ? "Không tìm thấy kết quả phù hợp." : "No matching packages found.", "", "");
-            }
-            else
-            {
-                foreach (var it in items)
-                    _dgvOnline.Rows.Add(it.Name, it.Id, it.Version);
-            }
+            if(!await EnsureWingetReadyWithPromptAsync()){_searchRead.Fail(gen,false,"launch");return;}
+            var rows=await SoftwareCatalogService.SearchOnlineAsync(q,cts.Token);
+            _searchRead.Complete(gen,rows);
         }
-        catch (Exception ex)
-        {
-            if (!_disposed && !_dgvOnline.IsDisposed)
-            {
-                _dgvOnline.Rows.Clear();
-                _dgvOnline.Rows.Add((vi ? "Lỗi tìm kiếm: " : "Search error: ") + ex.Message, "", "");
-            }
-        }
-        finally
-        {
-            if (!_disposed && !_btnOnlineSearch.IsDisposed) _btnOnlineSearch.Enabled = true;
-        }
+        catch(OperationCanceledException){_searchRead.Fail(gen,true);}
+        catch(SoftwareCatalogService.ScanException ex){_searchRead.Fail(gen,false,ex.Reason,ex.ExitCode);}
+        catch{_searchRead.Fail(gen,false,"launch");}
+        finally{if(ReferenceEquals(_searchReadCts,cts))_searchReadCts=null;RenderOnlineRead();}
+    }
+    private string ReadStatus(WingetReadState state,bool vi)
+    {
+        if(state.Status==WingetReadState.Phase.Reading)return vi?"Đang đọc kết quả winget…":"Reading winget results…";
+        if(state.Status==WingetReadState.Phase.Cancelled)return vi?"Đã dừng hoặc hết thời gian; chưa xác minh kết quả.":"Cancelled or timed out; results unverified.";
+        if(state.Status==WingetReadState.Phase.Unverified)return new SoftwareCatalogService.ScanException(state.ErrorCode,state.ExitCode).LocalizedMessage(vi);
+        if(state.Status==WingetReadState.Phase.Verified&&state.Rows.Count==0)
+            return state.Kind==SoftwareCatalogService.ReadKind.Upgrades?(vi?"winget không báo bản cập nhật phù hợp. Không xác nhận mọi phần mềm đã mới nhất.":"winget reports no applicable updates. This does not certify every app is up to date."):
+                (vi?"winget không báo gói phù hợp.":"winget reports no matching packages.");
+        return "";
+    }
+    private void RenderOnlineRead()
+    {
+        if(_disposed||_dgvOnline==null||_dgvOnline.IsDisposed)return;
+        bool vi=_settings.IsVietnamese;_dgvOnline.Rows.Clear();
+        foreach(var item in _searchRead.Rows){int i=_dgvOnline.Rows.Add(item.Name,item.Id,item.Version);_dgvOnline.Rows[i].Tag=item;}
+        string msg=ReadStatus(_searchRead,vi);
+        if(msg.Length>0){int i=_dgvOnline.Rows.Add(msg,"","");_dgvOnline.Rows[i].Cells[0].ToolTipText=msg;_dgvOnline.Rows[i].Cells[0].Style.WrapMode=DataGridViewTriState.True;_dgvOnline.Rows[i].Height=64;}
+        _btnOnlineSearch.Enabled=!_isBusy&&_searchRead.Status!=WingetReadState.Phase.Reading;
+        _btnInstallOnline.Enabled=!_isBusy&&_searchRead.Status==WingetReadState.Phase.Verified&&_searchRead.Rows.Count>0;
     }
 
     private async Task InstallSelectedOnlineRowAsync()
     {
         bool vi = _settings.IsVietnamese;
-        if (_dgvOnline.SelectedRows.Count == 0) return;
-        string? name = _dgvOnline.SelectedRows[0].Cells[0].Value?.ToString();
-        string? id = _dgvOnline.SelectedRows[0].Cells[1].Value?.ToString();
-        if (string.IsNullOrWhiteSpace(id)) return;
+        if (_searchRead.Status!=WingetReadState.Phase.Verified||_dgvOnline.SelectedRows.Count!=1||_dgvOnline.SelectedRows[0].Tag is not WingetSearchItem selected||!_searchRead.Rows.Contains(selected))return;
+        string name=selected.Name,id=selected.Id;
 
         await RunWingetOperationAsync(vi ? $"Đang cài {name}..." : $"Installing {name}...", async (log, ct) =>
         {
@@ -602,75 +604,41 @@ internal sealed class SoftwareInstallerPanel : Panel
         });
     }
 
-    private async Task LoadUpgradesAsync()
+    private Task LoadUpgradesAsync()=>ReadManageAsync(SoftwareCatalogService.ReadKind.Upgrades);
+    private Task LoadInstalledAsync()=>ReadManageAsync(SoftwareCatalogService.ReadKind.Installed);
+    private async Task ReadManageAsync(SoftwareCatalogService.ReadKind kind)
     {
-        bool vi = _settings.IsVietnamese;
-        if (!await EnsureWingetReadyWithPromptAsync()) return;
-        _manageShowingUpgrades = true;
-        _btnActionSelected.Text = vi ? "⬆ Cập nhật dòng chọn" : "⬆ Upgrade Selected";
-        _dgvManage.Rows.Clear();
-        _dgvManage.Rows.Add(vi ? "Đang quét bản cập nhật phần mềm..." : "Checking for updates...", "...", "...", "...");
-        _btnCheckUpgrades.Enabled = false;
+        if(_isBusy)return;
+        _manageReadCts?.Cancel();
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(45));_manageReadCts=cts;
+        long gen=_manageRead.Begin(kind);RenderManageRead();
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            var items = await SoftwareCatalogService.ListUpgradesAsync(cts.Token);
-            if (_disposed || _dgvManage.IsDisposed) return;
-            _dgvManage.Rows.Clear();
-            if (items.Count == 0)
-            {
-                _dgvManage.Rows.Add(vi ? "✓ Tất cả phần mềm đều đã là bản mới nhất!" : "✓ All apps are up to date!", "", "", "");
-            }
-            else
-            {
-                foreach (var it in items)
-                    _dgvManage.Rows.Add(it.Name, it.Id, it.Version, it.AvailableVersion);
-            }
+            if(!await EnsureWingetReadyWithPromptAsync()){_manageRead.Fail(gen,false,"launch");return;}
+            var rows=kind==SoftwareCatalogService.ReadKind.Upgrades?
+                await SoftwareCatalogService.ListUpgradesAsync(cts.Token):await SoftwareCatalogService.ListInstalledAsync(cts.Token);
+            _manageRead.Complete(gen,rows);
         }
-        catch (Exception ex)
-        {
-            if (!_disposed && !_dgvManage.IsDisposed)
-            {
-                _dgvManage.Rows.Clear();
-                _dgvManage.Rows.Add((vi ? "Lỗi quét cập nhật: " : "Update check error: ") + ex.Message, "", "", "");
-            }
-        }
-        finally
-        {
-            if (!_disposed && !_btnCheckUpgrades.IsDisposed) _btnCheckUpgrades.Enabled = true;
-        }
+        catch(OperationCanceledException){_manageRead.Fail(gen,true);}
+        catch(SoftwareCatalogService.ScanException ex){_manageRead.Fail(gen,false,ex.Reason,ex.ExitCode);}
+        catch{_manageRead.Fail(gen,false,"launch");}
+        finally{if(ReferenceEquals(_manageReadCts,cts))_manageReadCts=null;RenderManageRead();}
     }
-
-    private async Task LoadInstalledAsync()
+    private void RenderManageRead()
     {
-        bool vi = _settings.IsVietnamese;
-        if (!await EnsureWingetReadyWithPromptAsync()) return;
-        _manageShowingUpgrades = false;
-        _btnActionSelected.Text = vi ? "✕ Gỡ cài đặt dòng chọn" : "✕ Uninstall Selected";
+        if(_disposed||_dgvManage==null||_dgvManage.IsDisposed)return;
+        bool vi=_settings.IsVietnamese;
+        _manageShowingUpgrades=_manageRead.Kind!=SoftwareCatalogService.ReadKind.Installed;
+        _btnActionSelected.Text=_manageShowingUpgrades?(vi?"Cập nhật dòng chọn":"Upgrade selected"):(vi?"Gỡ cài đặt dòng chọn":"Uninstall selected");
         _dgvManage.Rows.Clear();
-        _dgvManage.Rows.Add(vi ? "Đang tải danh sách phần mềm đã cài..." : "Loading installed apps...", "...", "...", "");
-        _btnLoadInstalled.Enabled = false;
-        try
+        foreach(var item in _manageRead.Rows)
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            var items = await SoftwareCatalogService.ListInstalledAsync(cts.Token);
-            if (_disposed || _dgvManage.IsDisposed) return;
-            _dgvManage.Rows.Clear();
-            foreach (var it in items)
-                _dgvManage.Rows.Add(it.Name, it.Id, it.Version, "--");
+            int i=_dgvManage.Rows.Add(item.Name,item.Id,item.Version,_manageShowingUpgrades?item.AvailableVersion:"--");_dgvManage.Rows[i].Tag=item;
         }
-        catch (Exception ex)
-        {
-            if (!_disposed && !_dgvManage.IsDisposed)
-            {
-                _dgvManage.Rows.Clear();
-                _dgvManage.Rows.Add((vi ? "Lỗi tải danh sách: " : "List error: ") + ex.Message, "", "", "");
-            }
-        }
-        finally
-        {
-            if (!_disposed && !_btnLoadInstalled.IsDisposed) _btnLoadInstalled.Enabled = true;
-        }
+        string msg=ReadStatus(_manageRead,vi);
+        if(msg.Length>0){int i=_dgvManage.Rows.Add(msg,"","","");_dgvManage.Rows[i].Cells[0].ToolTipText=msg;_dgvManage.Rows[i].Cells[0].Style.WrapMode=DataGridViewTriState.True;_dgvManage.Rows[i].Height=76;}
+        _btnCheckUpgrades.Enabled=!_isBusy;_btnLoadInstalled.Enabled=!_isBusy;
+        _btnActionSelected.Enabled=!_isBusy&&_manageRead.Status==WingetReadState.Phase.Verified&&_manageRead.Rows.Count>0;
     }
 
     private async Task RunUpgradeAllAsync()
@@ -691,10 +659,8 @@ internal sealed class SoftwareInstallerPanel : Panel
     private async Task RunManageRowActionAsync()
     {
         bool vi = _settings.IsVietnamese;
-        if (_dgvManage.SelectedRows.Count == 0) return;
-        string? name = _dgvManage.SelectedRows[0].Cells[0].Value?.ToString();
-        string? id = _dgvManage.SelectedRows[0].Cells[1].Value?.ToString();
-        if (string.IsNullOrWhiteSpace(id)) return;
+        if (_manageRead.Status!=WingetReadState.Phase.Verified||_dgvManage.SelectedRows.Count!=1||_dgvManage.SelectedRows[0].Tag is not WingetSearchItem selected||!_manageRead.Rows.Contains(selected))return;
+        string name=selected.Name,id=selected.Id;
 
         if (_manageShowingUpgrades)
         {
@@ -780,9 +746,9 @@ internal sealed class SoftwareInstallerPanel : Panel
     {
         if (_disposed) return;
         if (_btnInstallSelected != null && !_btnInstallSelected.IsDisposed) _btnInstallSelected.Enabled = enabled && _selectedIds.Count > 0;
-        if (_btnInstallOnline != null && !_btnInstallOnline.IsDisposed) _btnInstallOnline.Enabled = enabled;
+        if (_btnInstallOnline != null && !_btnInstallOnline.IsDisposed) _btnInstallOnline.Enabled = enabled&&_searchRead.Status==WingetReadState.Phase.Verified&&_searchRead.Rows.Count>0;
         if (_btnUpgradeAll != null && !_btnUpgradeAll.IsDisposed) _btnUpgradeAll.Enabled = enabled;
-        if (_btnActionSelected != null && !_btnActionSelected.IsDisposed) _btnActionSelected.Enabled = enabled;
+        if (_btnActionSelected != null && !_btnActionSelected.IsDisposed) _btnActionSelected.Enabled = enabled&&_manageRead.Status==WingetReadState.Phase.Verified&&_manageRead.Rows.Count>0;
         if (_btnExportList != null && !_btnExportList.IsDisposed) _btnExportList.Enabled = enabled;
         if (_btnImportList != null && !_btnImportList.IsDisposed) _btnImportList.Enabled = enabled;
     }
@@ -813,6 +779,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         // Reserve before awaiting the winget probe, so double clicks or
         // concurrent entry points cannot launch a second operation.
         _isBusy = true;
+        _manageReadCts?.Cancel();_searchReadCts?.Cancel();_manageRead.Invalidate();_searchRead.Invalidate();RenderManageRead();RenderOnlineRead();
         SetActionButtonsEnabled(false);
         try
         {
@@ -833,7 +800,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             {
                 _pbInstall.Value = 100;
                 _lblOpStatus.ForeColor = result.Success ? ThemePalette.AccentEmerald : ThemePalette.AccentAmber;
-                _lblOpStatus.Text = result.Text;
+                _lblOpStatus.Text = result.Success?(_settings.IsVietnamese?"Tác vụ hoàn tất. Xem nhật ký để biết chi tiết.":"Operation completed. See log for details."):(_settings.IsVietnamese?"Tác vụ chưa thành công. Xem nhật ký.":"Operation unsuccessful. See log.");
                 AppendLogSafe($"[{DateTime.Now:HH:mm:ss}] {result.Text}");
             }
         }
@@ -842,7 +809,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             if (!_disposed && !_lblOpStatus.IsDisposed)
             {
                 _lblOpStatus.ForeColor = ThemePalette.AccentAmber;
-                _lblOpStatus.Text = vi ? "Đã hủy tác vụ. Kiểm tra các thay đổi đã hoàn tất." : "Cancelled. Check any changes already completed.";
+                _lblOpStatus.Text = _settings.IsVietnamese ? "Đã hủy tác vụ. Kiểm tra các thay đổi đã hoàn tất." : "Cancelled. Check any changes already completed.";
             }
         }
         catch (Exception ex)
@@ -850,13 +817,14 @@ internal sealed class SoftwareInstallerPanel : Panel
             if (!_disposed && !_lblOpStatus.IsDisposed)
             {
                 _lblOpStatus.ForeColor = ThemePalette.AccentAmber;
-                _lblOpStatus.Text = (vi ? "Tác vụ lỗi: " : "Operation failed: ") + ex.Message;
-                AppendLogSafe(_lblOpStatus.Text);
+                _lblOpStatus.Text = _settings.IsVietnamese?"Tác vụ thất bại. Xem nhật ký.":"Operation failed. See log.";
+                AppendLogSafe(_lblOpStatus.Text+" ["+ex.GetType().Name+"]");
             }
         }
         finally
         {
             _isBusy = false;
+            RenderManageRead();RenderOnlineRead();
             if (!_disposed && !_btnCancelOp.IsDisposed)
             {
                 _btnCancelOp.Enabled = false;
@@ -911,6 +879,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         if (disposing)
         {
             _disposed = true;
+            _manageReadCts?.Cancel();_searchReadCts?.Cancel();
             _opCts?.Cancel();
             _opCts?.Dispose();
         }

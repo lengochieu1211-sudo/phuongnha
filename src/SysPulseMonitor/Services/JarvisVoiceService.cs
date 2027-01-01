@@ -565,8 +565,8 @@ public sealed class JarvisVoiceService : IDisposable
             {
                 StopListeningLocked();
                 return (false, vi
-                    ? $"Không thể mở Micro ({ex.Message}). Hãy nhập chữ."
-                    : $"Could not open microphone ({ex.Message}). Use text input.");
+                    ? $"Không mở được micrô. {FormattingHelper.OperationErrorLabel(ex,true)} Hãy nhập chữ."
+                    : $"Could not open microphone. {FormattingHelper.OperationErrorLabel(ex,false)} Use text input.");
             }
         }
     }
