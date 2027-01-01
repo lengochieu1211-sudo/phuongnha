@@ -275,8 +275,18 @@ public sealed class JarvisAssistantService
                     vi?detail:"",vi?"":detail,JarvisSeverity.Warning,new List<JarvisQuickAction>{new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)}));
             }
 
+            // SMART advisory uses the same evidence/recommendation as the maintenance card; no automated repair.
+            foreach(var finding in MaintenanceAdvisor.Assess(snap,vi,f,nowUtc).Where(x=>x.Key.StartsWith("storage:",StringComparison.Ordinal)&&x.Level>=MaintenanceLevel.Warning))
+            {
+                if(!CanFire("smart:"+finding.Key,720))continue;
+                string detail=finding.Evidence+"\n"+finding.NextStep;
+                alerts.Add(new JarvisSentinelAlert("smart-advisory",vi?"Ổ cứng cần kiểm tra":"Storage maintenance advisory",detail,
+                    vi?detail:"",vi?"":detail,finding.Level==MaintenanceLevel.Critical?JarvisSeverity.Critical:JarvisSeverity.Warning,
+                    new List<JarvisQuickAction>{new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)}));
+            }
+
             // 4. High RAM Pressure Sentinel (>= 92%)
-            if (snap.Memory.TotalGb > 0 && snap.Memory.LoadPercent >= 92f && CanFire("ram-high", 8.0))
+            if (MaintenanceAdvisor.ValidMemory(snap.Memory) && (snap.MemoryPressure!=null ? snap.MemoryPressure.Valid&&snap.MemoryPressure.NewWarning : snap.Memory.LoadPercent>=92f&&CanFire("ram-high",8.0)))
             {
                 var topRam = snap.TopMemoryProcesses.FirstOrDefault();
                 string topAppVi = topRam != null ? $" Đang dùng nhiều RAM nhất: {topRam.Name} ({topRam.MemoryMb:0} MB)." : "";
@@ -423,6 +433,11 @@ public sealed class JarvisAssistantService
 
         if (string.IsNullOrWhiteSpace(q))
             return BuildHelpResponse(settings);
+
+        // Maintenance questions are read-only and always reuse the same evidence as the diagnostics UI.
+        if(ContainsAny(q,"bao tri","bao duong","maintenance","health assessment","kiem tra smart","smart health"))
+            return new JarvisResponse(MaintenanceAdvisor.Describe(snap,vi,f,DateTime.UtcNow),"","",JarvisSeverity.Info,
+                new(){new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)});
 
         // These assistant routes can only open a preview dialog. They never directly invoke a power or process action.
         if (ContainsAny(q,"hen gio tat may","hen gio khoi dong lai","tat may tinh","tat may","khoi dong lai may","shutdown","restart pc","power timer"))

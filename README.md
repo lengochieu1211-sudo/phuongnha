@@ -123,6 +123,12 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
 
+### 1.4.35 TEST — đánh giá bảo trì RAM, bo mạch, ổ cứng, pin và quạt
+
+- Dữ liệu SMART trạng thái từ truy vấn nền đọc lại theo chu kỳ; bỏ giá trị cache quá 90 giây và xác minh định danh duy nhất. Không báo Healthy khi WMI trả null.
+- Đánh giá RAM dựa trên tải đo liên tục, không suy ra lỗi thanh RAM; bo mạch/điện áp và quạt theo cảm biến thật, không áp ngưỡng CPU cho bo mạch.
+- Đề xuất bảo trì theo dữ liệu đo, cảnh báo SMART có chống lặp; Pulse dùng cùng dữ liệu và không tự tắt máy/sửa phần cứng. TEST, không PROD.
+
 ### 1.4.34 TEST — xu hướng nhiệt và khuyến nghị bảo trì theo bằng chứng
 
 - CPU/GPU/ổ đang có nhiệt cao nhất: lịch sử phiên hiện tại theo phút (15 phút, 1 giờ, 24 giờ), số mẫu, khoảng đã quan sát, gián đoạn, thấp/trung bình/cao, thời gian nóng và tương quan tải. Khi đổi nguồn/ổ đĩa, bắt đầu chuỗi riêng; không nội suy qua lúc ngủ hoặc thiếu số đo.

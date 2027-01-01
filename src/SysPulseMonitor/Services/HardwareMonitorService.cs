@@ -27,7 +27,9 @@ public sealed class HardwareMonitorService : IDisposable
     private bool _hasPrevSysTimes;
     private float? _cachedAcpiTempC;
     private DateTime _lastAcpiReadUtc = DateTime.MinValue;
-    private Dictionary<string, (float? TempC, float? WearPct)> _cachedWmiDiskSmart = new(StringComparer.OrdinalIgnoreCase);
+    private List<DiskSmartObservation> _cachedWmiDiskSmart = new();
+    private Task<List<DiskSmartObservation>>? _diskSmartTask;
+    private DateTime _diskSmartCachedUtc=DateTime.MinValue;
     private DateTime _lastDiskSmartReadUtc = DateTime.MinValue;
     private DateTime _lastWmiBatteryReadUtc = DateTime.MinValue;
     private double? _cachedWmiBatDesign;
@@ -984,7 +986,7 @@ public sealed class HardwareMonitorService : IDisposable
                     string model = (obj["Model"]?.ToString() ?? obj["FriendlyName"]?.ToString() ?? "").Trim();
                     int media = Convert.ToInt32(obj["MediaType"] ?? 0);
                     int bus = Convert.ToInt32(obj["BusType"] ?? 0);
-                    int health = Convert.ToInt32(obj["HealthStatus"] ?? 0);
+                    int health = obj["HealthStatus"]==null?-1:Convert.ToInt32(obj["HealthStatus"]);
 
                     string busStr = bus switch
                     {
@@ -1051,7 +1053,7 @@ public sealed class HardwareMonitorService : IDisposable
                         Firmware = (obj["FirmwareRevision"]?.ToString() ?? "").Trim(),
                         SerialNumber = (obj["SerialNumber"]?.ToString() ?? "").Trim(),
                         SizeGb = sizeBytes / (1024.0 * 1024.0 * 1024.0),
-                        HealthStatus = health
+                        HealthStatus = "Unknown" // Static startup values are not live verified SMART telemetry.
                     });
                 }
             }
@@ -1285,65 +1287,96 @@ public sealed class HardwareMonitorService : IDisposable
         return _cachedAcpiTempC;
     }
 
-    private void SupplementDrivesFromWmiSmart(List<StorageDriveInfo> drives)
+    private sealed record DiskSmartObservation(string Name,string Serial,string Status,float? Temp,float? Life);
+    private static string NormalizeIdentity(string value)=>value.Trim().ToUpperInvariant();
+    private static bool ValidSerial(string value)
     {
-        if (!OperatingSystem.IsWindows() || drives.Count == 0) return;
-        if (drives.All(d => d.TempC.HasValue && d.RemainingLifePercent.HasValue)) return;
+        string normalized=NormalizeIdentity(value);
+        return normalized.Length>=4&&normalized.Any(c=>c!='0')&&normalized is not ("UNKNOWN" or "NONE" or "DEFAULT STRING" or "TO BE FILLED BY O.E.M.");
+    }
 
-        if ((DateTime.UtcNow - _lastDiskSmartReadUtc).TotalSeconds >= 5.0)
+    private static List<DiskSmartObservation> ReadDiskObservations()
+    {
+        var observations=new List<DiskSmartObservation>();
+        try
         {
-            _lastDiskSmartReadUtc = DateTime.UtcNow;
-            var map = new Dictionary<string, (float? TempC, float? WearPct)>(StringComparer.OrdinalIgnoreCase);
+            using var query=new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
+                "SELECT DeviceId, FriendlyName, Model, SerialNumber, HealthStatus FROM MSFT_PhysicalDisk");
+            query.Options.Timeout=TimeSpan.FromSeconds(4);
+            using var rows=query.Get();
+            var identities=new List<(string Id,string Name,string Serial,string Status)>();
+            foreach(ManagementObject d in rows)
+            {
+                using(d)
+                {
+                    string id=(d["DeviceId"]?.ToString()??"").Trim();
+                    string name=(d["Model"]?.ToString()??d["FriendlyName"]?.ToString()??"").Trim();
+                    string serial=(d["SerialNumber"]?.ToString()??"").Trim();
+                    int status=d["HealthStatus"]==null?-1:Convert.ToInt32(d["HealthStatus"]);
+                    if(id.Length>0)identities.Add((id,name,serial,status switch{0=>"Healthy",1=>"Warning",2=>"Unhealthy",_=>"Unknown"}));
+                }
+            }
+            var counters=new Dictionary<string,(float? Temp,float? Life)>(StringComparer.OrdinalIgnoreCase);
+            var ambiguous=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                using var diskSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
-                    "SELECT DeviceId, FriendlyName, Model FROM MSFT_PhysicalDisk");
-                using var diskResults = diskSearcher.Get();
-                var idToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (ManagementObject d in diskResults)
+                using var rel=new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage","SELECT DeviceId, Temperature, Wear FROM MSFT_StorageReliabilityCounter");
+                rel.Options.Timeout=TimeSpan.FromSeconds(4);
+                using var results=rel.Get();
+                foreach(ManagementObject item in results)
                 {
-                    using (d)
+                    using(item)
                     {
-                        string id = (d["DeviceId"]?.ToString() ?? "").Trim();
-                        string nm = (d["Model"]?.ToString() ?? d["FriendlyName"]?.ToString() ?? "").Trim();
-                        if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(nm))
-                            idToName[id] = nm;
-                    }
-                }
-
-                var ambiguousNames = idToName.Values.GroupBy(x => x, StringComparer.OrdinalIgnoreCase)
-                    .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                using var relSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
-                    "SELECT DeviceId, Temperature, Wear FROM MSFT_StorageReliabilityCounter");
-                using var relResults = relSearcher.Get();
-                foreach (ManagementObject r in relResults)
-                {
-                    using (r)
-                    {
-                        string id = (r["DeviceId"]?.ToString() ?? "").Trim();
-                        if (!idToName.TryGetValue(id, out string? name) || ambiguousNames.Contains(name)) continue;
-                        float? temp = r["Temperature"] != null ? Convert.ToSingle(r["Temperature"]) : null;
-                        if (temp is <= 0 or > 110) temp = null;
-                        float? wear = r["Wear"] != null ? Convert.ToSingle(r["Wear"]) : null;
-                        float? life = wear is >= 0 and <= 100 ? Math.Clamp(100f - wear.Value, 0f, 100f) : null;
-                        map[name] = (temp, life);
+                        string id=(item["DeviceId"]?.ToString()??"").Trim();
+                        if(id.Length==0)continue;
+                        if(counters.ContainsKey(id)){ambiguous.Add(id);continue;}
+                        float? temp=item["Temperature"]==null?null:Convert.ToSingle(item["Temperature"]);
+                        float? wear=item["Wear"]==null?null:Convert.ToSingle(item["Wear"]);
+                        counters[id]=(MaintenanceAdvisor.ValidTemperature(temp)?temp:null,MaintenanceAdvisor.ValidPercent(wear)?100-wear:null);
                     }
                 }
             }
-            catch { }
-            _cachedWmiDiskSmart = map;
-        }
-
-        foreach (var drive in drives)
-        {
-            // No fuzzy model match; identity is unavailable, so even exact names must be unique.
-            if (drives.Count(d => string.Equals(d.Name.Trim(), drive.Name.Trim(), StringComparison.OrdinalIgnoreCase)) != 1)
-                continue;
-            if (_cachedWmiDiskSmart.TryGetValue(drive.Name.Trim(), out var value))
+            catch{} // Status is independently available even where reliability counters are unsupported.
+            foreach(var item in identities.Where(x=>identities.Count(y=>y.Id.Equals(x.Id,StringComparison.OrdinalIgnoreCase))==1))
             {
-                drive.TempC ??= value.TempC;
-                drive.RemainingLifePercent ??= value.WearPct;
+                (float? Temp,float? Life) data=!ambiguous.Contains(item.Id)&&counters.TryGetValue(item.Id,out var ct)?ct:(null,null);
+                observations.Add(new(item.Name,item.Serial,item.Status,data.Item1,data.Item2));
             }
+        }
+        catch { observations.Clear(); }
+        return observations;
+    }
+
+    private void SupplementDrivesFromWmiSmart(List<StorageDriveInfo> drives)
+    {
+        if(!OperatingSystem.IsWindows()||drives.Count==0)return;
+        var now=DateTime.UtcNow;
+        if(_diskSmartTask is {IsCompleted:true} completed)
+        {
+            _cachedWmiDiskSmart=completed.Status==TaskStatus.RanToCompletion?completed.Result:new();
+            _diskSmartCachedUtc=_lastDiskSmartReadUtc;_diskSmartTask=null;
+        }
+        if(_diskSmartTask==null&&now-_lastDiskSmartReadUtc>=TimeSpan.FromSeconds(30))
+        {
+            _lastDiskSmartReadUtc=now;
+            _diskSmartTask=Task.Run(ReadDiskObservations);
+        }
+        foreach(var drive in drives)
+        {
+            drive.HealthStatus="Unknown";drive.HealthStatusSource="";drive.HealthStatusObservedUtc=null;
+            if(now-_diskSmartCachedUtc>TimeSpan.FromSeconds(90))continue;
+            // Prefer exact unique serial. Exact model name is only a fallback when both sides are unique.
+            var candidates=ValidSerial(drive.SerialNumber)
+                ? _cachedWmiDiskSmart.Where(x=>ValidSerial(x.Serial)&&NormalizeIdentity(x.Serial)==NormalizeIdentity(drive.SerialNumber)).ToList()
+                : new List<DiskSmartObservation>();
+            if(candidates.Count==0&&drives.Count(d=>NormalizeIdentity(d.Name)==NormalizeIdentity(drive.Name))==1)
+                candidates=_cachedWmiDiskSmart.Where(x=>NormalizeIdentity(x.Name)==NormalizeIdentity(drive.Name)&&
+                    (!ValidSerial(drive.SerialNumber)||!ValidSerial(x.Serial)||NormalizeIdentity(x.Serial)==NormalizeIdentity(drive.SerialNumber))).ToList();
+            if(candidates.Count!=1)continue;
+            var observed=candidates[0];
+            if(ValidSerial(observed.Serial)&&drives.Count(d=>ValidSerial(d.SerialNumber)&&NormalizeIdentity(d.SerialNumber)==NormalizeIdentity(observed.Serial))>1)continue;
+            drive.HealthStatus=observed.Status;drive.HealthStatusSource="MSFT_PhysicalDisk";drive.HealthStatusObservedUtc=_diskSmartCachedUtc;
+            drive.TempC??=observed.Temp;drive.RemainingLifePercent??=observed.Life;
         }
     }
 
@@ -1445,14 +1478,16 @@ public sealed class HardwareMonitorService : IDisposable
             for (int i = 0; i < wmi.Count; i++)
             {
                 if (usedWmi.Contains(i)) continue;
-                if (NamesLooselyMatch(d.Name, wmi[i].Name))
+                if (string.Equals(d.Name.Trim(),wmi[i].Name.Trim(),StringComparison.OrdinalIgnoreCase) &&
+                    live.Count(x=>string.Equals(x.Name.Trim(),d.Name.Trim(),StringComparison.OrdinalIgnoreCase))==1 &&
+                    wmi.Count(x=>string.Equals(x.Name.Trim(),d.Name.Trim(),StringComparison.OrdinalIgnoreCase))==1)
                 {
                     d.MediaType = wmi[i].MediaType;
                     d.InterfaceType = wmi[i].InterfaceType;
                     d.Firmware = wmi[i].Firmware;
                     d.SerialNumber = wmi[i].SerialNumber;
                     d.SizeGb = wmi[i].SizeGb;
-                    d.HealthStatus = wmi[i].HealthStatus;
+                    d.HealthStatus = "Unknown";
                     usedWmi.Add(i);
                     break;
                 }
@@ -1473,7 +1508,7 @@ public sealed class HardwareMonitorService : IDisposable
                     Firmware = w.Firmware,
                     SerialNumber = w.SerialNumber,
                     SizeGb = w.SizeGb,
-                    HealthStatus = w.HealthStatus
+                    HealthStatus = "Unknown"
                 });
             }
         }

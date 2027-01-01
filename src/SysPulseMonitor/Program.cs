@@ -527,6 +527,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     }
 
     private readonly ThermalTrendTracker _cpuThermalTrend = new();
+    private readonly MemoryPressureTracker _memoryPressureTrend=new();
     private readonly ThermalTrendTracker _gpuThermalTrend = new();
     private readonly ThermalTrendTracker _driveThermalTrend = new();
     private string _lastThermalDriveName="";
@@ -570,6 +571,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 _cpuThermalTrend.ObserveUnavailable(missingAt);
                 _gpuThermalTrend.ObserveUnavailable(missingAt);
                 _driveThermalTrend.ObserveUnavailable(missingAt);
+                _memoryPressureTrend.Observe(missingAt,missingAt,null,desired);
                 return;
             }
             if (_lastEvaluatedTimestamp == snap.Timestamp) return; // worker may reuse its last sample
@@ -579,6 +581,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 // Both notification paths and the UI consume the same observation.
                 var nowUtc=DateTime.UtcNow;
                 var sampledUtc=snap.Timestamp.ToUniversalTime();
+                snap.MemoryPressure=_memoryPressureTrend.Observe(sampledUtc,nowUtc,snap.Memory,desired);
                 snap.CpuThermal=_cpuThermalTrend.Observe(sampledUtc,nowUtc,
                     snap.Cpu.Name+"|"+snap.Cpu.TemperatureSource+"|"+snap.SensorWorkerActive,
                     snap.Cpu.PackageTempC,snap.Cpu.TotalLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,desired);

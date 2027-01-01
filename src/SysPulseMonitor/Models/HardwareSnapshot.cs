@@ -128,7 +128,9 @@ public class StorageDriveInfo
     public string Firmware { get; set; } = "";
     public string SerialNumber { get; set; } = "";
     public double SizeGb { get; set; }
-    public string HealthStatus { get; set; } = "";
+    public string HealthStatus { get; set; } = "Unknown";
+    public string HealthStatusSource { get; set; } = "";
+    public DateTime? HealthStatusObservedUtc { get; set; }
     public float? TempC { get; set; }
     public float? RemainingLifePercent { get; set; }
     public float? UsedSpacePercent { get; set; }
@@ -183,9 +185,9 @@ public class BatteryInfo
     {
         get
         {
-            if (ExplicitWearLevelPercent.HasValue)
-                return Math.Clamp(ExplicitWearLevelPercent.Value, 0.0, 100.0);
-            if (DesignCapacityMwh is > 0 && FullChargeCapacityMwh is >= 0)
+            if (ExplicitWearLevelPercent is double explicitWear && double.IsFinite(explicitWear) && explicitWear>=0 && explicitWear<=100)
+                return explicitWear;
+            if (DesignCapacityMwh is double design && double.IsFinite(design) && design>0 && FullChargeCapacityMwh is double full && double.IsFinite(full) && full>0)
             {
                 double wear = (1.0 - (FullChargeCapacityMwh.Value / DesignCapacityMwh.Value)) * 100.0;
                 return Math.Clamp(wear, 0.0, 100.0);
@@ -271,8 +273,19 @@ public sealed class ThermalObservation
     public bool NewCritical { get; set; }
 }
 
+public sealed class MemoryPressureObservation
+{
+    public bool Valid { get; set; }
+    public double ContinuousHighSeconds { get; set; }
+    public double ObservedSeconds { get; set; }
+    public double HighSeconds { get; set; }
+    public float? PeakPercent { get; set; }
+    public int Samples { get; set; }
+    public bool NewWarning { get; set; }
+}
 public class HardwareSnapshot
 {
+    public MemoryPressureObservation? MemoryPressure { get; set; }
     public ThermalObservation? CpuThermal { get; set; }
     public ThermalObservation? GpuThermal { get; set; }
     public ThermalObservation? DriveThermal { get; set; }

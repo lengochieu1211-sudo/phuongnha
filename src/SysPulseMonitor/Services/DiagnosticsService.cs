@@ -815,7 +815,7 @@ public static class DiagnosticsService
         }
 
         // 2. RAM Pressure
-        if(snap.Memory.TotalGb<=0 || !float.IsFinite(snap.Memory.LoadPercent))
+        if(!MaintenanceAdvisor.ValidMemory(snap.Memory))
             items.Add(new HealthCheckItem {Component="RAM",Status="Unknown",Detail=vi?"Chưa đọc được thông số RAM.":"RAM data unavailable."});
         else if (snap.Memory.LoadPercent >= 90f)
         {
@@ -824,13 +824,13 @@ public static class DiagnosticsService
         }
         else
         {
-            items.Add(new HealthCheckItem { Component = "RAM", Status = "OK", Detail = vi ? $"Dung lượng RAM tốt ({snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.0} GB — {snap.Memory.LoadPercent:0.#}%)." : $"Memory healthy ({snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.0} GB — {snap.Memory.LoadPercent:0.#}%)." });
+            items.Add(new HealthCheckItem { Component = "RAM", Status = "OK", Detail = vi ? $"Mức sử dụng RAM trong ngưỡng ({snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.0} GB — {snap.Memory.LoadPercent:0.#}%)." : $"Memory usage within threshold ({snap.Memory.UsedGb:0.0}/{snap.Memory.TotalGb:0.0} GB — {snap.Memory.LoadPercent:0.#}%)." });
         }
 
         // 3. Storage Drives (Temp + SMART)
         var hotDisk = snap.Drives.FirstOrDefault(d => d.TempC is >= 55f);
-        var wornDisk = snap.Drives.FirstOrDefault(d => d.RemainingLifePercent is <= 20f);
-        var unhealthyDisk = snap.Drives.FirstOrDefault(d => d.HealthStatus.Contains("Unhealthy", StringComparison.OrdinalIgnoreCase) || d.HealthStatus.Contains("Warn", StringComparison.OrdinalIgnoreCase));
+        var wornDisk = snap.Drives.FirstOrDefault(d => MaintenanceAdvisor.ValidPercent(d.RemainingLifePercent)&&d.RemainingLifePercent is <= 20f);
+        var unhealthyDisk = snap.Drives.FirstOrDefault(d => MaintenanceAdvisor.StorageLevel(d)>=MaintenanceLevel.Warning);
         if (unhealthyDisk != null || wornDisk != null)
         {
             score -= 25;
@@ -843,11 +843,11 @@ public static class DiagnosticsService
             string dtStr = FormattingHelper.FormatTemp(hotDisk.TempC, useFahrenheit);
             items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "Warn", Detail = vi ? $"{hotDisk.Name} hơi nóng ({dtStr})." : $"{hotDisk.Name} running warm ({dtStr})." });
         }
-        else if(snap.Drives.Count==0 || snap.Drives.Any(d=>!d.TempC.HasValue || !d.RemainingLifePercent.HasValue || string.IsNullOrWhiteSpace(d.HealthStatus) || d.HealthStatus.Contains("Unknown",StringComparison.OrdinalIgnoreCase)))
+        else if(snap.Drives.Count==0 || snap.Drives.Any(d=>!MaintenanceAdvisor.ValidTemperature(d.TempC) || MaintenanceAdvisor.StorageLevel(d)==MaintenanceLevel.Unverified))
             items.Add(new HealthCheckItem {Component=vi?"Ổ cứng":"Storage",Status="Unknown",Detail=vi?"Thiếu dữ liệu nhiệt độ hoặc SMART.":"Storage thermal or SMART data incomplete."});
         else
         {
-            items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "OK", Detail = vi ? $"Tất cả {snap.Drives.Count} ổ cứng ổn định (SMART tốt)." : $"All {snap.Drives.Count} storage drives healthy." });
+            items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "OK", Detail = vi ? $"Các ổ đã đọc ({snap.Drives.Count}) chưa báo cảnh báo SMART." : $"No SMART warning reported by the {snap.Drives.Count} observed drives." });
         }
 
         // 4. Battery Wear

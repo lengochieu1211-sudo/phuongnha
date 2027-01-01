@@ -1390,6 +1390,40 @@ var diskAlertBrain=new JarvisAssistantService();
 var diskPulse=diskAlertBrain.EvaluateProactiveAlerts(diskSnapshot,jSettingsVi,ht);
 Assert(diskPeak.Level==1&&!diskPulse.Any(a=>a.Key=="disk-crit"),
        "A brief storage heat peak does not generate a critical trend alert");
+// Maintenance evidence, pressure continuity and missing/ambiguous diagnostic states.
+Assert(!MaintenanceAdvisor.ValidMemory(new MemoryInfo{TotalGb=8,UsedGb=5,LoadPercent=101}) &&
+       MaintenanceAdvisor.ValidMemory(new MemoryInfo{TotalGb=8,UsedGb=0,LoadPercent=0}),
+       "RAM uses bounded actual values, preserves real zero");
+Assert(MaintenanceAdvisor.StorageLevel(new StorageDriveInfo{HealthStatus="Pred Fail"})==MaintenanceLevel.Critical &&
+       MaintenanceAdvisor.StorageLevel(new StorageDriveInfo{HealthStatus="Error"})==MaintenanceLevel.Critical &&
+       MaintenanceAdvisor.StorageLevel(new StorageDriveInfo{HealthStatus="Unknown"})==MaintenanceLevel.Unverified &&
+       MaintenanceAdvisor.StorageLevel(new StorageDriveInfo{HealthStatus="Vendor unknown",RemainingLifePercent=-5})==MaintenanceLevel.Unverified,
+       "SMART flags known failure and refuses unsupported or invalid evidence");
+Assert(new BatteryInfo{DesignCapacityMwh=50000,FullChargeCapacityMwh=0}.WearLevelPercent==null &&
+       new BatteryInfo{ExplicitWearLevelPercent=double.PositiveInfinity}.WearLevelPercent==null,
+       "Missing or invalid battery capacity never becomes fabricated 100% wear");
+var ramPressureFixture=new MemoryPressureTracker();
+var pressureStart=DateTime.UtcNow;
+var memPressureInput=new MemoryInfo{TotalGb=8,UsedGb=7.5,LoadPercent=94};
+MemoryPressureObservation pressureResult=new();
+for(int i=0;i<=121;i++)pressureResult=ramPressureFixture.Observe(pressureStart.AddSeconds(i),pressureStart.AddSeconds(i),memPressureInput,1000);
+Assert(pressureResult.Valid && pressureResult.ContinuousHighSeconds>=120 && pressureResult.HighSeconds>=120,
+       "RAM high pressure is measured over time rather than assuming physical failure");
+var pressureMissing=ramPressureFixture.Observe(pressureStart.AddSeconds(122),pressureStart.AddSeconds(122),null,1000);
+Assert(!pressureMissing.Valid&&pressureMissing.ContinuousHighSeconds==0&&pressureMissing.ObservedSeconds>0,
+       "Missing RAM sample breaks continuous pressure but preserves observed history");
+var maintenanceFixture=new HardwareSnapshot{Memory=memPressureInput,MemoryPressure=pressureResult,Drives=new(){new(){Name="Fixture SSD",HealthStatus="Pred Fail"}}};
+maintenanceFixture.Timestamp=DateTime.Now;
+var maintenanceRows=MaintenanceAdvisor.Assess(maintenanceFixture,true,false,DateTime.UtcNow);
+Assert(maintenanceRows.Any(x=>x.Key=="ram"&&x.Level==MaintenanceLevel.Warning&&x.NextStep.Contains("Không kết luận thanh RAM hỏng")) &&
+       maintenanceRows.Any(x=>x.Key=="board"&&x.Level==MaintenanceLevel.Unverified) &&
+       maintenanceRows.Any(x=>x.Key.StartsWith("storage:")&&x.Level==MaintenanceLevel.Critical&&x.NextStep.Contains("Sao lưu")),
+       "Maintenance findings show symptoms, unknown board readings and evidence-based backup advice");
+var readOnlyMaintenance=new JarvisAssistantService().ProcessQuery("bảo trì máy, không tắt máy",maintenanceFixture,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(readOnlyMaintenance.DirectAction==JarvisActionType.None&&readOnlyMaintenance.Text.Contains("Sao lưu"),
+       "Maintenance intent never directly starts power or other actions");
+Assert(MaintenanceAdvisor.Assess(maintenanceFixture,false,false,DateTime.UtcNow.AddMinutes(2)).Single().Level==MaintenanceLevel.Unverified,
+       "Stale snapshot never produces an overall healthy or fault assessment");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

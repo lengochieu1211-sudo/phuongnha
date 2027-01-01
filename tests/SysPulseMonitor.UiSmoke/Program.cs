@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.34 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.35 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -317,6 +317,27 @@ internal static class Program
             }
         }
         Console.WriteLine("Native thermal maintenance card: 4 themes × 2 languages × 3 windows, no stale/missing claims PASS");
+        snap.Memory=new MemoryInfo{TotalGb=8,UsedGb=7.5,LoadPercent=94};
+        snap.MemoryPressure=new MemoryPressureObservation{Valid=true,ContinuousHighSeconds=128,ObservedSeconds=128,HighSeconds=128};
+        snap.Drives=new(){new(){Name="Fixture SMART SSD",HealthStatus="Pred Fail",HealthStatusSource="Fixture provider",HealthStatusObservedUtc=DateTime.UtcNow}};
+        snap.Timestamp=DateTime.Now;
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();form.UpdateSnapshot(snap);switchTab.Invoke(form,new object[]{6});Application.DoEvents();
+                var diag=(DiagnosticsPanel)pages[6];var maintenance=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="maintenanceEvidenceCard");
+                diag.ScrollControlIntoView(maintenance);Application.DoEvents();
+                var grid=Descendants(maintenance).OfType<DataGridView>().Single(x=>x.Name=="MaintenanceEvidenceGrid");
+                if(!grid.Rows.Cast<DataGridViewRow>().Any(r=>r.Cells[2].Value?.ToString()?.Contains("Fixture SMART SSD")==true&&r.Cells[3].Value?.ToString()?.Contains(lang=="vi"?"Sao lưu":"Back up")==true))
+                    throw new Exception("Maintenance SMART evidence/advice absent or not localized");
+                using var shot=new Bitmap(maintenance.Width,maintenance.Height);maintenance.DrawToBitmap(shot,new Rectangle(Point.Empty,maintenance.Size));
+                shot.Save(Path.Combine("ui-evidence",$"hardware-maintenance-{skin}-{lang}.png"));
+            }
+        }
+        snap.Memory=new MemoryInfo();snap.MemoryPressure=null;snap.Drives.Clear();
+        Console.WriteLine("Native hardware maintenance evidence: 8 theme-language combinations PASS");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {

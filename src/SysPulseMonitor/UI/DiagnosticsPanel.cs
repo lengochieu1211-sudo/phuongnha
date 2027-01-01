@@ -22,6 +22,9 @@ internal sealed class DiagnosticsPanel : Panel
     private ComboBox _thermalWindow = null!;
     private Label _thermalCpu = null!, _thermalGpu = null!, _thermalDrive = null!, _thermalGuidance = null!;
     private int _thermalWindowIndex;
+    private DataGridView? _maintenanceGrid;
+    private string _maintenanceKey="";
+    private DateTime _lastMaintenanceRefresh=DateTime.MinValue;
     private string _lastThermalText = "";
     private Button _btnRunHealth = null!;
     private Button _btnExportDiag = null!;
@@ -133,6 +136,7 @@ internal sealed class DiagnosticsPanel : Panel
 
         flow.Controls.Add(BuildHealthCard(vi));
         flow.Controls.Add(BuildThermalHistoryCard(vi));
+        flow.Controls.Add(BuildMaintenanceCard(vi));
         flow.Controls.Add(BuildLaptopHardwareCard(vi));
         flow.Controls.Add(BuildCpuStressCard(vi));
         flow.Controls.Add(BuildDiskAndRamCard(vi));
@@ -145,7 +149,7 @@ internal sealed class DiagnosticsPanel : Panel
         // Populate initial Health summary from current snapshot without blocking UI
         RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
         SetPerformanceButtons();
-        _lastThermalText="";
+        _lastThermalText="";_maintenanceKey="";_lastMaintenanceRefresh=DateTime.MinValue;
         UpdateThermalHistory(_getSnapshot());
 
         ResumeLayout(true);
@@ -242,6 +246,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     internal void UpdateThermalHistory(HardwareSnapshot snap)
     {
+        UpdateMaintenance(snap);
         if(_thermalWindow is null||_thermalWindow.IsDisposed||_thermalCpu is null)return;
         bool vi=_settings.IsVietnamese;
         bool f=_settings.UseFahrenheit;
@@ -257,6 +262,46 @@ internal sealed class DiagnosticsPanel : Panel
         string key=cpu+"\n"+gpu+"\n"+drive+"\n"+advice;
         if(key==_lastThermalText)return;
         _lastThermalText=key;_thermalCpu.Text=cpu;_thermalGpu.Text=gpu;_thermalDrive.Text=drive;_thermalGuidance.Text=advice;
+    }
+
+    private Panel BuildMaintenanceCard(bool vi)
+    {
+        var card=CreateCard(vi?"Đánh giá bảo trì phần cứng":"Hardware maintenance assessment");
+        card.Name="maintenanceEvidenceCard";
+        _maintenanceGrid=new DataGridView {Dock=DockStyle.Top,Height=360,Name="MaintenanceEvidenceGrid"};
+        ThemePalette.StyleDataGridView(_maintenanceGrid);
+        _maintenanceGrid.AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells;
+        _maintenanceGrid.DefaultCellStyle.WrapMode=DataGridViewTriState.True;
+        _maintenanceGrid.Columns.Add("Component",vi?"Thành phần":"Component");
+        _maintenanceGrid.Columns.Add("Level",vi?"Đánh giá":"Assessment");
+        _maintenanceGrid.Columns.Add("Evidence",vi?"Dữ liệu đo được":"Measured evidence");
+        _maintenanceGrid.Columns.Add("Action",vi?"Khuyến nghị":"Recommendation");
+        _maintenanceGrid.Columns[0].FillWeight=14;_maintenanceGrid.Columns[1].FillWeight=16;
+        _maintenanceGrid.Columns[2].FillWeight=33;_maintenanceGrid.Columns[3].FillWeight=37;
+        card.Controls.Add(_maintenanceGrid);return card;
+    }
+    private void UpdateMaintenance(HardwareSnapshot snap)
+    {
+        if(_maintenanceGrid==null||_maintenanceGrid.IsDisposed||!Visible)return;
+        var now=DateTime.UtcNow;
+        if(now-_lastMaintenanceRefresh<TimeSpan.FromSeconds(5))return;
+        _lastMaintenanceRefresh=now;
+        bool vi=_settings.IsVietnamese;
+        var findings=MaintenanceAdvisor.Assess(snap,vi,_settings.UseFahrenheit,DateTime.UtcNow);
+        string key=string.Join("\n",findings.Select(x=>$"{x.Key}|{x.Level}|{x.Evidence}|{x.NextStep}"));
+        if(_maintenanceKey==key)return;
+        _maintenanceKey=key;
+        _maintenanceGrid.SuspendLayout();
+        try
+        {
+            _maintenanceGrid.Rows.Clear();
+            foreach(var r in findings)
+            {
+                int i=_maintenanceGrid.Rows.Add(r.Component,MaintenanceAdvisor.LevelLabel(r.Level,vi),r.Evidence,r.NextStep);
+                _maintenanceGrid.Rows[i].Cells[1].Style.ForeColor=r.Level>=MaintenanceLevel.Warning?ThemePalette.AccentRose:r.Level==MaintenanceLevel.Unverified||r.Level==MaintenanceLevel.Monitor?ThemePalette.AccentAmber:ThemePalette.AccentEmerald;
+            }
+        }
+        finally{_maintenanceGrid.ResumeLayout();}
     }
 
     private Panel BuildLaptopHardwareCard(bool vi)

@@ -44,6 +44,7 @@ public static class WorkloadAdviceService
             b.AppendLine(ThermalAdviser.AlertDetail(snap.CpuThermal,vi,"CPU",false));
         b.AppendLine(vi?"Chưa xác minh khe RAM/SSD trống, giới hạn máy, tương thích BIOS/nguồn và yêu cầu chính xác từng phần mềm.":"Free RAM/SSD slots, platform limits, BIOS/power and exact application requirements are unverified.");
         b.AppendLine(DescribeUptime(snap,vi));
+        b.AppendLine(MaintenanceAdvisor.Describe(snap,vi,false,DateTime.UtcNow));
         return b.ToString().TrimEnd();
     }
 
