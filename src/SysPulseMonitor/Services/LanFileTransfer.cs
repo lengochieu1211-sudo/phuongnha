@@ -126,7 +126,20 @@ public sealed class LanReceiveSession : IDisposable
         _fixture=loopbackFixture;
         _key=ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var req=new CertificateRequest("CN=SysPulseConnect",_key,HashAlgorithmName.SHA256);
-        _cert=req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddHours(1));
+        var generated=req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddHours(1));
+        // Windows Schannel cannot use an ephemeral private-key handle. Import a
+        // session-only user key container, not a trusted certificate store entry.
+        if(OperatingSystem.IsWindows())
+        {
+            using(generated)
+            {
+                string password=Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+                byte[] pfx=generated.Export(X509ContentType.Pkcs12,password);
+                try{_cert=new X509Certificate2(pfx,password,X509KeyStorageFlags.UserKeySet);}
+                finally{CryptographicOperations.ZeroMemory(pfx);}
+            }
+        }
+        else _cert=generated;
         _token=Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
         _listener=new TcpListener(local,0); // one selected interface, no wildcard
         try{_listener.Start(1);}

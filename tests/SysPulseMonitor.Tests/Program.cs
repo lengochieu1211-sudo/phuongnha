@@ -1085,7 +1085,9 @@ try
         Assert(LanFileTransfer.DecodeTicket(code,true)==session.Ticket,"One-time code roundtrip and cryptographic identity");
         bool offered=false;
         var receive=session.ReceiveAsync((offer,_)=>{offered=offer.Name=="fixture.bin"&&offer.Size==payload.Length&&offer.Token=="";return Task.FromResult<string?>(outputPath);},null,cts.Token);
-        await LanFileTransfer.SendAsync(code,inputPath,null,cts.Token,true);
+        var send=LanFileTransfer.SendAsync(code,inputPath,null,cts.Token,true);
+        try{await Task.WhenAll(send,receive);}
+        catch{Console.WriteLine($"TLS sender: {send.Exception}; receiver: {receive.Exception}");throw;}
         Assert(await receive==outputPath&&offered&&File.ReadAllBytes(outputPath).SequenceEqual(payload),"Actual TLS loopback transfer, explicit receiver approval and exact file content");
         bool oneTime=false;try{await session.ReceiveAsync((_,_)=>Task.FromResult<string?>(null),null,cts.Token);}catch(InvalidOperationException){oneTime=true;}
         Assert(oneTime,"Pairing enforces one connection/session");
