@@ -77,12 +77,12 @@ with sync_playwright() as p:
  def corrupt():
   a.evaluate("""() => { const original=RTCDataChannel.prototype.send; let altered=false;
   RTCDataChannel.prototype.send=function(data){if(!altered && data instanceof ArrayBuffer && data.byteLength){altered=true;const bytes=new Uint8Array(data.slice(0));bytes[0]^=255;return original.call(this,bytes.buffer);}return original.call(this,data);};
-  window.restoreSyntheticSend=()=>RTCDataChannel.prototype.send=original; }""")
+  window.restoreSyntheticSend=()=>{RTCDataChannel.prototype.send=original;}; }""")
   try:
    a.locator('#file').set_input_files({'name':'corrupt.bin','mimeType':'application/octet-stream','buffer':b'original-bytes'})
    a.locator('#send').click();expect(c.locator('#receive-panel')).to_be_visible();c.locator('#accept').click()
    expect(c.locator('#notice')).to_contain_text('SHA-256 không khớp');expect(c.locator('#download')).to_be_disabled()
-  finally: a.evaluate('window.restoreSyntheticSend()')
+  finally: a.evaluate('() => {window.restoreSyntheticSend();}')
  check('corruption injected in test-only sender: hash mismatch blocks download',corrupt)
  stop();pair()
  def cancel_pending():
