@@ -1,0 +1,4 @@
+SysPulse Connect TEST includes unmodified third-party components:
+JourneyApps ZXing Android Embedded 4.3.0, copyright ZXing authors and Journey Mobile; Apache License 2.0. https://github.com/journeyapps/zxing-android-embedded/tree/v4.3.0
+ZXing Core 3.4.1, copyright ZXing authors; Apache License 2.0. https://github.com/zxing/zxing/tree/zxing-3.4.1
+See accompanying license and notice files.
