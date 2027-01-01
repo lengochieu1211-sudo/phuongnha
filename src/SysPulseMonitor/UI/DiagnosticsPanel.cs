@@ -34,6 +34,8 @@ internal sealed class DiagnosticsPanel : Panel
     private TextBox? _maintenanceDetail;
     private string _maintenanceKey="";
     private DateTime _lastMaintenanceRefresh=DateTime.MinValue;
+    private DateTime _lastUpgradeUi=DateTime.MinValue;
+    private TextBox? _upgradeDetail;
     private string _lastThermalText = "";
     private Button _btnRunHealth = null!;
     private Button _btnExportDiag = null!;
@@ -150,6 +152,7 @@ internal sealed class DiagnosticsPanel : Panel
         flow.Controls.Add(BuildThermalHistoryCard(vi));
         flow.Controls.Add(BuildMaintenanceCard(vi));
         if(_baseline!=null)flow.Controls.Add(BuildBaselineCard(vi));
+        flow.Controls.Add(BuildUpgradeCard(vi));
         flow.Controls.Add(BuildLaptopHardwareCard(vi));
         flow.Controls.Add(BuildCpuStressCard(vi));
         flow.Controls.Add(BuildDiskAndRamCard(vi));
@@ -162,7 +165,7 @@ internal sealed class DiagnosticsPanel : Panel
         // Populate initial Health summary from current snapshot without blocking UI
         RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
         SetPerformanceButtons();
-        _lastThermalText="";_maintenanceKey="";_lastMaintenanceRefresh=DateTime.MinValue;_lastThermalUi=DateTime.MinValue;
+        _lastThermalText="";_maintenanceKey="";_lastMaintenanceRefresh=DateTime.MinValue;_lastThermalUi=DateTime.MinValue;_lastUpgradeUi=DateTime.MinValue;
         UpdateThermalHistory(_getSnapshot());
 
         ResumeLayout(true);
@@ -269,6 +272,12 @@ internal sealed class DiagnosticsPanel : Panel
     {
         if(!Visible)return;
         UpdateMaintenance(snap);
+        if(_upgradeDetail!=null&&!_upgradeDetail.IsDisposed&&DateTime.UtcNow-_lastUpgradeUi>=TimeSpan.FromSeconds(30))
+        {
+            _lastUpgradeUi=DateTime.UtcNow;
+            string info=UpgradeAdvisor.Describe(snap,_settings.IsVietnamese);
+            if(_upgradeDetail.Text!=info)_upgradeDetail.Text=info;
+        }
         if(_thermalWindow is null||_thermalWindow.IsDisposed||_thermalCpu is null)return;
         var now=DateTime.UtcNow;
         if(now-_lastThermalUi<TimeSpan.FromSeconds(3))return;
@@ -355,6 +364,13 @@ internal sealed class DiagnosticsPanel : Panel
         ShowMaintenanceDetail();
     }
 
+    private Panel BuildUpgradeCard(bool vi)
+    {
+        var card=CreateCard(vi?"Tư vấn nâng cấp phần cứng":"Hardware upgrade advice");card.Name="HardwareUpgradeCard";
+        _upgradeDetail=new TextBox{Name="UpgradeEvidenceDetail",Dock=DockStyle.Top,Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,Height=270,
+            BackColor=ThemePalette.BgInput,ForeColor=ThemePalette.TextPrimary,AccessibleName=vi?"Dữ liệu và tư vấn nâng cấp":"Upgrade evidence and advice",Text=UpgradeAdvisor.Describe(_getSnapshot(),vi)};
+        card.Controls.Add(_upgradeDetail);return card;
+    }
     private Panel BuildBaselineCard(bool vi)
     {
         var card=CreateCard(vi?"Theo dõi thay đổi phần cứng":"Hardware change watch");

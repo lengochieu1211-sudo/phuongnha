@@ -42,6 +42,9 @@ public sealed class HardwareMonitorService : IDisposable
     private CpuInfo _staticCpu = new();
     private MotherboardInfo _staticBoard = new();
     private List<RamModuleInfo> _staticRamModules = new();
+    private int? _firmwareMemoryDevices;
+    private double? _firmwareRamMaxGb;
+    private bool _ramInventoryComplete;
     private List<GpuInfo> _staticGpus = new();
     private List<StorageDriveInfo> _staticDrives = new();
     private bool _staticLoaded;
@@ -190,7 +193,7 @@ public sealed class HardwareMonitorService : IDisposable
                 IsAdministrator = _isAdmin,
                 Cpu = CloneCpu(_staticCpu),
                 Motherboard = CloneBoard(_staticBoard),
-                Memory = new MemoryInfo { Modules = _staticRamModules.ToList() }
+                Memory = new MemoryInfo { Modules = _staticRamModules.ToList(), FirmwareMemoryDeviceCount=_firmwareMemoryDevices, FirmwareMaxCapacityGb=_firmwareRamMaxGb, ModuleInventoryComplete=_ramInventoryComplete }
             };
 
             try
@@ -906,6 +909,7 @@ public sealed class HardwareMonitorService : IDisposable
 
         // 3. RAM Modules
         var modules = new List<RamModuleInfo>();
+        _ramInventoryComplete=false;
         try
         {
             using var ramSearcher = new ManagementObjectSearcher("SELECT DeviceLocator, Manufacturer, PartNumber, Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType, MemoryType, FormFactor, ConfiguredVoltage FROM Win32_PhysicalMemory");
@@ -916,7 +920,8 @@ public sealed class HardwareMonitorService : IDisposable
                 {
                     ulong capBytes = Convert.ToUInt64(obj["Capacity"] ?? 0UL);
                     int cfgSpeed = Convert.ToInt32(obj["ConfiguredClockSpeed"] ?? 0);
-                    int speed = cfgSpeed > 0 ? cfgSpeed : Convert.ToInt32(obj["Speed"] ?? 0);
+                    int reportedSpeed=Convert.ToInt32(obj["Speed"] ?? 0);
+                    int speed = cfgSpeed > 0 ? cfgSpeed : reportedSpeed;
                     int smbiosType = Convert.ToInt32(obj["SMBIOSMemoryType"] ?? 0);
                     int legacyType = Convert.ToInt32(obj["MemoryType"] ?? 0);
                     int mv = Convert.ToInt32(obj["ConfiguredVoltage"] ?? 0);
@@ -928,15 +933,36 @@ public sealed class HardwareMonitorService : IDisposable
                         PartNumber = (obj["PartNumber"]?.ToString() ?? "").Trim(),
                         CapacityGb = capBytes / (1024.0 * 1024.0 * 1024.0),
                         SpeedMhz = speed,
+                        ReportedSpeedMhz=reportedSpeed>0?reportedSpeed:null,
+                        ConfiguredSpeedMhz=cfgSpeed>0?cfgSpeed:null,
                         MemoryType = DecodeDdrType(smbiosType > 0 ? smbiosType : legacyType),
                         FormFactor = DecodeRamFormFactor(Convert.ToInt32(obj["FormFactor"] ?? 0)),
                         Voltage = mv > 0 ? $"{mv / 1000.0:0.00} V" : "--"
                     });
                 }
             }
+            _ramInventoryComplete=modules.Count>0&&modules.All(m=>m.CapacityGb>0);
         }
         catch { }
         _staticRamModules = modules;
+        _firmwareMemoryDevices=null;_firmwareRamMaxGb=null;
+        try
+        {
+            using var arraySearcher=new ManagementObjectSearcher("SELECT MemoryDevices, MaxCapacityEx FROM Win32_PhysicalMemoryArray WHERE Use=3");
+            arraySearcher.Options.Timeout=TimeSpan.FromSeconds(5);
+            using var arrays=arraySearcher.Get();
+            int slots=0, count=0;ulong kb=0;bool slotsKnown=true,maxKnown=true;
+            foreach(ManagementObject row in arrays)using(row)
+            {
+                count++;int n=Convert.ToInt32(row["MemoryDevices"]??0);ulong max=Convert.ToUInt64(row["MaxCapacityEx"]??0UL);
+                if(n<=0||n>256)slotsKnown=false;else slots=checked(slots+n);
+                if(max==0)maxKnown=false;else kb=checked(kb+max);
+            }
+            double gb=kb/(1024d*1024d);
+            if(count>0&&slotsKnown&&slots>0&&(!_ramInventoryComplete||slots>=modules.Count))_firmwareMemoryDevices=slots;
+            if(count>0&&maxKnown&&gb>0&&gb<=1024*1024d&&(!_ramInventoryComplete||gb>=modules.Sum(m=>m.CapacityGb)))_firmwareRamMaxGb=gb;
+        }
+        catch { }
 
         // 4. GPUs
         var gpus = new List<GpuInfo>();
@@ -973,11 +999,11 @@ public sealed class HardwareMonitorService : IDisposable
 
         // 5. Storage Drives (Win32_DiskDrive + MSFT_PhysicalDisk for NVMe/SSD/HDD type & health)
         var drives = new List<StorageDriveInfo>();
-        var mediaByModel = new Dictionary<string, (string Media, string Bus, string Health)>(StringComparer.OrdinalIgnoreCase);
+        var mediaByModel = new List<(string Model,string Serial,string Media,string Bus)>();
         try
         {
             using var msftSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
-                "SELECT FriendlyName, Model, MediaType, BusType, HealthStatus FROM MSFT_PhysicalDisk");
+                "SELECT FriendlyName, Model, SerialNumber, MediaType, BusType, HealthStatus FROM MSFT_PhysicalDisk");
             using var results = msftSearcher.Get();
             foreach (ManagementObject obj in results)
             {
@@ -995,11 +1021,11 @@ public sealed class HardwareMonitorService : IDisposable
                         7 => "USB",
                         10 => "SAS",
                         8 => "RAID",
-                        _ => "SATA/PCIe"
+                        _ => "Unknown"
                     };
                     string mediaStr = media switch
                     {
-                        4 => bus == 17 ? "NVMe SSD" : "SATA SSD",
+                        4 => bus == 17 ? "NVMe SSD" : bus==11 ? "SATA SSD" : "SSD",
                         3 => "HDD",
                         5 => "SCM",
                         _ => bus == 17 ? "NVMe SSD" : "Disk"
@@ -1012,7 +1038,7 @@ public sealed class HardwareMonitorService : IDisposable
                         _ => "Unknown"
                     };
                     if (!string.IsNullOrWhiteSpace(model))
-                        mediaByModel[model] = (mediaStr, busStr, healthStr);
+                        mediaByModel.Add((model,(obj["SerialNumber"]?.ToString()??"").Trim(),mediaStr,busStr));
                 }
             }
         }
@@ -1034,22 +1060,18 @@ public sealed class HardwareMonitorService : IDisposable
                     string mediaType = InferMediaType(model, iface);
                     string health = status;
 
-                    foreach (var kv in mediaByModel)
-                    {
-                        if (model.Contains(kv.Key, StringComparison.OrdinalIgnoreCase) || kv.Key.Contains(model, StringComparison.OrdinalIgnoreCase))
-                        {
-                            mediaType = kv.Value.Media;
-                            iface = kv.Value.Bus;
-                            health = kv.Value.Health;
-                            break;
-                        }
-                    }
+                    string serial=(obj["SerialNumber"]?.ToString()??"").Trim();
+                    string verifiedBus="";
+                    string digest=HardwareIdentity.DigestSerial(serial);
+                    var matches=mediaByModel.Where(k=>digest.Length>0&&HardwareIdentity.DigestSerial(k.Serial)==digest).ToList();
+                    if(matches.Count==1){mediaType=matches[0].Media;iface=matches[0].Bus;verifiedBus=iface=="Unknown"?"":iface;}
 
                     drives.Add(new StorageDriveInfo
                     {
                         Name = model,
                         MediaType = mediaType,
                         InterfaceType = iface,
+                        VerifiedBusType=verifiedBus,
                         Firmware = (obj["FirmwareRevision"]?.ToString() ?? "").Trim(),
                         SerialNumber = (obj["SerialNumber"]?.ToString() ?? "").Trim(),
                         SizeGb = sizeBytes / (1024.0 * 1024.0 * 1024.0),
@@ -1059,6 +1081,8 @@ public sealed class HardwareMonitorService : IDisposable
             }
         }
         catch { }
+        var repeatedSerials=drives.Where(d=>HardwareIdentity.DigestSerial(d.SerialNumber).Length>0).GroupBy(d=>HardwareIdentity.DigestSerial(d.SerialNumber)).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+        foreach(var d in drives.Where(d=>repeatedSerials.Contains(HardwareIdentity.DigestSerial(d.SerialNumber))))d.VerifiedBusType="";
         _staticDrives = drives;
     }
 
@@ -1484,6 +1508,7 @@ public sealed class HardwareMonitorService : IDisposable
                 {
                     d.MediaType = wmi[i].MediaType;
                     d.InterfaceType = wmi[i].InterfaceType;
+                    d.VerifiedBusType=wmi[i].VerifiedBusType;
                     d.Firmware = wmi[i].Firmware;
                     d.SerialNumber = wmi[i].SerialNumber;
                     d.SizeGb = wmi[i].SizeGb;
@@ -1505,6 +1530,7 @@ public sealed class HardwareMonitorService : IDisposable
                     Name = w.Name,
                     MediaType = w.MediaType,
                     InterfaceType = w.InterfaceType,
+                    VerifiedBusType=w.VerifiedBusType,
                     Firmware = w.Firmware,
                     SerialNumber = w.SerialNumber,
                     SizeGb = w.SizeGb,

@@ -1477,6 +1477,18 @@ finally { foreach(var file in Directory.GetFiles(Path.GetDirectoryName(fixturePa
 var hardwareIntentFixture=new HardwareSnapshot{HardwareBaselineAvailable=true,HardwareBaselineScanUtc=DateTime.UtcNow,HardwareChanges=new(){new("RAM","Changed","KIT-A","KIT-B")}};
 var hardwareIntentResponse=new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",hardwareIntentFixture,jSettingsVi,Array.Empty<ReminderItem>());
 Assert(hardwareIntentResponse.DirectAction==JarvisActionType.None&&hardwareIntentResponse.Text.Contains("KIT-B"),"Pulse hardware comparison intent is read-only");
+var upgradeFixture=new HardwareSnapshot{Memory=new MemoryInfo{TotalGb=16,FirmwareMemoryDeviceCount=2,FirmwareMaxCapacityGb=64,ModuleInventoryComplete=true,Modules=new(){
+    new(){Slot="DIMM0",CapacityGb=8,MemoryType="DDR4",ReportedSpeedMhz=3200,ConfiguredSpeedMhz=2666},
+    new(){Slot="DIMM1",CapacityGb=8,MemoryType="DDR4",ReportedSpeedMhz=2666,ConfiguredSpeedMhz=2666}}},
+    Drives=new(){new(){Name="Fixture NVMe",SizeGb=1024,VerifiedBusType="NVMe"}}};
+string upgradeVi=UpgradeAdvisor.Describe(upgradeFixture,true),upgradeEn=UpgradeAdvisor.Describe(upgradeFixture,false);
+Assert(upgradeVi.Contains("64 GB")&&upgradeVi.Contains("chưa xác minh")&&upgradeEn.Contains("OEM maximum")&&upgradeEn.Contains("unverified"),"Firmware max must not be presented as verified OEM limit");
+Assert(upgradeVi.Contains("3200 MHz / 2666 MHz")&&upgradeEn.Contains("lower shared speed")&&upgradeEn.Contains("Channel count cannot be inferred"),"Separate WMI module and configured speed; mixed speed caveat, no channel inference");
+Assert(upgradeEn.Contains("1024 GB")&&upgradeEn.Contains("Verified bus: NVMe")&&upgradeEn.Contains("Installed capacity is not the supported maximum"),"Installed storage capacity is not OEM maximum; verified bus shown");
+Assert(UpgradeAdvisor.Describe(new HardwareSnapshot(),false).Contains("Physical drive inventory unavailable.")&&
+       !UpgradeAdvisor.Describe(new HardwareSnapshot(),false).Contains("0 GB"),"Missing upgrade data is unverified, not zero capacity");
+var upgradeIntent=new JarvisAssistantService().ProcessQuery("Tôi muốn nâng cấp RAM",upgradeFixture,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(upgradeIntent.DirectAction==JarvisActionType.None&&upgradeIntent.Text==upgradeVi,"Pulse upgrade uses same read-only evidence");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

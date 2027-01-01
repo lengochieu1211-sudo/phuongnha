@@ -362,6 +362,8 @@ internal static class Program
         }
         snap.Memory=new MemoryInfo();snap.MemoryPressure=null;snap.Drives.Clear();
         Console.WriteLine("Native hardware maintenance evidence: 8 theme-language combinations PASS");
+        snap.Memory=new MemoryInfo{TotalGb=16,FirmwareMaxCapacityGb=64,FirmwareMemoryDeviceCount=2,ModuleInventoryComplete=true,Modules=new(){new(){Slot="DIMM0",CapacityGb=16,ReportedSpeedMhz=3200,ConfiguredSpeedMhz=2666,MemoryType="DDR4"}}};
+        snap.Drives=new(){new StorageDriveInfo{Name="Fixture NVMe",SizeGb=1024,VerifiedBusType="NVMe"}};
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {
             settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
@@ -376,8 +378,16 @@ internal static class Program
                 var baselineStatus=Descendants(inventoryCard).OfType<Label>().Single(x=>x.Name=="BaselineStatus");
                 if(!baselineStatus.Text.Contains("1/5")||!baselineStatus.Text.Contains(lang=="vi"?"Chưa xác minh":"Unverified"))throw new Exception("Incomplete groups not clearly labeled");
                 using var shot=new Bitmap(inventoryCard.Width,inventoryCard.Height);inventoryCard.DrawToBitmap(shot,new Rectangle(Point.Empty,inventoryCard.Size));shot.Save(Path.Combine("ui-evidence",$"hardware-baseline-{skin}-{lang}.png"));
+                diag.UpdateThermalHistory(snap);Application.DoEvents();
+                var upgradeCard=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="HardwareUpgradeCard");
+                var upgradeText=Descendants(upgradeCard).OfType<TextBox>().Single(x=>x.Name=="UpgradeEvidenceDetail");
+                if(!upgradeText.Text.Contains("64 GB")||!upgradeText.Text.Contains("3200 MHz / 2666 MHz")||!upgradeText.Text.Contains(lang=="vi"?"chưa xác minh":"unverified")||!upgradeText.ReadOnly)throw new Exception("Upgrade evidence absent or not read-only");
+                diag.ScrollControlIntoView(upgradeCard);Application.DoEvents();
+                using var upgradeShot=new Bitmap(upgradeCard.Width,upgradeCard.Height);upgradeCard.DrawToBitmap(upgradeShot,new Rectangle(Point.Empty,upgradeCard.Size));upgradeShot.Save(Path.Combine("ui-evidence",$"hardware-upgrade-{skin}-{lang}.png"));
             }
         }
+        snap.Memory=new MemoryInfo();snap.Drives.Clear();
+        Console.WriteLine("Native upgrade advice: 8 theme-language combinations PASS");
         File.Delete(baselinePathUi);
         Console.WriteLine("Native hardware baseline: 8 theme-language combinations PASS (simulated inventory, no real hardware modified)");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.

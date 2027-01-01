@@ -443,6 +443,10 @@ public sealed class JarvisAssistantService
             return new JarvisResponse(detail,"","",JarvisSeverity.Info,new(){new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)});
         }
 
+        if(ContainsAny(q,"nang cap ram","ram toi da","toi da ram","nang cap o cung","nang cap ssd","upgrade ram","max ram","upgrade storage","upgrade ssd","storage compatibility","ram compatibility"))
+            return new JarvisResponse(UpgradeAdvisor.Describe(snap,vi),"","",JarvisSeverity.Info,
+                new(){new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)});
+
         // Maintenance questions are read-only and always reuse the same evidence as the diagnostics UI.
         if(ContainsAny(q,"bao tri","bao duong","maintenance","health assessment","kiem tra smart","smart health"))
             return new JarvisResponse(MaintenanceAdvisor.Describe(snap,vi,f,DateTime.UtcNow),"","",JarvisSeverity.Info,

@@ -77,6 +77,8 @@ public class RamModuleInfo
     public string FormFactor { get; set; } = "";
     public double CapacityGb { get; set; }
     public int SpeedMhz { get; set; }
+    public int? ReportedSpeedMhz { get; set; }
+    public int? ConfiguredSpeedMhz { get; set; }
     public string Voltage { get; set; } = "";
 }
 
@@ -89,6 +91,9 @@ public class MemoryInfo
     public double VirtualUsedGb { get; set; }
     public double VirtualTotalGb { get; set; }
     public List<RamModuleInfo> Modules { get; set; } = new();
+    public int? FirmwareMemoryDeviceCount { get; set; }
+    public double? FirmwareMaxCapacityGb { get; set; }
+    public bool ModuleInventoryComplete { get; set; }
 }
 
 public class GpuInfo
@@ -125,6 +130,7 @@ public class StorageDriveInfo
     public string Name { get; set; } = "";
     public string MediaType { get; set; } = "Disk"; // NVMe SSD / SATA SSD / HDD
     public string InterfaceType { get; set; } = "";
+    public string VerifiedBusType { get; set; } = "";
     public string Firmware { get; set; } = "";
     public string SerialNumber { get; set; } = "";
     public double SizeGb { get; set; }
