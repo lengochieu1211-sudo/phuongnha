@@ -17,6 +17,12 @@ public class ConnectInstrumentedTest {
     File cache(){return InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir();}
     File files(){return InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();}
     @Test public void protocolValidation()throws Exception{
+        InetAddress a=TransferProtocol.ipv4("192.168.1.2"),b=TransferProtocol.ipv4("10.0.0.2");
+        assertEquals(2,MainActivity.addressSelection(java.util.Arrays.asList(a,b),b,false));
+        assertEquals(1,MainActivity.addressSelection(java.util.Arrays.asList(b,a),b,false));
+        assertEquals(0,MainActivity.addressSelection(java.util.Arrays.asList(a),b,false));
+        assertEquals(0,MainActivity.addressSelection(java.util.Arrays.asList(a,b),null,true));
+        assertEquals(1,MainActivity.addressSelection(java.util.Arrays.asList(a),null,true));
         String fp="A".repeat(64),tok="B".repeat(32);
         TransferProtocol.Ticket t=new TransferProtocol.Ticket("192.168.1.2",54321,fp,tok);
         assertEquals(tok,TransferProtocol.parse(t.encode(),false).token);

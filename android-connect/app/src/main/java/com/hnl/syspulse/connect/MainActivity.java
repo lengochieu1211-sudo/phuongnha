@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
     private volatile CompletableFuture<Boolean> decision;
     private volatile CompletableFuture<Uri> saveDecision;
     private AlertDialog activeDialog,qrDialog;
-    private boolean picker,closing;
+    private boolean picker,closing,addressesInitialized;
     private int bg,card,fg,muted,accent,border;
     private Spinner ip; private TextView status,selectedFile,receiveCode,shortCode;
     private EditText sendCode;
@@ -66,8 +66,8 @@ public final class MainActivity extends Activity {
         refreshAddresses();setBusy(false);
         receive.setOnClickListener(v->startReceive());copy.setOnClickListener(v->{String s=receiveCode.getText().toString();if(session!=null&&s.startsWith("SP1:")){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("SysPulse pairing",s));status.setText("Chỉ chia sẻ mã với thiết bị tin cậy.");}});
         qr.setOnClickListener(v->showQr());find.setOnClickListener(v->findPeers());
-        scan.setOnClickListener(v->{picker=true;new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("Quét mã SysPulse của bên nhận").setBeepEnabled(false).setOrientationLocked(false).initiateScan();});
-        choose.setOnClickListener(v->{Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);picker=true;startActivityForResult(in,OPEN);});
+        scan.setOnClickListener(v->{try{picker=true;new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("Quét mã SysPulse của bên nhận").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}catch(ActivityNotFoundException|SecurityException e){picker=false;status.setText("Không mở được camera; nhập mã trực tiếp.");}});
+        choose.setOnClickListener(v->{Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);try{picker=true;startActivityForResult(in,OPEN);}catch(ActivityNotFoundException|SecurityException e){picker=false;status.setText("Không mở được bộ chọn file.");}});
         send.setOnClickListener(v->startSend());stop.setOnClickListener(v->cancel());
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -77,8 +77,19 @@ public final class MainActivity extends Activity {
     private LinearLayout box(LinearLayout parent,String title){LinearLayout b=column();b.setBackground(round(card,border,8));b.setPadding(dp(12),dp(9),dp(12),dp(10));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(10),0,dp(8));parent.addView(b,p);TextView t=label(title,17);t.setTypeface(null,1);b.addView(t);return b;}
     private LinearLayout row(LinearLayout p){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);p.addView(r,new LinearLayout.LayoutParams(-1,-2));return r;}
     private Button button(LinearLayout row,String text,boolean primary){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(12);b.setTextColor(primary?Color.WHITE:fg);b.setBackground(round(primary?accent:card,border,6));b.setPadding(dp(4),dp(5),dp(4),dp(5));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(46),1);p.setMargins(dp(2),dp(6),dp(2),dp(6));row.addView(b,p);return b;}
-    private void refreshAddresses(){addresses=Discovery.localAddresses();List<String> labels=new ArrayList<>();for(InetAddress a:addresses)labels.add(a.getHostAddress());if(labels.isEmpty())labels.add("Chưa có IPv4 LAN");ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);ip.setAdapter(adapter);}
-    private InetAddress local(){int n=ip.getSelectedItemPosition();return n>=0&&n<addresses.size()?addresses.get(n):null;}
+    static int addressSelection(List<InetAddress> current,InetAddress previous,boolean initial){
+        if(previous!=null){int n=current.indexOf(previous);return n<0?0:n+1;}
+        return initial&&current.size()==1?1:0;
+    }
+    private void refreshAddresses(){
+        InetAddress previous=local();List<InetAddress> current=Discovery.localAddresses();
+        int selection=addressSelection(current,previous,!addressesInitialized);
+        addressesInitialized=true;addresses=current;
+        List<String> labels=new ArrayList<>();labels.add(addresses.isEmpty()?"Chưa có IPv4 LAN":"Chọn IPv4 LAN");
+        for(InetAddress a:addresses)labels.add(a.getHostAddress());
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);ip.setAdapter(adapter);ip.setSelection(selection);
+    }
+    private InetAddress local(){int n=ip.getSelectedItemPosition()-1;return n>=0&&n<addresses.size()?addresses.get(n):null;}
     private void setBusy(boolean busy){receive.setEnabled(!busy);find.setEnabled(!busy);scan.setEnabled(!busy);choose.setEnabled(!busy);send.setEnabled(!busy);ip.setEnabled(!busy);sendCode.setEnabled(!busy);stop.setEnabled(busy);boolean code=busy&&receiveCode.getText().toString().startsWith("SP1:");copy.setEnabled(code);qr.setEnabled(code);}
     private void confirm(String msg,Runnable yes){new AlertDialog.Builder(this).setTitle("Xác nhận").setMessage(msg).setNegativeButton("Hủy",null).setPositiveButton("Đồng ý",(d,w)->yes.run()).show();}
     private interface Work{String go(TransferProtocol.Cancel c)throws Exception;}
@@ -92,7 +103,7 @@ public final class MainActivity extends Activity {
     private void cancel(){if(session!=null)session.stop();if(decision!=null)decision.complete(false);if(saveDecision!=null)saveDecision.complete(null);if(activeDialog!=null)activeDialog.dismiss();if(qrDialog!=null)qrDialog.dismiss();}
     private WifiManager.MulticastLock multicast(){try{WifiManager w=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);WifiManager.MulticastLock lock=w.createMulticastLock("SysPulseConnect-foreground");lock.setReferenceCounted(false);lock.acquire();return lock;}catch(Exception e){return null;}}
     private void findPeers(){
-        refreshAddresses();InetAddress a=local();if(a==null){status.setText("Kết nối Wi-Fi mạng riêng trước.");return;}
+        refreshAddresses();InetAddress a=local();if(a==null){status.setText("Kết nối Wi-Fi riêng và chọn IPv4 LAN.");return;}
         selectedPeer=null;status.setText("Đang tìm phiên nhận trong cùng mạng...");
         run(c->{WifiManager.MulticastLock lock=multicast();try{List<Discovery.Peer> peers=Discovery.find(a,c);
             runOnUiThread(()->{if(closing||session!=c)return;String[] names=peers.stream().map(Object::toString).toArray(String[]::new);
@@ -120,7 +131,7 @@ public final class MainActivity extends Activity {
         }));
     }
     private void startReceive(){
-        refreshAddresses();InetAddress local=local();if(local==null){status.setText("Kết nối Wi-Fi riêng trước.");return;}
+        refreshAddresses();InetAddress local=local();if(local==null){status.setText("Kết nối Wi-Fi riêng và chọn IPv4 LAN.");return;}
         confirm("Mở phiên nhận một file trong 5 phút chờ ghép? Chỉ chia sẻ mã với thiết bị tin cậy.",()->run(c->{
             try(TransferProtocol.Receiver receiver=new TransferProtocol.Receiver(local,false)){
                 String code=receiver.ticket.encode(),shortText=receiver.shortCode();
@@ -143,13 +154,17 @@ public final class MainActivity extends Activity {
     }
     private void saveVerified(TransferProtocol.Cancel c,File verified,String name)throws Exception{
         CompletableFuture<Uri> f=new CompletableFuture<>();saveDecision=f;
-        runOnUiThread(()->{if(closing||c.cancelled.get()){f.complete(null);return;}status.setText("SHA-256 đúng. Chọn nơi lưu file.");Intent in=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);picker=true;startActivityForResult(in,SAVE);});
+        runOnUiThread(()->{if(closing||c.cancelled.get()){f.complete(null);return;}status.setText("SHA-256 đúng. Chọn nơi lưu file.");Intent in=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);try{picker=true;startActivityForResult(in,SAVE);}catch(ActivityNotFoundException|SecurityException e){picker=false;f.complete(null);status.setText("Không mở được bộ chọn nơi lưu.");}});
         Uri uri;try{uri=f.get(120,TimeUnit.SECONDS);}finally{saveDecision=null;}
         if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("Save cancelled");
-        c.check(); // system ACTION_CREATE_DOCUMENT always creates a new document, not overwrite.
-        try(InputStream in=new FileInputStream(verified);OutputStream out=getContentResolver().openOutputStream(uri,"w")){
-            if(out==null)throw new IOException();c.add(out);byte[] b=new byte[65536];int n;
-            try{while((n=in.read(b))!=-1){c.check();out.write(b,0,n);}out.flush();}finally{c.remove(out);}
+        // ACTION_CREATE_DOCUMENT creates a new document. Clean up only that document if the transfer fails.
+        try{
+            c.check();
+            try(InputStream in=new FileInputStream(verified);OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                if(out==null)throw new IOException();c.add(out);byte[] b=new byte[65536];int n;
+                try{while((n=in.read(b))!=-1){c.check();out.write(b,0,n);}c.check();out.flush();c.check();}finally{c.remove(out);}
+            }
+            c.check();
         }catch(Exception e){try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);}catch(Exception ignored){}throw e;}
     }
     private void showQr(){
@@ -164,7 +179,12 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);picker=false;
         if(request==OPEN){if(result==RESULT_OK&&data!=null){chosen=data.getData();filename="";try(Cursor cur=getContentResolver().query(chosen,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cur!=null&&cur.moveToFirst())filename=cur.getString(0);}catch(Exception ignored){}if(!TransferProtocol.validName(filename)){chosen=null;filename="";}selectedFile.setText(chosen==null?"Tên file không hợp lệ":filename);}return;}
-        if(request==SAVE){CompletableFuture<Uri> f=saveDecision;if(f!=null)f.complete(result==RESULT_OK&&data!=null?data.getData():null);return;}
+        if(request==SAVE){CompletableFuture<Uri> f=saveDecision;Uri uri=result==RESULT_OK&&data!=null?data.getData():null;
+            boolean handed=f!=null&&f.complete(uri);
+            if(!handed&&uri!=null&&"content".equals(uri.getScheme())){
+                try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);}catch(Exception ignored){}
+            }
+            return;}
         IntentResult scanned=IntentIntegrator.parseActivityResult(request,result,data);if(scanned!=null&&scanned.getContents()!=null){try{TransferProtocol.parse(scanned.getContents(),false);selectedPeer=null;sendCode.setText(scanned.getContents());status.setText("Đã đọc mã. Chọn file và xác nhận gửi.");}catch(Exception e){status.setText("Không phải mã ghép SP1 hợp lệ.");}}
     }
     @Override protected void onStop(){super.onStop();if(!picker)cancel();}
