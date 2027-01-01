@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.33 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.34 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -240,6 +240,10 @@ internal static class Program
                 settings.Language=lang;form.RefreshLanguage();form.UpdateSnapshot(snap);
                 bool vi=lang=="vi";
                 switchTab.Invoke(form,new object[]{0});Application.DoEvents();
+                var ramCard=(MetricCardControl)typeof(MainForm).GetField("_cardRam",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+                var diskCard=(MetricCardControl)typeof(MainForm).GetField("_cardDisk",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+                if(snap.Memory.TotalGb<=0&&(ramCard.PrimaryValue!="--"||ramCard.SecondaryText.Contains("0.00")||ramCard.ProgressPercent.HasValue))throw new Exception("Missing RAM reported as measured zero");
+                if(snap.Drives.Count==0&&diskCard.FooterText!=(vi?"Chưa phát hiện ổ đĩa":"No drives detected"))throw new Exception("Drive fallback not localized");
                 if(!form.Text.EndsWith(vi?"Bản cập nhật gọn":"Compact Update") ||
                    !locQuickFloat.Text.StartsWith(vi?"Cửa sổ nổi: ":"Floating: ") ||
                    !locQuickTaskbar.Text.StartsWith(vi?"Thanh tác vụ: ":"Taskbar: ") ||
@@ -268,6 +272,51 @@ internal static class Program
             }
         }
         Console.WriteLine("Localized window, toggle states, sensor aliases, hardware/diagnostic reports: 8 theme-language combinations PASS");
+        // Real WinForms maintenance trend card with a bounded synthetic sensor fixture, not physical hardware.
+        var trendUiTracker=new ThermalTrendTracker();var trendUiDisk=new ThermalTrendTracker();
+        var trendUiNow=DateTime.UtcNow;
+        for(int i=0;i<=90;i++)
+        {
+            var at=trendUiNow.AddSeconds(i-90);
+            snap.CpuThermal=trendUiTracker.Observe(at,at,"Fixture CPU",i<10?60:80,15,75,88,1000);
+            snap.DriveThermal=trendUiDisk.Observe(at,at,"Fixture SSD",40,30,52,60,1000);
+        }
+        snap.GpuThermal=new ThermalTrendTracker().ObserveUnavailable(trendUiNow);
+        snap.DriveThermalName="Fixture SSD";
+        snap.Timestamp=DateTime.Now;
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();form.UpdateSnapshot(snap);
+                switchTab.Invoke(form,new object[]{6});Application.DoEvents();
+                var diagPanel=(DiagnosticsPanel)pages[6];
+                var card=Descendants(diagPanel).OfType<Panel>().Single(x=>x.Name=="thermalHistoryCard");
+                diagPanel.ScrollControlIntoView(card);Application.DoEvents();
+                var range=Descendants(card).OfType<ComboBox>().Single(x=>x.Name=="ThermalHistoryWindow");
+                var cpu=Descendants(card).OfType<Label>().Single(x=>x.Name=="ThermalHistoryCPU");
+                var gpu=Descendants(card).OfType<Label>().Single(x=>x.Name=="ThermalHistoryGPU");
+                bool vi=lang=="vi";
+                for(int window=0;window<3;window++)
+                {
+                    range.SelectedIndex=window;diagPanel.UpdateThermalHistory(snap);Application.DoEvents();
+                    int minutes=new[]{15,60,1440}[window];
+                    if(!cpu.Text.Contains($"/ {minutes} "+(vi?"phút":"min")) ||
+                       !cpu.Text.Contains(vi?"tải thấp":"low load") ||
+                       !gpu.Text.Contains(vi?"Chưa có số đo hiện tại":"Current reading unavailable"))
+                        throw new Exception("Thermal card window or uncertain-data status incorrect");
+                    foreach(var lbl in Descendants(card).OfType<Label>().Where(x=>x.Name.StartsWith("Thermal")))
+                    {
+                        if(TextRenderer.MeasureText(lbl.Text,lbl.Font,new Size(Math.Max(1,lbl.Width-lbl.Padding.Horizontal),0),TextFormatFlags.WordBreak).Height>lbl.Height-lbl.Padding.Vertical+5)
+                            throw new Exception("Thermal card label clipped: "+lbl.Name+" "+lang+" "+skin+" "+window);
+                    }
+                    using var shot=new Bitmap(card.Width,card.Height);card.DrawToBitmap(shot,new Rectangle(Point.Empty,card.Size));
+                    shot.Save(Path.Combine("ui-evidence",$"thermal-maintenance-{skin}-{lang}-{minutes}.png"));
+                }
+            }
+        }
+        Console.WriteLine("Native thermal maintenance card: 4 themes × 2 languages × 3 windows, no stale/missing claims PASS");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {

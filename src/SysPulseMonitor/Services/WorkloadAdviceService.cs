@@ -41,7 +41,7 @@ public static class WorkloadAdviceService
         if(snap.Memory.TotalGb>0 && snap.Memory.LoadPercent>=90)
             b.AppendLine(vi?"RAM hiện cao; cần kiểm tra paging và mức kéo dài, chưa đủ để kết luận cần nâng RAM.":"Memory use is high; verify paging and persistence before recommending more RAM.");
         if(snap.CpuThermal is {Valid:true,Level:>=2})
-            b.AppendLine(vi?"Nhiệt CPU đang cần theo dõi; kiểm tra tải và tản nhiệt trước khi mua linh kiện.":"CPU thermal advisory: investigate workload and cooling before purchasing hardware.");
+            b.AppendLine(ThermalAdviser.AlertDetail(snap.CpuThermal,vi,"CPU",false));
         b.AppendLine(vi?"Chưa xác minh khe RAM/SSD trống, giới hạn máy, tương thích BIOS/nguồn và yêu cầu chính xác từng phần mềm.":"Free RAM/SSD slots, platform limits, BIOS/power and exact application requirements are unverified.");
         b.AppendLine(DescribeUptime(snap,vi));
         return b.ToString().TrimEnd();

@@ -405,6 +405,7 @@ internal sealed class MainForm : Form
     {
         bool vi = _settings.IsVietnamese;
         Text = BuildWindowTitle(vi);
+        _sidebar?.Invalidate(true);
         var titles = GetTabTitles(vi);
         for (int i = 0; i < _navItems.Count && i < titles.Length; i++)
         {
@@ -702,7 +703,7 @@ internal sealed class MainForm : Form
             using var b1 = new SolidBrush(ThemePalette.TextPrimary);
             using var b2 = new SolidBrush(ThemePalette.AccentCyan);
             g.DrawString("SysPulse", f1, b1, 44, 3);
-            g.DrawString("Hardware Monitor", f2, b2, 45, 25);
+            g.DrawString(_settings.IsVietnamese ? "Giám sát phần cứng" : "Hardware Monitor", f2, b2, 45, 25);
         };
 
         var navList = new FlowLayoutPanel
@@ -1062,8 +1063,12 @@ internal sealed class MainForm : Form
 
         _dgvTopProcs = CreateGrid("Process", "CPU", "RAM");
         _dgvTopProcs.Columns[0].FillWeight = 50;
-        _dgvTopProcs.Columns[1].FillWeight = 22;
-        _dgvTopProcs.Columns[2].FillWeight = 28;
+        _dgvTopProcs.Columns[1].FillWeight = 23;
+        _dgvTopProcs.Columns[1].MinimumWidth = 48;
+        _dgvTopProcs.Columns[1].SortMode = DataGridViewColumnSortMode.NotSortable;
+        _dgvTopProcs.Columns[2].FillWeight = 27;
+        _dgvTopProcs.Columns[2].MinimumWidth = 48;
+        _dgvTopProcs.Columns[2].SortMode = DataGridViewColumnSortMode.NotSortable;
         var topProcBox = WrapSection("Top 5 Processes", _dgvTopProcs, out _secTopProcs);
         topProcBox.Margin = Padding.Empty;
 
@@ -1333,11 +1338,11 @@ internal sealed class MainForm : Form
             _cardRam.SetData(
                 "RAM",
                 snap.Memory.TotalGb>0?$"{snap.Memory.LoadPercent:0.#}%":"--",
-                $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB",
+                snap.Memory.TotalGb>0 ? $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB" : (vi?"Chưa đọc được RAM":"RAM data unavailable"),
                 snap.Memory.Modules.Count > 0
                     ? $"{snap.Memory.Modules.Count}× {snap.Memory.Modules[0].MemoryType} @ {snap.Memory.Modules[0].SpeedMhz} MHz"
-                    : (vi ? $"Khả dụng: {snap.Memory.AvailableGb:0.00} GB" : $"Free: {snap.Memory.AvailableGb:0.00} GB"),
-                snap.Memory.LoadPercent,
+                    : (snap.Memory.TotalGb>0 ? (vi ? $"Khả dụng: {snap.Memory.AvailableGb:0.00} GB" : $"Free: {snap.Memory.AvailableGb:0.00} GB") : "--"),
+                snap.Memory.TotalGb>0?snap.Memory.LoadPercent:null,
                 ThemePalette.AccentPurple);
 
             var hottestDrive = snap.Drives.OrderByDescending(d => d.TempC ?? -999).FirstOrDefault();
@@ -1347,7 +1352,7 @@ internal sealed class MainForm : Form
                 hottestDrive != null
                     ? $"{hottestDrive.MediaType} • {(vi ? "Sức khỏe" : "Life")}: {FormattingHelper.FormatPercent(hottestDrive.RemainingLifePercent)}"
                     : (vi ? "Không có dữ liệu SMART" : "No SMART data"),
-                hottestDrive?.Name ?? $"{snap.Drives.Count} drives",
+                hottestDrive?.Name ?? (vi ? "Chưa phát hiện ổ đĩa" : "No drives detected"),
                 hottestDrive?.UsedSpacePercent,
                 ThemePalette.AccentAmber,
                 FormattingHelper.GetDiskTemperatureColor(snap.HottestDriveTempC, _settings, ThemePalette.TextPrimary, light));
@@ -1450,7 +1455,7 @@ internal sealed class MainForm : Form
                 (vi ? "Phiên bản hệ điều hành" : "OS Version", snap.Motherboard.OsVersion),
                 (vi ? "Tên máy tính" : "Computer Name", snap.Motherboard.ComputerName),
                 (vi ? "Thời gian hoạt động" : "System Uptime", $"{snap.Motherboard.Uptime:d\\d\\ hh\\h\\ mm\\m\\ ss\\s}"),
-                (vi ? "RAM đã dùng / tổng" : "Used / total RAM", $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB ({snap.Memory.LoadPercent:0.#}%)")
+                (vi ? "RAM đã dùng / tổng" : "Used / total RAM", snap.Memory.TotalGb>0?$"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB ({snap.Memory.LoadPercent:0.#}%)":"--")
             });
 
             ReplaceRows(_dgvRamModules, snap.Memory.Modules.Select(m => new object[]
@@ -1560,6 +1565,7 @@ internal sealed class MainForm : Form
             : (vi ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Hoạt động: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
                   : $"Sensors: {snap.AllSensors.Count}  |  Updated: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}");
         if (_lblStatusInfo.Text != status) _lblStatusInfo.Text = status;
+        if (_activeTab==6) _diagnosticsPanel?.UpdateThermalHistory(snap);
     }
 
     internal void ShowSensorBridgePending()

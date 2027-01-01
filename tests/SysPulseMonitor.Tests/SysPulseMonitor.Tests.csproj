@@ -33,6 +33,7 @@
     <Compile Include="../../src/SysPulseMonitor/Services/LanDiscovery.cs" Link="Services/LanDiscovery.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/TelemetryValues.cs" Link="Services/TelemetryValues.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/FormattingHelper.cs" Link="Services/FormattingHelper.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/ThermalAdviser.cs" Link="Services/ThermalAdviser.cs" />
   </ItemGroup>
 
 </Project>

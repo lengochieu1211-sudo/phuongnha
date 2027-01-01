@@ -1345,6 +1345,51 @@ try
            "Month display follows the selected application language instead of OS culture");
 }
 finally { System.Globalization.CultureInfo.CurrentCulture=originalCulture; }
+// Time-aware session history: no interpolation through sleep, missing sensors or changed source.
+var hist=new ThermalTrendTracker();
+var ht=new DateTime(2027,1,1,0,0,0,DateTimeKind.Utc);
+ThermalObservation Hist(int seconds,float? temp,float? load=10,string src="CPU")
+    =>hist.Observe(ht.AddSeconds(seconds),ht.AddSeconds(seconds),src,temp,load,75,88,1000);
+Hist(0,60);Hist(1,80);var histBefore=Hist(2,90,15);
+Assert(histBefore.Windows.Count==3&&histBefore.Windows[0].Samples==3&&histBefore.Windows[0].CoveredSeconds==2&&
+       histBefore.Windows[0].MinC==60&&Math.Abs(histBefore.Windows[0].AverageC!.Value-76.6667f)<.01f&&histBefore.Windows[0].MaxC==90,
+       "Thermal history summarizes actual per-minute samples and observed intervals");
+var histMissing=Hist(3,null);var histAfter=Hist(20,60);
+Assert(!histMissing.Valid&&histMissing.Windows[0].Samples==3&&histAfter.Windows[0].CoveredSeconds==2&&
+       histAfter.Windows[0].Gaps==1&&histAfter.Windows[0].Samples==4,
+       "Missing telemetry breaks intervals but retains measured history and one gap; no sleep interpolation");
+Assert(Hist(20,60).Windows[0].Samples==4,"Duplicate sensor sample does not inflate history");
+Assert(Hist(21,65,10,"other").Windows[0].Samples==1,"Changed source starts a separate temperature baseline");
+var lowWarmTrack=new ThermalTrendTracker(); ThermalObservation lowWarmResult=new();
+for(int i=0;i<=65;i++)lowWarmResult=lowWarmTrack.Observe(ht.AddSeconds(i),ht.AddSeconds(i),"CPU",80,10,75,88,1000);
+Assert(lowWarmResult.Level==2&&lowWarmResult.LowLoadWarmSeconds>=60&&lowWarmResult.Windows[0].LowLoadWarmSeconds>=60&&
+       ThermalAdviser.Status(lowWarmResult,true).Contains("tải thấp")&&ThermalAdviser.Recommendation(lowWarmResult,false,"CPU").Contains("dust"),
+       "Warm CPU at confirmed low load triggers maintenance advice, not a fabricated fault");
+var highTrack=new ThermalTrendTracker();ThermalObservation highWarm=new();
+for(int i=0;i<=65;i++)highWarm=highTrack.Observe(ht.AddSeconds(i),ht.AddSeconds(i),"CPU",80,95,75,88,1000);
+Assert(highWarm.Level==1&&highWarm.LowLoadWarmSeconds==0&&highWarm.Windows[0].HighLoadWarmSeconds>=60,
+       "Heat at verified high load is monitored without premature low-load cooling claim");
+var unknownLoadTrack=new ThermalTrendTracker();ThermalObservation unknownWarm=new();
+for(int i=0;i<=65;i++)unknownWarm=unknownLoadTrack.Observe(ht.AddSeconds(i),ht.AddSeconds(i),"CPU",80,null,75,88,1000);
+Assert(unknownWarm.Level==1&&unknownWarm.Windows[0].LoadKnownSeconds==0&&unknownWarm.LowLoadWarmSeconds==0,
+       "Missing load cannot be treated as low load");
+var briefLow=new ThermalTrendTracker();ThermalObservation briefLowEnd=new();
+for(int i=0;i<=7;i++)briefLowEnd=briefLow.Observe(ht.AddSeconds(i),ht.AddSeconds(i),"CPU",90,i==0?10:90,75,88,1000);
+Assert(briefLowEnd.Episodes==1&&briefLowEnd.LowLoadEpisodes==0,"A single low-load sample at heat onset does not classify the episode as low-load");
+for(int i=66;i<=100;i++)lowWarmResult=lowWarmTrack.Observe(ht.AddSeconds(i),ht.AddSeconds(i),"CPU",55,10,75,88,1000);
+Assert(lowWarmResult.Level==0&&lowWarmResult.RecoverySeconds>=30&&ThermalAdviser.Status(lowWarmResult,false).Contains("Recovered"),"Thirty seconds measured cooling confirms recovery");
+Assert(ThermalAdviser.Status(lowWarmResult,true,false).Contains("Chưa có")&&ThermalAdviser.WindowMetrics(lowWarmResult,1440,true,false).Contains("/ 1440 phút"),
+       "Stale status never implies current recovery; partial session displayed against requested 24h");
+var bounded=new ThermalTrendTracker();ThermalObservation bd=new();
+for(int i=0;i<=1500;i++){var at=ht.AddMinutes(i);bd=bounded.Observe(at,at,"CPU",55,15,75,88,15000);}
+Assert(bd.Windows[2].Samples<=1440&&bd.Windows[1].Samples<=60&&bd.Windows[0].Samples<=15&&bd.Windows[2].CoveredSeconds<=86400,
+       "Per-minute history bounded to 24h, 1h and 15min regardless of session length");
+var diskHistory=new ThermalTrendTracker();var diskPeak=diskHistory.Observe(ht,ht,"disk",62,80,52,60,1000);
+var diskSnapshot=new HardwareSnapshot{DriveThermal=diskPeak,Drives=new(){new(){Name="Disk fixture",TempC=62}}};
+var diskAlertBrain=new JarvisAssistantService();
+var diskPulse=diskAlertBrain.EvaluateProactiveAlerts(diskSnapshot,jSettingsVi,ht);
+Assert(diskPeak.Level==1&&!diskPulse.Any(a=>a.Key=="disk-crit"),
+       "A brief storage heat peak does not generate a critical trend alert");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

@@ -347,9 +347,9 @@ public sealed class ReminderService
             }
 
             // Hardware Alert 2: Storage HDD/SSD/NVMe Overheat (10 min cooldown)
-            if (settings.EnableDiskTempAlertNotification && (DateTime.UtcNow - _lastDiskAlertUtc).TotalMinutes >= 10)
+            if (settings.EnableDiskTempAlertNotification && (snap.DriveThermal != null ? snap.DriveThermal.Valid&&snap.DriveThermal.NewCritical : (DateTime.UtcNow - _lastDiskAlertUtc).TotalMinutes >= 10))
             {
-                var hotDrive = snap.Drives.FirstOrDefault(d => d.TempC.HasValue && d.TempC.Value >= settings.DiskTempAlertC);
+                var hotDrive = snap.Drives.Where(d=>d.TempC is float dt&&float.IsFinite(dt)&&dt>=settings.DiskTempAlertC).OrderByDescending(d=>d.TempC).FirstOrDefault();
                 if (hotDrive != null)
                 {
                     _lastDiskAlertUtc = DateTime.UtcNow;

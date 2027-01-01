@@ -238,11 +238,31 @@ public class TopProcessInfo
     public bool HasWindow { get; set; }
 }
 
+public sealed class ThermalWindowSummary
+{
+    public int Minutes { get; set; }
+    public int Samples { get; set; }
+    public double CoveredSeconds { get; set; }
+    public double WarmSeconds { get; set; }
+    public double CriticalSeconds { get; set; }
+    public double LoadKnownSeconds { get; set; }
+    public double LowLoadWarmSeconds { get; set; }
+    public double HighLoadWarmSeconds { get; set; }
+    public int Gaps { get; set; }
+    public float? MinC { get; set; }
+    public float? AverageC { get; set; } // Mean of valid measured samples, no interpolation over gaps
+    public float? MaxC { get; set; }
+}
 public sealed class ThermalObservation
 {
     public bool Valid { get; set; }
     public int Level { get; set; } // 0 normal, 1 monitor, 2 warning, 3 critical
     public double HotSeconds { get; set; }
+    public double WarmSeconds { get; set; }
+    public double LowLoadWarmSeconds { get; set; }
+    public double RecoverySeconds { get; set; }
+    public DateTime? LastValidSampleUtc { get; set; }
+    public List<ThermalWindowSummary> Windows { get; set; } = new();
     public int Episodes { get; set; }
     public int LowLoadEpisodes { get; set; }
     public float PeakC { get; set; }
@@ -255,6 +275,8 @@ public class HardwareSnapshot
 {
     public ThermalObservation? CpuThermal { get; set; }
     public ThermalObservation? GpuThermal { get; set; }
+    public ThermalObservation? DriveThermal { get; set; }
+    public string DriveThermalName { get; set; } = "";
     public DateTime Timestamp { get; set; } = DateTime.Now;
     public bool IsAdministrator { get; set; }
     public bool SensorWorkerActive { get; set; }

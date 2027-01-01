@@ -528,6 +528,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
 
     private readonly ThermalTrendTracker _cpuThermalTrend = new();
     private readonly ThermalTrendTracker _gpuThermalTrend = new();
+    private readonly ThermalTrendTracker _driveThermalTrend = new();
+    private string _lastThermalDriveName="";
 
     private async Task PollOnceAsync()
     {
@@ -561,7 +563,15 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 _trayManager.ShowBalloon(_settings.IsVietnamese?"Ghi CSV bị dừng":"CSV logging stopped",result.csvError,true);
             }
             var snap=result.snapshot;
-            if (snap == null || !SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow)) return; // no stale hardware alerts
+            if (snap == null || !SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow))
+            {
+                // Break all continuous intervals, retain valid session history, do not issue stale alerts.
+                var missingAt=DateTime.UtcNow;
+                _cpuThermalTrend.ObserveUnavailable(missingAt);
+                _gpuThermalTrend.ObserveUnavailable(missingAt);
+                _driveThermalTrend.ObserveUnavailable(missingAt);
+                return;
+            }
             if (_lastEvaluatedTimestamp == snap.Timestamp) return; // worker may reuse its last sample
             _lastEvaluatedTimestamp = snap.Timestamp;
             if (!_exiting)
@@ -573,8 +583,15 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     snap.Cpu.Name+"|"+snap.Cpu.TemperatureSource+"|"+snap.SensorWorkerActive,
                     snap.Cpu.PackageTempC,snap.Cpu.TotalLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,desired);
                 var gpu=snap.PrimaryGpu;
-                snap.GpuThermal=_gpuThermalTrend.Observe(sampledUtc,nowUtc,(gpu?.Name??"")+"|"+snap.SensorWorkerActive,
-                    gpu?.CoreTempC,gpu?.CoreLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,desired);
+                snap.GpuThermal=gpu==null?_gpuThermalTrend.ObserveUnavailable(nowUtc):_gpuThermalTrend.Observe(sampledUtc,nowUtc,gpu.Name+"|"+snap.SensorWorkerActive,
+                    gpu.CoreTempC,gpu.CoreLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,desired);
+                var drive=snap.Drives.Where(d=>d.TempC is float dt&&float.IsFinite(dt)&&dt>0).OrderByDescending(d=>d.TempC).FirstOrDefault();
+                // Track a specific measured drive only; changing the hottest drive never merges temperature histories.
+                if(drive!=null)_lastThermalDriveName=drive.Name;
+                snap.DriveThermalName=_lastThermalDriveName;
+                snap.DriveThermal=drive==null?_driveThermalTrend.ObserveUnavailable(nowUtc):_driveThermalTrend.Observe(sampledUtc,nowUtc,
+                    drive.Name+"|"+drive.SerialNumber+"|"+snap.SensorWorkerActive,drive.TempC,drive.ActivityPercent,
+                    Math.Max(20f,_settings.DiskTempAlertC-8f),_settings.DiskTempAlertC,desired);
                 ApplySnapshotToUi(snap);
                 EvaluateOwnLoad(snap,nowUtc);
                 TryRememberedSensorAccess();

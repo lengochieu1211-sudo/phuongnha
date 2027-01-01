@@ -123,6 +123,13 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
 
+### 1.4.34 TEST — xu hướng nhiệt và khuyến nghị bảo trì theo bằng chứng
+
+- CPU/GPU/ổ đang có nhiệt cao nhất: lịch sử phiên hiện tại theo phút (15 phút, 1 giờ, 24 giờ), số mẫu, khoảng đã quan sát, gián đoạn, thấp/trung bình/cao, thời gian nóng và tương quan tải. Khi đổi nguồn/ổ đĩa, bắt đầu chuỗi riêng; không nội suy qua lúc ngủ hoặc thiếu số đo.
+- Phân biệt đỉnh nhiệt ngắn, nhiệt kéo dài, nhiệt lặp lại, tải thấp đã xác minh, tải cao và hạ nhiệt. Cảnh báo có chống lặp; không kết luận hỏng hay dự báo tuổi thọ. Khuyến nghị giảm tải, làm thoáng, sao lưu ổ và kiểm tra theo hãng.
+- Thẻ Xu hướng nhiệt và bảo trì trong Kiểm tra máy, 3 khoảng quan sát, 2 ngôn ngữ, 4 giao diện. Không tự thay đổi phần cứng, không giả số RPM.
+- RAM, bo mạch, SMART, thay thế linh kiện: phát triển ở bước TEST sau, không gộp với kiểm thử nhiệt.
+
 ### 1.4.33 TEST — rà soát từ ngữ tiếng Việt/tiếng Anh
 
 - Đồng bộ tiêu đề, nút bật/tắt, thanh tác vụ, menu khay hệ thống, cài đặt, thông báo, trợ lý Pulse và nhãn hỗ trợ tiếp cận theo ngôn ngữ đã chọn.

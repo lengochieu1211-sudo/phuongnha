@@ -156,12 +156,12 @@ public sealed class JarvisAssistantService
     {
         if (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 3 : snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC) return JarvisSeverity.Critical;
         if (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 3 : snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC) return JarvisSeverity.Critical;
-        if (snap.HottestDriveTempC is float dt && dt >= settings.DiskTempAlertC) return JarvisSeverity.Critical;
+        if (snap.DriveThermal != null ? snap.DriveThermal.Valid && snap.DriveThermal.Level>=3 : snap.HottestDriveTempC is float dt && dt >= settings.DiskTempAlertC) return JarvisSeverity.Critical;
         if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is <= 15f) return JarvisSeverity.Critical;
 
         if (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 2 : snap.Cpu.PackageTempC is float ctW && ctW >= settings.TempWarningC) return JarvisSeverity.Warning;
         if (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 2 : snap.PrimaryGpu?.CoreTempC is float gtW && gtW >= settings.TempWarningC) return JarvisSeverity.Warning;
-        if (snap.HottestDriveTempC is float dtW && dtW >= Math.Max(42f, settings.DiskTempAlertC - 8f)) return JarvisSeverity.Warning;
+        if (snap.DriveThermal != null ? snap.DriveThermal.Valid && snap.DriveThermal.Level>=2 : snap.HottestDriveTempC is float dtW && dtW >= Math.Max(42f, settings.DiskTempAlertC - 8f)) return JarvisSeverity.Warning;
         if (snap.Memory.LoadPercent >= 90f) return JarvisSeverity.Warning;
         if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is <= 25f) return JarvisSeverity.Warning;
 
@@ -215,8 +215,7 @@ public sealed class JarvisAssistantService
 
             if (snap.CpuThermal is {Valid:true,NewWarning:true} ctTrend)
             {
-                string detail=vi?$"CPU cần theo dõi: {ctTrend.Episodes} đợt vượt ngưỡng trong cửa sổ tối đa 15 phút, {ctTrend.LowLoadEpisodes} đợt bắt đầu khi tải thấp. Đã nóng liên tục {ctTrend.HotSeconds:0} giây. Kiểm tra tác vụ và khe thông gió."
-                    :$"CPU needs monitoring: {ctTrend.Episodes} hot episodes in up to 15 minutes, {ctTrend.LowLoadEpisodes} started at low load; {ctTrend.HotSeconds:0}s continuously hot. Check workload and ventilation.";
+                string detail=ThermalAdviser.AlertDetail(ctTrend,vi,"CPU",f);
                 alerts.Add(new JarvisSentinelAlert("cpu-trend",vi?"CPU nóng kéo dài hoặc lặp lại":"Sustained or recurring CPU heat",detail,
                     vi?detail:"",vi?"":detail,JarvisSeverity.Warning,new List<JarvisQuickAction>{new(vi?"Nhiệt độ":"Temperatures",JarvisActionType.SendFollowUp,-1,vi?"Nhiệt độ máy":"Temperatures")}));
             }
@@ -243,22 +242,21 @@ public sealed class JarvisAssistantService
 
             if (snap.GpuThermal is {Valid:true,NewWarning:true} gtTrend)
             {
-                string detail=vi?$"GPU cần theo dõi: {gtTrend.Episodes} đợt nóng trong tối đa 15 phút, nóng liên tục {gtTrend.HotSeconds:0} giây. Kiểm tra tải đồ họa và thông gió."
-                    :$"GPU needs monitoring: {gtTrend.Episodes} hot episodes in up to 15 minutes, {gtTrend.HotSeconds:0}s continuous. Check graphics workload and ventilation.";
+                string detail=ThermalAdviser.AlertDetail(gtTrend,vi,"GPU",f);
                 alerts.Add(new JarvisSentinelAlert("gpu-trend",vi?"Nhiệt độ GPU cần theo dõi":"GPU temperature advisory",detail,
                     vi?detail:"",vi?"":detail,JarvisSeverity.Warning,new List<JarvisQuickAction>{new(vi?"Nhiệt độ":"Temperatures",JarvisActionType.SendFollowUp,-1,vi?"Nhiệt độ máy":"Temperatures")}));
             }
 
             // 3. Storage SSD/NVMe Overheat Sentinel
-            var hotDrive = snap.Drives.FirstOrDefault(d => d.TempC.HasValue && d.TempC.Value >= settings.DiskTempAlertC);
-            if (hotDrive != null && CanFire("disk-crit", 10.0))
+            var hotDrive = snap.Drives.Where(d=>d.TempC is float dt&&float.IsFinite(dt)).OrderByDescending(d=>d.TempC).FirstOrDefault();
+            if (hotDrive != null && (snap.DriveThermal != null ? snap.DriveThermal.Valid&&snap.DriveThermal.NewCritical : hotDrive.TempC>=settings.DiskTempAlertC&&CanFire("disk-crit", 10.0)))
             {
                 string tStr = FormattingHelper.FormatTemp(hotDrive.TempC, f);
                 alerts.Add(new JarvisSentinelAlert(
                     "disk-crit",
                     vi ? $"Ổ cứng quá nóng ({tStr})" : $"Storage Drive Overheat ({tStr})",
-                    vi ? $"Ổ {hotDrive.Name} đạt {tStr}. Nhiệt độ cao kéo dài làm giảm tuổi thọ chip nhớ NAND SSD. Hãy tạm dừng sao chép dữ liệu lớn và kiểm tra luồng gió."
-                       : $"Drive {hotDrive.Name} reached {tStr}. Sustained heat shortens SSD NAND lifespan. Pause large transfers and verify airflow.",
+                    vi ? $"Ổ {hotDrive.Name} đạt {tStr}. Sao lưu dữ liệu quan trọng, giảm tác vụ đọc/ghi nặng và kiểm tra thông gió, SMART; không thể suy ra tuổi thọ từ nhiệt độ."
+                       : $"Drive {hotDrive.Name} reached {tStr}. Back up important data, reduce heavy I/O and inspect ventilation and SMART; temperature alone does not establish lifespan.",
                     vi ? $"Cảnh báo ổ cứng {hotDrive.MediaType} đang nóng tới {Math.Round(hotDrive.TempC!.Value)} độ C. Bạn nên kiểm tra tản nhiệt ổ cứng."
                        : $"Storage alert. Drive temperature reached {Math.Round(FormattingHelper.ToDisplayTemp(hotDrive.TempC!.Value, f))} degrees.",
                     $"Storage alert. Drive temperature is high at {Math.Round(FormattingHelper.ToDisplayTemp(hotDrive.TempC!.Value, f))} degrees.",
@@ -268,6 +266,13 @@ public sealed class JarvisAssistantService
                         new(vi ? "💾 Xem Ổ cứng" : "💾 Open Storage", JarvisActionType.OpenTab, 3),
                         new(vi ? "🩺 Quét S.M.A.R.T." : "🩺 S.M.A.R.T. Scan", JarvisActionType.OpenTab, 6)
                     }));
+            }
+
+            if (snap.DriveThermal is {Valid:true,NewWarning:true} diskTrend)
+            {
+                string detail=ThermalAdviser.AlertDetail(diskTrend,vi,"drive",f);
+                alerts.Add(new JarvisSentinelAlert("disk-trend",vi?"Ổ cứng nóng kéo dài hoặc lặp lại":"Sustained or recurring storage heat",detail,
+                    vi?detail:"",vi?"":detail,JarvisSeverity.Warning,new List<JarvisQuickAction>{new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)}));
             }
 
             // 4. High RAM Pressure Sentinel (>= 92%)
@@ -651,8 +656,10 @@ public sealed class JarvisAssistantService
         sb.AppendLine(vi ? "🌡 PHÂN TÍCH NHIỆT ĐỘ & TẢN NHIỆT" : "🌡 THERMAL & COOLING ANALYSIS");
         sb.AppendLine($"• CPU Package: {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)} ({(vi ? "ngưỡng cảnh báo" : "warn")} {FormattingHelper.FormatTemp(settings.TempWarningC, f)} / {(vi ? "nguy hiểm" : "crit")} {FormattingHelper.FormatTemp(settings.TempCriticalC, f)})");
         if (snap.CpuThermal is {Valid:true} trend)
-            sb.AppendLine(vi ? $"• Theo dõi tối đa 15 phút: {trend.Episodes} đợt nóng, {trend.LowLoadEpisodes} đợt bắt đầu khi tải thấp; liên tục {trend.HotSeconds:0} giây."
-                : $"• Up to 15-minute observation: {trend.Episodes} hot episodes, {trend.LowLoadEpisodes} starting at low load; {trend.HotSeconds:0}s continuous.");
+        {
+            sb.AppendLine("• "+ThermalAdviser.AlertDetail(trend,vi,"CPU",f));
+            sb.AppendLine(ThermalAdviser.WindowMetrics(trend,15,vi,f));
+        }
         if (snap.PrimaryGpu != null)
             sb.AppendLine($"• GPU ({snap.PrimaryGpu.Name}): {FormattingHelper.FormatTemp(snap.PrimaryGpu.CoreTempC, f)}");
         else sb.AppendLine(vi ? "• GPU: chưa có số liệu" : "• GPU: no readings");
