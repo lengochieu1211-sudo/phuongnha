@@ -1,7 +1,11 @@
 package com.hnl.syspulse.connect;
 
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.*;
@@ -119,39 +123,28 @@ final class TransferProtocol {
         final AtomicBoolean used=new AtomicBoolean();
         Receiver(InetAddress local,boolean fixture)throws Exception{
             if(!privateIp(local,fixture))throw new IOException("Private IPv4 required");this.fixture=fixture;
-            alias="syspulse-"+UUID.randomUUID();byte[] tokenBytes=new byte[16];RNG.nextBytes(tokenBytes);token=hex(tokenBytes);pin=String.format(Locale.ROOT,"%08d",RNG.nextInt(100000000));store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
-            KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
-            gen.initialize(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY)
-              .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,KeyProperties.DIGEST_SHA512)
-              .setCertificateSubject(new X500Principal("CN=SysPulseConnect")).setCertificateSerialNumber(new BigInteger(128,RNG).add(BigInteger.ONE))
-              .setCertificateNotBefore(new Date(System.currentTimeMillis()-60000)).setCertificateNotAfter(new Date(System.currentTimeMillis()+3600000)).build());
-            gen.generateKeyPair();
+            alias="syspulse-"+UUID.randomUUID();
+            byte[] tokenBytes=new byte[16];RNG.nextBytes(tokenBytes);token=hex(tokenBytes);pin=String.format(Locale.ROOT,"%08d",RNG.nextInt(100000000));
+            // One-use key only in this process. It is never saved or installed into a trust store.
+            store=KeyStore.getInstance("PKCS12");store.load(null,null);
+            KeyPairGenerator gen=KeyPairGenerator.getInstance("EC");
+            gen.initialize(new ECGenParameterSpec("secp256r1"),RNG);
+            KeyPair pair=gen.generateKeyPair();
+            X500Principal name=new X500Principal("CN=SysPulseConnect");
+            long now=System.currentTimeMillis();
+            JcaX509v3CertificateBuilder certBuilder=new JcaX509v3CertificateBuilder(name,new BigInteger(128,RNG).add(BigInteger.ONE),
+                    new Date(now-60000),new Date(now+3600000),name,pair.getPublic());
+            certBuilder.addExtension(Extension.basicConstraints,true,new BasicConstraints(false));
+            certBuilder.addExtension(Extension.keyUsage,true,new KeyUsage(KeyUsage.digitalSignature));
+            X509Certificate cert=new JcaX509CertificateConverter().getCertificate(certBuilder.build(new JcaContentSignerBuilder("SHA256withECDSA").setSecureRandom(RNG).build(pair.getPrivate())));
+            cert.checkValidity();cert.verify(pair.getPublic());
             SSLServerSocket ss=null;
             try{
-                X509Certificate cert=(X509Certificate)store.getCertificate(alias);
-                cert.checkValidity();cert.verify(cert.getPublicKey());
-                // Let Android's JSSE provider select the appropriate TLS signing key.
+                byte[] secret=new byte[32];RNG.nextBytes(secret);char[] password=hex(secret).toCharArray();Arrays.fill(secret,(byte)0);
                 KeyManagerFactory kmf=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-                kmf.init(store,null);
-                X509KeyManager delegate=null;
-                for(KeyManager manager:kmf.getKeyManagers())if(manager instanceof X509KeyManager){delegate=(X509KeyManager)manager;break;}
-                if(delegate==null)throw new GeneralSecurityException("No JSSE key manager");
-                final X509KeyManager platform=delegate;
-                X509ExtendedKeyManager km=new X509ExtendedKeyManager(){
-                    private boolean supported(String keyType,Principal[] issuers){
-                        String[] candidates=platform.getServerAliases(keyType,issuers);
-                        return candidates!=null&&Arrays.asList(candidates).contains(alias);
-                    }
-                    public String[] getClientAliases(String a,Principal[] b){return null;}
-                    public String chooseClientAlias(String[] a,Principal[] b,Socket socket){return null;}
-                    public String[] getServerAliases(String a,Principal[] b){return supported(a,b)?new String[]{alias}:null;}
-                    public String chooseServerAlias(String a,Principal[] b,Socket socket){return supported(a,b)?alias:null;}
-                    public String chooseEngineServerAlias(String a,Principal[] b,SSLEngine e){return chooseServerAlias(a,b,null);}
-                    public X509Certificate[] getCertificateChain(String a){return alias.equals(a)?platform.getCertificateChain(a):null;}
-                    public PrivateKey getPrivateKey(String a){return alias.equals(a)?platform.getPrivateKey(a):null;}
-                };
-                if(km.getPrivateKey(alias)==null||km.getCertificateChain(alias)==null)throw new GeneralSecurityException("Session key unavailable");
-                SSLContext context=SSLContext.getInstance("TLS");context.init(new KeyManager[]{km},null,RNG);
+                try{store.setKeyEntry(alias,pair.getPrivate(),password,new java.security.cert.Certificate[]{cert});kmf.init(store,password);}
+                finally{Arrays.fill(password,'\0');}
+                SSLContext context=SSLContext.getInstance("TLS");context.init(kmf.getKeyManagers(),null,RNG);
                 ss=(SSLServerSocket)context.getServerSocketFactory().createServerSocket();ss.bind(new InetSocketAddress(local,0),1);ss.setSoTimeout(300000);
                 List<String> ps=new ArrayList<>();for(String p:ss.getSupportedProtocols())if(p.equals("TLSv1.2")||p.equals("TLSv1.3"))ps.add(p);ss.setEnabledProtocols(ps.toArray(new String[0]));ss.setUseClientMode(false);ss.setNeedClientAuth(false);
                 server=ss;ticket=new Ticket(local.getHostAddress(),server.getLocalPort(),hex(digest(cert.getEncoded())),token);
