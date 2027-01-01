@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.38 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.39 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -375,6 +375,9 @@ internal static class Program
                 var grid=Descendants(inventoryCard).OfType<DataGridView>().Single(x=>x.Name=="BaselineChanges");
                 if(!grid.Rows.Cast<DataGridViewRow>().Any(x=>x.Cells[2].Value?.ToString()?.Contains("Fixture original")==true&&x.Cells[3].Value?.ToString()?.Contains("Fixture replacement")==true))
                     throw new Exception("Confirmed hardware change absent from native UI");
+                var changeRow=grid.Rows.Cast<DataGridViewRow>().First();grid.CurrentCell=changeRow.Cells[0];Application.DoEvents();
+                var changeDetail=Descendants(inventoryCard).OfType<TextBox>().Single(x=>x.Name=="BaselineChangeDetail");
+                if(!changeDetail.Visible||!changeDetail.Text.Contains(changeRow.Cells[2].Value!.ToString()!)||!changeDetail.Text.Contains(changeRow.Cells[3].Value!.ToString()!)||changeRow.Cells[2].ToolTipText!=changeRow.Cells[2].Value!.ToString()||changeRow.Cells[3].ToolTipText!=changeRow.Cells[3].Value!.ToString()||changeDetail.Text.Contains("DEF456HASH"))throw new Exception("Baseline full masked old/new details inaccessible");
                 var baselineStatus=Descendants(inventoryCard).OfType<Label>().Single(x=>x.Name=="BaselineStatus");
                 if(!baselineStatus.Text.Contains("1/5")||!baselineStatus.Text.Contains(lang=="vi"?"Chưa xác minh":"Unverified"))throw new Exception("Incomplete groups not clearly labeled");
                 using var shot=new Bitmap(inventoryCard.Width,inventoryCard.Height);inventoryCard.DrawToBitmap(shot,new Rectangle(Point.Empty,inventoryCard.Size));shot.Save(Path.Combine("ui-evidence",$"hardware-baseline-{skin}-{lang}.png"));

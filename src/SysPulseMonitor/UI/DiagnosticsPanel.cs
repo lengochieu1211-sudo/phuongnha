@@ -11,6 +11,7 @@ internal sealed class DiagnosticsPanel : Panel
     private readonly HardwareBaselineMonitor? _baseline;
     private Label? _baselineStatus;
     private DataGridView? _baselineGrid;
+    private TextBox? _baselineDetail;
     private Button? _baselineSave,_baselineScan,_baselineAck;
     private FlowLayoutPanel? _flow;
     private CancellationTokenSource? _cpuCts;
@@ -382,6 +383,7 @@ internal sealed class DiagnosticsPanel : Panel
         _baselineScan.Name="BaselineScan";_baselineSave.Name="BaselineSave";_baselineAck.Name="BaselineAcknowledge";
         _baselineScan.Click+=(_,_)=>{_baseline!.RequestScan();_baseline.Tick(DateTime.UtcNow);};
         _baselineSave.Click+=(_,_)=>{
+            if(!_baseline!.CanSave){_baseline.RequestScan();_baseline.Tick(DateTime.UtcNow);return;}
             if(MessageBox.Show(this,vi?"Lưu cấu hình đã xác minh làm mốc mới? Các nhóm chưa xác minh vẫn giữ mốc cũ; thao tác này không thay đổi phần cứng.": "Save the verified inventory as the new baseline? Unverified categories retain the previous baseline; no hardware changes.",
                 "SysPulse",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)_baseline!.SaveCurrentBaseline();};
         _baselineAck.Click+=(_,_)=>_baseline!.Acknowledge();
@@ -389,12 +391,16 @@ internal sealed class DiagnosticsPanel : Panel
         var note=new Label{Dock=DockStyle.Top,Height=40,ForeColor=ThemePalette.TextSecondary,Tag="secondary",
             Text=vi?"Lưu mốc một lần để tự kiểm tra khi mở máy. Chỉ cảnh báo thay đổi được xác minh qua hai lần quét; không theo dõi USB mặc định, không kết luận mất cắp.":"Save a baseline once for automatic checks at startup. Changes require two scans; USB excluded by default, no theft verdict."};
         _baselineStatus=new Label{Name="BaselineStatus",Dock=DockStyle.Top,Height=62,ForeColor=ThemePalette.TextPrimary,Tag="primary"};
-        _baselineGrid=new DataGridView{Name="BaselineChanges",Dock=DockStyle.Top,Height=187,ReadOnly=true};
+        _baselineGrid=new DataGridView{Name="BaselineChanges",Dock=DockStyle.Top,Height=96,ReadOnly=true};
         ThemePalette.StyleDataGridView(_baselineGrid);_baselineGrid.DefaultCellStyle.WrapMode=DataGridViewTriState.True;
         _baselineGrid.Columns.Add("Kind",vi?"Thành phần":"Component");_baselineGrid.Columns.Add("Change",vi?"Thay đổi":"Change");
         _baselineGrid.Columns.Add("Before",vi?"Mốc cũ":"Previous");_baselineGrid.Columns.Add("After",vi?"Hiện tại":"Current");
         _baselineGrid.Columns[0].FillWeight=16;_baselineGrid.Columns[1].FillWeight=16;_baselineGrid.Columns[2].FillWeight=34;_baselineGrid.Columns[3].FillWeight=34;
-        card.Controls.Add(_baselineGrid);card.Controls.Add(_baselineStatus);card.Controls.Add(note);card.Controls.Add(buttons);
+        _baselineDetail=new TextBox{Name="BaselineChangeDetail",Dock=DockStyle.Top,Height=86,Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,
+            BackColor=ThemePalette.BgInput,ForeColor=ThemePalette.TextPrimary,AccessibleName=vi?"Chi tiết phần cứng trước và sau":"Full old and new hardware details"};
+        _baselineGrid.SelectionChanged+=(_,_)=>ShowBaselineDetail();
+        _baselineGrid.CurrentCellChanged+=(_,_)=>ShowBaselineDetail();
+        card.Controls.Add(_baselineDetail);card.Controls.Add(_baselineGrid);card.Controls.Add(_baselineStatus);card.Controls.Add(note);card.Controls.Add(buttons);
         RefreshBaselineCard();return card;
     }
     private string KindLabel(string kind,bool vi)=>kind switch{"Board"=>vi?"Bo mạch":"Motherboard","Storage"=>vi?"Ổ cứng":"Storage",_=>kind};
@@ -425,6 +431,17 @@ internal sealed class DiagnosticsPanel : Panel
             int i=_baselineGrid.Rows.Add(KindLabel(change.Kind,vi),label,change.Before?.Display??"--",change.After?.Display??"--");
             _baselineGrid.Rows[i].Cells[2].ToolTipText=change.Before?.Display??"--";_baselineGrid.Rows[i].Cells[3].ToolTipText=change.After?.Display??"--";
         }
+        _baselineGrid.Height=Math.Clamp(_baselineGrid.ColumnHeadersHeight+Math.Max(1,_baselineGrid.Rows.Count)*_baselineGrid.RowTemplate.Height+8,68,158);
+        ShowBaselineDetail();
+    }
+    private void ShowBaselineDetail()
+    {
+        if(_baselineDetail==null||_baselineDetail.IsDisposed||_baselineGrid==null)return;
+        bool vi=_settings.IsVietnamese;var row=_baselineGrid.CurrentRow;
+        _baselineDetail.Visible=row!=null;
+        if(row==null)return;
+        string text=$"{row.Cells[0].Value} · {row.Cells[1].Value}\r\n{(vi?"Mốc cũ":"Previous")}: {row.Cells[2].Value}\r\n{(vi?"Hiện tại":"Current")}: {row.Cells[3].Value}";
+        if(_baselineDetail.Text!=text){_baselineDetail.Text=text;_baselineDetail.SelectionStart=0;_baselineDetail.ScrollToCaret();}
     }
 
     private Panel BuildLaptopHardwareCard(bool vi)

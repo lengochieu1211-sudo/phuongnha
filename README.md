@@ -172,3 +172,6 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 ### TEST 1.4.38 – Hardware upgrade advice
 Read-only guidance uses Windows WMI memory module and SMBIOS array evidence. MaxCapacityEx is reported in KiB and does not establish the verified OEM maximum. Storage bus is only labeled verified on a matching serial in MSFT_PhysicalDisk. Physical slots, key, link generation/lane count and OEM maximum remain unverified. No external querying or automatic system changes.
 Sources: [Win32_PhysicalMemory](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-physicalmemory), [Win32_PhysicalMemoryArray](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-physicalmemoryarray), [Kingston memory compatibility](https://www.kingston.com/en/support/technical/products/desktop-notebook-memory), [Samsung compatible PCIe Gen5 SSD example](https://download.semiconductor.samsung.com/resources/data-sheet/Samsung_NVMe_SSD_9100_PRO_Datasheet_Rev.1.0_10149294090633.pdf).
+
+### TEST 1.4.39 – Hardware baseline readability
+Selected rows show complete previous/current model, slot and capacity in a compact scrollable read-only detail. No raw serial or digest is displayed. Grid height is bounded by row count; existing explicit save/acknowledgement remains required.
