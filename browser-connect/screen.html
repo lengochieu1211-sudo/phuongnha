@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; media-src 'self' blob:; base-uri 'none'; object-src 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><title>SysPulse Connect | Chia sẻ màn hình TEST</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="screen.css"><script defer src="screen.js"></script></head>
+<body><main>
+<header><div class="brand"><img class="logo" src="logo.png" width="42" height="42" alt="Logo SysPulse"><div><h1>SysPulse Connect</h1><p class="sub">Chia sẻ màn hình · Web TEST 0.2</p></div></div><button id="stop" class="danger" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Dừng</button></header>
+<p class="route"><a href="index.html">Truyền file</a> <span>›</span> Chia sẻ màn hình</p>
+<p id="notice" role="status">Chia sẻ chỉ xem qua kết nối trực tiếp. Không ghi âm, không điều khiển máy.</p>
+<section><details id="pairDetails" open><summary>1. Chọn vai trò và ghép thiết bị</summary>
+<div class="row"><button id="offer" class="primary"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Máy chia sẻ</button><button id="answer"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>Máy xem</button></div>
+<label for="incoming">Mã nhận được</label><textarea id="incoming" rows="3" spellcheck="false" autocomplete="off" placeholder="Dán mã từ thiết bị bên kia"></textarea><button id="apply" disabled>Xác nhận mã nhận được</button>
+<label for="outgoing">Mã thiết bị này</label><textarea id="outgoing" rows="3" readonly placeholder="Tạo mã hoặc nhập mã từ máy chia sẻ"></textarea><button id="copy" disabled>Sao chép mã</button></details></section>
+<section><details id="verifyDetails" open><summary>2. Đối chiếu mã xác minh</summary><p>Hai thiết bị đối chiếu trực tiếp 16 ký tự. Chỉ xác nhận nếu mã trùng khớp.</p><output id="fingerprint">Chưa ghép</output><label class="check"><input type="checkbox" id="match" disabled> Tôi đã đối chiếu mã trên hai thiết bị</label><button id="confirm" class="primary" disabled>Xác nhận kết nối chỉ xem</button></details></section>
+<section><h2>3. Phiên chia sẻ</h2><div id="sessionState" role="status" class="session-state">Chưa kết nối</div>
+<p id="guidance">Ghép hai thiết bị trước. Máy chia sẻ phải tự chọn màn hình/cửa sổ bằng hộp thoại của trình duyệt.</p><button id="share" class="primary" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Chọn màn hình chia sẻ</button>
+<div class="preview" id="preview" hidden><video id="remoteVideo" autoplay playsinline muted aria-label="Màn hình đang chia sẻ"></video><button id="expand" disabled>Toàn màn hình</button></div>
+<p id="runtime" aria-live="polite"></p></section>
+<footer>Giới hạn phiên chia sẻ 30 phút · Không âm thanh · Không ghi hình · TEST, không hỗ trợ điều khiển từ xa.</footer>
+</main></body></html>

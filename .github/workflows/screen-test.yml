@@ -1,0 +1,28 @@
+name: SysPulse Screen Connect TEST
+on:
+  push:
+    branches: ['syspulse-connect/screen-test-20270101']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.59.0
+      - run: python -m playwright install --with-deps chromium
+      - run: node --check browser-connect/screen.js
+      - run: python browser-connect/test_connect.py
+      - run: python browser-connect/test_screen.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SysPulseConnect-Screen-TEST-evidence
+          path: |
+            browser-connect/screen-evidence/
+            browser-connect/evidence/
