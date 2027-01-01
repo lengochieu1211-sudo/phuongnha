@@ -153,6 +153,42 @@ Assert(SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(-30),freshness
     !SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(-31),freshnessNow) &&
     !SensorBridgeProtocol.IsFreshSample(freshnessNow.AddSeconds(3),freshnessNow),"Sensor source timestamp rejects stale and future samples");
 
+// Reminder editing must not re-arm a fired alert or discard a snooze.
+var editPath=Path.Combine(Path.GetTempPath(),"syspulse-edit-"+Guid.NewGuid()+".json");
+try
+{
+    var editing=new ReminderService(editPath);
+    var at=new DateTime(2026,5,10,14,0,0);
+    var daily=new ReminderItem{Id="edit-daily",Title="Before",Enabled=true,ScheduleType=ReminderScheduleType.SolarDaily,Hour=14,Minute=0};
+    editing.AddOrUpdate(daily);
+    var cfgEdit=AppSettings.CreateDefault();cfgEdit.EnableMung1RamAutoRemind=false;
+    Assert(editing.EvaluateScheduled(at,cfgEdit).Any(x=>x.Id==daily.Id),"Original reminder fired");
+    daily.Title="After";daily.Note="Edited note";daily.Day=17; // irrelevant for daily
+    editing.AddOrUpdate(daily,requireExisting:true); // stale UI draft omitted prior trigger key
+    Assert(editing.EvaluateScheduled(at.AddSeconds(5),cfgEdit).All(x=>x.Id!=daily.Id)&&editing.Items.Single().LastTriggeredKey!="",
+        "Editing metadata preserves fired occurrence and ignores irrelevant calendar fields");
+    editing.Snooze(daily.Id,15);var snooze=editing.Items.Single().SnoozeUntilLocal;
+    daily.Note="Second edit";editing.AddOrUpdate(daily,requireExisting:true);
+    Assert(snooze.HasValue&&editing.Items.Single().SnoozeUntilLocal==snooze,"Editing note preserves active snooze");
+    var saved=editing.Items.Single();saved.Minute=10;editing.AddOrUpdate(saved,requireExisting:true);
+    Assert(editing.Items.Single().SnoozeUntilLocal==null&&editing.Items.Single().LastTriggeredKey=="",
+        "Changed effective schedule resets prior trigger and snooze state");
+    var interval=new ReminderItem{Id="interval",Title="Interval",ScheduleType=ReminderScheduleType.IntervalMinutes,IntervalMinutes=45,
+        LastIntervalTriggerUtc=DateTime.UtcNow.AddMinutes(-12)};
+    editing.AddOrUpdate(interval);
+    var oldAnchor=editing.Items.Single(x=>x.Id=="interval").LastIntervalTriggerUtc;
+    var draft=interval.Copy();draft.LastIntervalTriggerUtc=null;draft.Hour=19;draft.Title="Renamed";
+    editing.AddOrUpdate(draft,requireExisting:true);
+    Assert(editing.Items.Single(x=>x.Id=="interval").LastIntervalTriggerUtc==oldAnchor,"Interval title edit preserves timer anchor");
+    draft.IntervalMinutes=30;editing.AddOrUpdate(draft,requireExisting:true);
+    Assert(editing.Items.Single(x=>x.Id=="interval").LastIntervalTriggerUtc==null,"Interval duration change starts new timing anchor");
+    editing.Delete(draft.Id);bool rejected=false;try{editing.AddOrUpdate(draft,requireExisting:true);}catch(InvalidOperationException){rejected=true;}
+    Assert(rejected&&editing.Items.All(x=>x.Id!=draft.Id),"Deleted reminder cannot be resurrected by stale edit");
+    var reloaded=new ReminderService(editPath);reloaded.Load();
+    Assert(reloaded.Items.Count==1&&reloaded.Items[0].Minute==10&&reloaded.Items[0].LastTriggeredKey=="","Reminder edit state durable after reload");
+}
+finally { if(File.Exists(editPath))File.Delete(editPath); }
+
 // 7. ReminderService end-to-end verification (Round 3 audit fixes)
 string tmpRem = Path.Combine(Path.GetTempPath(), $"syspulse-rem-{Guid.NewGuid():N}.json");
 try

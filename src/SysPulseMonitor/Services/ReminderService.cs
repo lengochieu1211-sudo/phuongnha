@@ -126,13 +126,29 @@ public sealed class ReminderService
         // can disclose the write failure rather than claim durable reminders.
         try { CommitLocked(_items); } catch { }
     }
-    public void AddOrUpdate(ReminderItem item)
+    public void AddOrUpdate(ReminderItem item,bool requireExisting=false)
     {
         lock(_lock)
         {
             var next=_items.Select(r=>r.Copy()).ToList();
             int idx=next.FindIndex(r=>r.Id==item.Id);
-            if(idx>=0)next[idx]=item.Copy();else next.Add(item.Copy());
+            if(idx>=0)
+            {
+                var prior=next[idx];
+                var updated=item.Copy();
+                // Preserve the latest runtime state within the same lock. Metadata edits
+                // must not re-arm an already fired occurrence or cancel a snooze.
+                bool same=prior.HasSameSchedule(updated);
+                updated.LastTriggeredKey=same?prior.LastTriggeredKey:"";
+                updated.LastIntervalTriggerUtc=same?prior.LastIntervalTriggerUtc:null;
+                updated.SnoozeUntilLocal=same?prior.SnoozeUntilLocal:null;
+                next[idx]=updated;
+            }
+            else
+            {
+                if(requireExisting)throw new InvalidOperationException("Reminder no longer exists.");
+                next.Add(item.Copy());
+            }
             CommitLocked(next);
         }
     }

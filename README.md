@@ -122,3 +122,8 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Thanh tiêu đề giữ một dòng; ngày âm compact vẫn có đầy đủ trong tooltip.
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
+
+### 1.4.30 TEST — bảo toàn bản nháp và lịch đã báo
+- Đổi ngôn ngữ giữ bản nháp và trạng thái chỉnh sửa.
+- Sửa nội dung giữ lần nhắc đã báo, chu kỳ và hoãn; đổi lịch thực sự mới đặt lại trạng thái.
+- Tiêu đề thanh chính canh giữa theo chiều dọc, nút ngày thu đúng nội dung; tiêu đề tạo/sửa nhắc ngắn gọn.

@@ -528,8 +528,7 @@ internal sealed class MainForm : Form
                     TextFormatFlags.SingleLine).Width;
                 // WinForms button text has internal drawing margins in addition to
                 // Padding. Reserve them explicitly so long lunar names never wrap.
-                int width = Math.Max(Scale(minWidths[i]), Math.Max(button.GetPreferredSize(Size.Empty).Width,
-                    textWidth + button.Padding.Horizontal + Scale(26)));
+                int width = Math.Max(Scale(minWidths[i]),textWidth + button.Padding.Horizontal + Scale(26));
                 button.AutoSize = false;
                 button.AutoEllipsis = true;
                 var margin = new Padding(Scale(8), 0, 0, 0);
@@ -803,7 +802,7 @@ internal sealed class MainForm : Form
         };
 
         _headerTitleFonts=new[]{13f,12f,11f,10f}.Select(size=>new Font("Segoe UI",size,FontStyle.Bold)).ToArray();
-        _lblHeaderTitle = new Label
+        _lblHeaderTitle = new CenteredHeaderTitle
         {
             Dock = DockStyle.Fill,
             AutoSize = false,
@@ -1787,5 +1786,17 @@ internal sealed class MainForm : Form
         };
         ThemePalette.StyleNeutralButton(btn);
         return btn;
+    }
+}
+
+internal sealed class CenteredHeaderTitle : Label
+{
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var bounds=Rectangle.FromLTRB(ClientRectangle.Left+Padding.Left,ClientRectangle.Top+Padding.Top,
+            ClientRectangle.Right-Padding.Right,ClientRectangle.Bottom-Padding.Bottom);
+        if(bounds.Width<=0||bounds.Height<=0)return;
+        TextRenderer.DrawText(e.Graphics,Text,Font,bounds,ForeColor,
+            TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.EndEllipsis);
     }
 }

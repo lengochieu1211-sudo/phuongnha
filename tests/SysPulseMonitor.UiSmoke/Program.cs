@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.29 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.30 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -275,6 +275,29 @@ internal static class Program
         warning.Value=originalWarning;critical.Value=originalCritical;
         Console.WriteLine("Compact title, early reminder visibility/geometry, paired thresholds and one save/notify PASS in four themes VI/EN");
         settings.Language="vi";form.RefreshLanguage();
+        // New reminder draft survives changing language; edit-mode stays visibly edit.
+        switchTab.Invoke(form,new object[]{8});Application.DoEvents();
+        var lunarDraft=pages[8];
+        T Field<T>(string name) where T:Control => (T)typeof(LunarReminderPanel).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(lunarDraft)!;
+        var draftType=Field<ComboBox>("_cmbType");draftType.SelectedIndex=(int)ReminderScheduleType.SolarOnce;
+        Field<TextBox>("_txtTitle").Text="Bản nháp kiểm thử";
+        Field<TextBox>("_txtNote").Text="Ghi chú";
+        Field<NumericUpDown>("_numDay").Value=19;Field<NumericUpDown>("_numMonth").Value=8;Field<NumericUpDown>("_numYear").Value=2028;
+        Field<NumericUpDown>("_numHour").Value=17;
+        settings.Language="en";form.RefreshLanguage();Application.DoEvents();
+        if(draftType.SelectedIndex!=(int)ReminderScheduleType.SolarOnce||Field<NumericUpDown>("_numDay").Value!=19||
+            Field<NumericUpDown>("_numMonth").Value!=8||Field<NumericUpDown>("_numYear").Value!=2028||Field<NumericUpDown>("_numHour").Value!=17||
+            Field<TextBox>("_txtTitle").Text!="Bản nháp kiểm thử"||Field<TextBox>("_txtNote").Text!="Ghi chú")
+            throw new Exception("Reminder draft lost on language switch");
+        reminders.AddOrUpdate(new ReminderItem{Id="ui-edit-fixture",Title="Edit fixture",ScheduleType=ReminderScheduleType.SolarOnce,Day=21,Month=9,Year=2028});
+        typeof(LunarReminderPanel).GetMethod("LoadReminderForEdit",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(lunarDraft,new object[]{"ui-edit-fixture"});
+        settings.Language="vi";form.RefreshLanguage();Application.DoEvents();
+        if(Field<Button>("_btnAdd").Text!="Lưu thay đổi"||Field<Label>("_lblFormHeader").Text!="Sửa nhắc nhở"||Field<NumericUpDown>("_numDay").Value!=21)
+            throw new Exception("Reminder edit state lost on language switch");
+        Field<TextBox>("_txtNote").Text="Edited fixture";Field<Button>("_btnAdd").PerformClick();Application.DoEvents();
+        if(reminders.Items.Single(x=>x.Id=="ui-edit-fixture").Note!="Edited fixture")throw new Exception("Reminder edit was not persisted");
+        reminders.Delete("ui-edit-fixture");
+        Console.WriteLine("Native reminder draft and edit mode retained across language, edit persisted: PASS");
         foreach(var lang in new[]{"en","vi"})
         {
             settings.Language=lang;
@@ -598,6 +621,22 @@ internal static class Program
         if(width>title.ClientSize.Width-title.Padding.Horizontal+1)
             throw new Exception("Header title no longer fits one line: "+title.Text+" "+width+"/"+title.ClientSize.Width);
         if(string.IsNullOrWhiteSpace(title.AccessibleName))throw new Exception("Header full title accessibility missing");
+        // Actual rendered ink should be centered vertically near the action row.
+        using var bmp=new Bitmap(title.Width,title.Height);
+        title.DrawToBitmap(bmp,new Rectangle(Point.Empty,title.Size));
+        int top=bmp.Height,bottom=-1;
+        for(int y=0;y<bmp.Height;y++)
+            for(int x=0;x<bmp.Width;x++)
+            {
+                var c=bmp.GetPixel(x,y);
+                int d=Math.Abs(c.R-title.ForeColor.R)+Math.Abs(c.G-title.ForeColor.G)+Math.Abs(c.B-title.ForeColor.B);
+                if(d<75){top=Math.Min(top,y);bottom=Math.Max(bottom,y);}
+            }
+        if(bottom<0)throw new Exception("Header title ink not rendered");
+        int titleInkY=title.PointToScreen(new Point(0,(top+bottom)/2)).Y;
+        int buttonsY=buttons[0].PointToScreen(new Point(0,buttons[0].Height/2)).Y;
+        if(Math.Abs(titleInkY-buttonsY)>6)throw new Exception("Header title ink not aligned: "+title.Text+" "+titleInkY+"/"+buttonsY);
+
     }
 
     private static void CheckAncestorBounds(Control control,Control root)

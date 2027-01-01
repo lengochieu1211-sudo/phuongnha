@@ -13,6 +13,7 @@ internal sealed class LunarReminderPanel : Panel
     private DateTime _viewMonth;
     private DateTime _selectedDate;
     private string? _editingReminderId;
+    private bool _relocalizingSchedule;
 
     // Calendar UI
     private Label _lblMonthYear = null!;
@@ -241,7 +242,7 @@ internal sealed class LunarReminderPanel : Panel
         _cmbType.SelectedIndexChanged += (_, _) =>
         {
             UpdateInputVisibility();
-            if (_editingReminderId == null)
+            if (!_relocalizingSchedule && _editingReminderId == null)
                 SyncEditorToSelectedDate();
         };
         AddFormRow(formTbl, _lblTypeCap, _cmbType);
@@ -361,7 +362,7 @@ internal sealed class LunarReminderPanel : Panel
         bool vi = _settings.IsVietnamese;
         _calendarGrid.IsVietnamese = vi;
         _btnToday.Text = vi ? "Hôm nay" : "Today";
-        _lblFormHeader.Text = vi ? "Tạo nhắc nhở mới (Dương lịch / Âm lịch / Định kỳ)" : "Create Reminder (Solar / Lunar / Interval)";
+        _lblFormHeader.Text = _editingReminderId==null?(vi?"Tạo nhắc nhở":"Create reminder"):(vi?"Sửa nhắc nhở":"Edit reminder");
         _lblTitleCap.Text = vi ? "Tiêu đề:" : "Title:";
         _lblTypeCap.Text = vi ? "Loại lịch:" : "Schedule:";
         _lblDateCap.Text = vi ? "Ngày / Chu kỳ:" : "Date / Cycle:";
@@ -371,7 +372,11 @@ internal sealed class LunarReminderPanel : Panel
         _lblNoteCap.Text = vi ? "Ghi chú:" : "Note:";
         _lblIntervalSuffix.Text = vi ? "phút / lần" : "min interval";
 
-        int prevSel = Math.Max(0, _cmbType.SelectedIndex);
+        int prevSel = _cmbType.SelectedIndex;
+        _relocalizingSchedule=true;
+        try
+        {
+        _cmbType.BeginUpdate();
         _cmbType.Items.Clear();
         _cmbType.Items.AddRange(vi
             ? new object[]
@@ -397,8 +402,11 @@ internal sealed class LunarReminderPanel : Panel
                 "Repeat Every N Minutes (Eye Break / Drink)"
             });
         _cmbType.SelectedIndex = Math.Clamp(prevSel, 0, _cmbType.Items.Count - 1);
+        }
+        finally{_cmbType.EndUpdate();_relocalizingSchedule=false;}
+        if(prevSel<0 && _editingReminderId==null)SyncEditorToSelectedDate();
 
-        _btnAdd.Text = vi ? "Thêm nhắc nhở" : "Add Reminder";
+        _btnAdd.Text = _editingReminderId==null?(vi?"Thêm nhắc nhở":"Add Reminder"):(vi?"Lưu thay đổi":"Save Changes");
         _btnPresetLunar.Text = vi ? "+ Mùng 1 / Rằm" : "+ Lunar 1st/15th";
         _btnPresetEye.Text = vi ? "+ Nghỉ mắt 45p" : "+ Eye Break 45m";
         _btnTestToast.Text = vi ? "Thử thông báo" : "Test Alert";
@@ -469,6 +477,7 @@ internal sealed class LunarReminderPanel : Panel
         _numInterval.Value = Math.Clamp(item.IntervalMinutes, 1, 1440);
         _numDaysBefore.Value = Math.Clamp(item.RemindDaysBefore, 0, 7);
         _btnAdd.Text = _settings.IsVietnamese ? "Lưu thay đổi" : "Save Changes";
+        _lblFormHeader.Text=_settings.IsVietnamese?"Sửa nhắc nhở":"Edit reminder";
         UpdateInputVisibility();
     }
 
@@ -513,9 +522,10 @@ internal sealed class LunarReminderPanel : Panel
             RemindDaysBefore = _numDaysBefore.Enabled ? (int)_numDaysBefore.Value : 0,
             Enabled = existing?.Enabled ?? true
         };
-        if(!TryReminderChange(()=>_reminderService.AddOrUpdate(item)))return;
+        if(!TryReminderChange(()=>_reminderService.AddOrUpdate(item,requireExisting:_editingReminderId!=null)))return;
         _editingReminderId = null;
         _btnAdd.Text = vi ? "Thêm nhắc nhở" : "Add Reminder";
+        _lblFormHeader.Text=vi?"Tạo nhắc nhở":"Create reminder";
         _txtTitle.Clear();
         _txtNote.Clear();
         RefreshCalendarAndList();
@@ -591,7 +601,7 @@ internal sealed class LunarReminderPanel : Panel
         var item = _reminderService.Items.FirstOrDefault(r => r.Id == id);
         if (item == null) return;
         item.Enabled = !item.Enabled;
-        if(TryReminderChange(()=>_reminderService.AddOrUpdate(item)))RefreshCalendarAndList();
+        if(TryReminderChange(()=>_reminderService.AddOrUpdate(item,requireExisting:true)))RefreshCalendarAndList();
     }
 
     private void DeleteSelectedReminder()
@@ -603,6 +613,7 @@ internal sealed class LunarReminderPanel : Panel
         {
             _editingReminderId = null;
             _btnAdd.Text = _settings.IsVietnamese ? "Thêm nhắc nhở" : "Add Reminder";
+            _lblFormHeader.Text=_settings.IsVietnamese?"Tạo nhắc nhở":"Create reminder";
             _txtTitle.Clear();
             _txtNote.Clear();
         }

@@ -40,6 +40,19 @@ public class ReminderItem
     public DateTime? LastIntervalTriggerUtc { get; set; }
     public DateTime? SnoozeUntilLocal { get; set; }
 
+    // Compare only effective schedule fields, not hidden editor values or note/title.
+    public bool HasSameSchedule(ReminderItem other)
+    {
+        if(ScheduleType!=other.ScheduleType)return false;
+        if(ScheduleType==ReminderScheduleType.IntervalMinutes)return IntervalMinutes==other.IntervalMinutes;
+        if(Hour!=other.Hour||Minute!=other.Minute)return false;
+        if(ScheduleType==ReminderScheduleType.SolarDaily)return true;
+        if(Day!=other.Day||RemindDaysBefore!=other.RemindDaysBefore)return false;
+        if(ScheduleType is ReminderScheduleType.SolarMonthly or ReminderScheduleType.LunarMonthly)return true;
+        if(Month!=other.Month)return false;
+        return ScheduleType is ReminderScheduleType.SolarYearly or ReminderScheduleType.LunarYearly||Year==other.Year;
+    }
+
     public ReminderItem Copy() => (ReminderItem)MemberwiseClone();
 
     public string FormatSchedule(bool vi)
