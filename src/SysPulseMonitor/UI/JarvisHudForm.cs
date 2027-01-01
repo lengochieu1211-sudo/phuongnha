@@ -40,6 +40,7 @@ internal sealed class JarvisHudForm : Form
     private Button _btnClose = null!;
     private FlowLayoutPanel _chatFlow = null!;
     private FlowLayoutPanel _chipsFlow = null!;
+    private bool _resizingChips;
     private ChatInputBox _txtInput = null!;
     private Button _btnMic = null!;
     private Button _btnSend = null!;
@@ -284,8 +285,9 @@ internal sealed class JarvisHudForm : Form
 
         _chipsFlow = new FlowLayoutPanel
         {
+            Name="PulseQuickActions",
             Dock = DockStyle.Top,
-            Height = 60,
+            Height = 64,
             WrapContents = true,
             AutoScroll = false,
             BackColor = Color.Transparent
@@ -359,6 +361,7 @@ internal sealed class JarvisHudForm : Form
         _bottomArea.Controls.Add(inputRow);
         _bottomArea.Controls.Add(_lblMicStatus);
         _bottomArea.Controls.Add(_chipsFlow);
+        _chipsFlow.Layout+=(_,_)=>ResizeQuickChips();
 
         // 4. Scrollable Conversation Feed
         _chatFlow = new FlowLayoutPanel
@@ -545,6 +548,7 @@ internal sealed class JarvisHudForm : Form
 
     private void RebuildQuickChips()
     {
+        _chipsFlow.SuspendLayout();
         var old = _chipsFlow.Controls.Cast<Control>().ToList();
         _chipsFlow.Controls.Clear();
         foreach (var c in old) c.Dispose();
@@ -589,6 +593,18 @@ internal sealed class JarvisHudForm : Form
             b.Click += (_, _) => SubmitUserQuery(qCopy);
             _chipsFlow.Controls.Add(b);
         }
+        _chipsFlow.ResumeLayout(true);
+        ActionRowLayout.Apply(_chipsFlow,26);
+        ResizeQuickChips();
+    }
+    private void ResizeQuickChips()
+    {
+        if(_resizingChips||_chipsFlow==null||_chipsFlow.IsDisposed||_lblMicStatus==null||_btnSend==null||_chipsFlow.ClientSize.Width<20)return;
+        int needed=ActionRowLayout.RequiredHeight(_chipsFlow,_chipsFlow.ClientSize.Width);
+        int total=needed+_lblMicStatus.Height+_btnSend.Height+_bottomArea.Padding.Vertical;
+        if(_chipsFlow.Height==needed&&_bottomArea.Height==total)return;
+        _resizingChips=true;
+        try{_chipsFlow.Height=needed;_bottomArea.Height=total;}finally{_resizingChips=false;}
     }
 
     public void UpdateTelemetry(HardwareSnapshot snap)

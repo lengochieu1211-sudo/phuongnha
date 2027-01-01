@@ -765,6 +765,7 @@ internal static class Program
                             if(label.Width < 20 || label.Height < 10 || label.Right > label.Parent!.ClientSize.Width + 2)
                                 throw new Exception($"Clipped Pulse label {label.Text}: {label.Bounds}");
                     }
+                    CheckActionRow(chips,5,5);
                     if(chips.Controls.Cast<Control>().Any(c=>c.Right>chips.ClientSize.Width || c.Bottom>chips.ClientSize.Height))
                         throw new Exception($"Pulse quick action clipped at {mode} {width}");
                     if(chat.HorizontalScroll.Visible)
