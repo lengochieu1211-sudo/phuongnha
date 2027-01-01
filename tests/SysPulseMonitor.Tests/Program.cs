@@ -695,7 +695,7 @@ Assert(voiceSvcSrc.Contains("Speech_OneCore", StringComparison.Ordinal)
     && hudSrc.Contains("ToggleJarvisLanguage", StringComparison.Ordinal)
     && orbSrc.Contains("Ngôn ngữ Pulse", StringComparison.Ordinal)
     && setSrc.Contains("Ngôn ngữ Pulse", StringComparison.Ordinal)
-    && setSrc.Contains("Nghe thử giọng Tiếng Việt", StringComparison.Ordinal),
+    && setSrc.Contains("Nghe thử giọng tiếng Việt", StringComparison.Ordinal),
     "Pulse integrates Windows OneCore vi-VN TTS and visible VI/EN controls across HUD, Orb menu, and Settings");
 
 // 69. Light/Dark/Liquid Glass button & HUD theme consistency guard (no stuck dark buttons in Light mode)
