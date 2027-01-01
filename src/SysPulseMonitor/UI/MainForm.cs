@@ -24,7 +24,7 @@ internal sealed class MainForm : Form
     private readonly Action _onElevateAdmin;
     private readonly Action _onExitRequested;
 
-    private HardwareSnapshot _lastSnapshot = new();
+    private HardwareSnapshot _lastSnapshot = new() { Timestamp = DateTime.MinValue };
     private int _activeTab;
     private int _shownTab = -1;
     private readonly HardwareSnapshot?[] _renderedSnapshots = new HardwareSnapshot?[10];
@@ -1549,7 +1549,9 @@ internal sealed class MainForm : Form
         var snap = _lastSnapshot;
         bool vi = _settings.IsVietnamese;
         bool stale = !SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow);
-        string status = stale
+        string status = snap.Timestamp == DateTime.MinValue
+            ? (vi ? "Đang chờ dữ liệu cảm biến…" : "Waiting for sensor data…")
+            : stale
             ? (vi ? $"Dữ liệu cũ · {snap.Timestamp:HH:mm:ss}" : $"Stale data · {snap.Timestamp:HH:mm:ss}")
             : (vi ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
                   : $"Sensors: {snap.AllSensors.Count}  |  Updated: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}");
@@ -1633,7 +1635,7 @@ internal sealed class MainForm : Form
             {
                 string FormatSensorVal(float? v)
                 {
-                    if (!v.HasValue) return "--";
+                    if (!TelemetryValues.Finite(v).HasValue) return "--";
                     if (s.Unit == "°C") return FormattingHelper.FormatTemp(v, f);
                     if (s.Unit == "B/s") return FormattingHelper.FormatNetSpeed(v.Value);
                     return $"{v.Value:0.##} {s.Unit}".Trim();
@@ -1664,9 +1666,20 @@ internal sealed class MainForm : Form
         {
             try
             {
+                // Capture one most recent sample after the save dialog, not the old hidden-window snapshot.
+                var sample = _monitor.LatestSnapshot;
+                if (sample.Timestamp == DateTime.MinValue)
+                {
+                    MessageBox.Show(this, _settings.IsVietnamese ? "Chưa có dữ liệu cảm biến để xuất báo cáo." : "No sensor sample is available for export.",
+                        "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                if (!SensorBridgeProtocol.IsFreshSample(sample.Timestamp, DateTime.UtcNow) &&
+                    MessageBox.Show(this, _settings.IsVietnamese ? "Dữ liệu cảm biến đã cũ. Xuất báo cáo từ lần đọc gần nhất?" : "Sensor data is stale. Export the last available sample?",
+                        "SysPulse Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 string content = asJson
-                    ? _monitor.GenerateJsonReport(_lastSnapshot)
-                    : _monitor.GenerateTextReport(_lastSnapshot, _settings);
+                    ? _monitor.GenerateJsonReport(sample)
+                    : _monitor.GenerateTextReport(sample, _settings);
                 File.WriteAllText(sfd.FileName, content);
                 MessageBox.Show(this,
                     _settings.IsVietnamese ? $"Đã lưu báo cáo tại:\n{sfd.FileName}" : $"Report saved to:\n{sfd.FileName}",

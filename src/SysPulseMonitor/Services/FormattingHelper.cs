@@ -1,3 +1,4 @@
+using System.Drawing;
 using SysPulseMonitor.Models;
 
 namespace SysPulseMonitor.Services;
@@ -9,7 +10,7 @@ public static class FormattingHelper
 
     public static string FormatTemp(float? tempC, bool useFahrenheit, string fallback = "--")
     {
-        if (!tempC.HasValue || float.IsNaN(tempC.Value) || float.IsInfinity(tempC.Value))
+        if (!TelemetryValues.Finite(tempC).HasValue)
             return fallback;
         float val = ToDisplayTemp(tempC.Value, useFahrenheit);
         string unit = useFahrenheit ? "°F" : "°C";
@@ -18,31 +19,32 @@ public static class FormattingHelper
 
     public static string FormatTempShort(float? tempC, bool useFahrenheit)
     {
-        if (!tempC.HasValue || float.IsNaN(tempC.Value)) return "--";
+        if (!TelemetryValues.Finite(tempC).HasValue) return "--";
         float val = ToDisplayTemp(tempC.Value, useFahrenheit);
         return $"{Math.Round(val):0}{(useFahrenheit ? "°F" : "°C")}";
     }
 
     public static string FormatPercent(float? pct, string fallback = "--")
     {
-        if (!pct.HasValue || float.IsNaN(pct.Value)) return fallback;
+        if (!TelemetryValues.Finite(pct).HasValue) return fallback;
         return $"{pct.Value:0.#}%";
     }
 
     public static string FormatPercent(double? pct, string fallback = "--")
     {
-        if (!pct.HasValue || double.IsNaN(pct.Value)) return fallback;
+        if (!TelemetryValues.Finite(pct).HasValue) return fallback;
         return $"{pct.Value:0.#}%";
     }
 
     public static string FormatClock(float? mhz)
     {
-        if (!mhz.HasValue || mhz.Value <= 0) return "--";
+        if (!TelemetryValues.Finite(mhz).HasValue || mhz.Value <= 0) return "--";
         return mhz.Value >= 1000f ? $"{mhz.Value / 1000f:0.00} GHz" : $"{mhz.Value:0} MHz";
     }
 
     public static string FormatNetSpeed(float bytesPerSec)
     {
+        if (!float.IsFinite(bytesPerSec) || bytesPerSec < 0) return "--";
         if (bytesPerSec < 1024f) return $"{bytesPerSec:0} B/s";
         if (bytesPerSec < 1024f * 1024f) return $"{bytesPerSec / 1024f:0.#} KB/s";
         if (bytesPerSec < 1024f * 1024f * 1024f) return $"{bytesPerSec / (1024f * 1024f):0.0} MB/s";
@@ -51,7 +53,7 @@ public static class FormattingHelper
 
     public static Color GetTemperatureColor(float? tempC, AppSettings settings, Color normalColor, bool lightTheme = false)
     {
-        if (!tempC.HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
+        if (!TelemetryValues.Finite(tempC).HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
         if (tempC.Value >= settings.TempCriticalC) return lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113);
         if (tempC.Value >= settings.TempWarningC) return lightTheme ? Color.FromArgb(217, 119, 6) : Color.FromArgb(251, 191, 36);
         return normalColor;
@@ -59,7 +61,7 @@ public static class FormattingHelper
 
     public static Color GetDiskTemperatureColor(float? tempC, AppSettings settings, Color normalColor, bool lightTheme = false)
     {
-        if (!tempC.HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
+        if (!TelemetryValues.Finite(tempC).HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
         float crit = settings.DiskTempAlertC;
         float warn = Math.Max(42f, crit - 8f);
         if (tempC.Value >= crit) return lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113);
@@ -69,7 +71,7 @@ public static class FormattingHelper
 
     public static Color GetWearLevelColor(double? wearPercent, bool lightTheme = false)
     {
-        if (!wearPercent.HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
+        if (!TelemetryValues.Finite(wearPercent).HasValue) return lightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(148, 163, 184);
         if (wearPercent.Value >= 40.0) return lightTheme ? Color.FromArgb(220, 38, 38) : Color.FromArgb(248, 113, 113);
         if (wearPercent.Value >= 20.0) return lightTheme ? Color.FromArgb(217, 119, 6) : Color.FromArgb(251, 191, 36);
         return lightTheme ? Color.FromArgb(5, 150, 105) : Color.FromArgb(52, 211, 153);
@@ -77,7 +79,7 @@ public static class FormattingHelper
 
     public static string GetWearAssessment(double? wearPercent, bool vi)
     {
-        if (!wearPercent.HasValue) return vi ? "Không xác định" : "Unknown";
+        if (!TelemetryValues.Finite(wearPercent).HasValue) return vi ? "Không xác định" : "Unknown";
         if (wearPercent.Value < 10.0) return vi ? "Rất tốt (Gần như mới)" : "Excellent (Like New)";
         if (wearPercent.Value < 20.0) return vi ? "Tốt (Hao mòn nhẹ)" : "Good (Light Wear)";
         if (wearPercent.Value < 35.0) return vi ? "Trung bình (Đã chai vừa)" : "Fair (Moderate Wear)";

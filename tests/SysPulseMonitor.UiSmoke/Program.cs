@@ -53,7 +53,12 @@ internal static class Program
             HardwareType = "Cpu", SensorType = "Temperature", Unit = "°C", Value = 58, Min = 45, Max = 64 });
         form.UpdateSnapshot(snap);
         var statusInfo=(Label)typeof(MainForm).GetField("_lblStatusInfo",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        form.UpdateSnapshot(new HardwareSnapshot { Timestamp=DateTime.MinValue });
+        form.RefreshTelemetryAge();
+        if(!statusInfo.Text.Contains("Đang chờ dữ liệu"))throw new Exception("No initial sample must not look freshly updated");
+        using(var waiting=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(waiting,new Rectangle(Point.Empty,form.Size));waiting.Save(Path.Combine("ui-evidence","telemetry-waiting.png"));}
         snap.Timestamp=DateTime.Now.AddMinutes(-2);
+        form.UpdateSnapshot(snap);
         form.RefreshTelemetryAge();
         if(!statusInfo.Text.Contains("Dữ liệu cũ"))throw new Exception("Stale sensor footer not shown");
         snap.Timestamp=DateTime.Now;

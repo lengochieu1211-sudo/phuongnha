@@ -123,6 +123,13 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
 
+### 1.4.32 TEST — thống nhất mẫu cảm biến và xuất báo cáo
+
+- Mỗi giá trị cảm biến chỉ đọc một lần trong kỳ cập nhật; bỏ NaN/Infinity trước khi dùng cho tổng quan và danh sách.
+- CSV giữ ô trống cho RAM chưa đo được và số không hữu hạn; số 0 đo được vẫn là 0. JSON báo cáo dùng null hợp chuẩn, không lỗi xuất do NaN/Infinity.
+- Chưa đọc cảm biến: footer báo đang chờ dữ liệu; xuất báo cáo chờ lần đo đầu tiên. Mẫu cũ cần xác nhận trước khi xuất, TXT ghi riêng giờ tạo và giờ lấy mẫu.
+- TEST: không thay đổi PROD, không can thiệp driver/phần cứng hoặc giả lập RPM trên máy thật.
+
 ### 1.4.30 TEST — bảo toàn bản nháp và lịch đã báo
 - Đổi ngôn ngữ giữ bản nháp và trạng thái chỉnh sửa.
 - Sửa nội dung giữ lần nhắc đã báo, chu kỳ và hoãn; đổi lịch thực sự mới đặt lại trạng thái.

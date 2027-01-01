@@ -71,13 +71,13 @@ public sealed class CsvLoggerService : IDisposable
                     F(snap.Cpu.PackagePowerW),
                     F(gpu?.CoreTempC),
                     F(gpu?.CoreLoadPercent),
-                    snap.Memory.LoadPercent.ToString("0.#", ic),
-                    snap.Memory.UsedGb.ToString("0.00", ic),
+                    snap.Memory.TotalGb > 0 ? F(snap.Memory.LoadPercent) : "",
+                    snap.Memory.TotalGb > 0 ? D(snap.Memory.UsedGb) : "",
                     F(snap.HottestDriveTempC),
                     F(snap.Battery.ChargePercent),
                     D(snap.Battery.WearLevelPercent),
-                    (snap.Network.DownloadBytesPerSec / 1024f).ToString("0.#", ic),
-                    (snap.Network.UploadBytesPerSec / 1024f).ToString("0.#", ic));
+                    F(snap.Network.DownloadBytesPerSec / 1024f),
+                    F(snap.Network.UploadBytesPerSec / 1024f));
 
                 _writer.WriteLine(line);
             }

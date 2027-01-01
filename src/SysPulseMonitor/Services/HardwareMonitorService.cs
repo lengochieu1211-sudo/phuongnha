@@ -1,7 +1,6 @@
 using System.Management;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using LibreHardwareMonitor.Hardware;
 using SysPulseMonitor.Models;
@@ -66,7 +65,7 @@ public sealed class HardwareMonitorService : IDisposable
     private readonly Queue<float> _diskTempHistory = new(HistoryCapacity);
 
     private bool _localSuspended;
-    public HardwareSnapshot LatestSnapshot { get; private set; } = new();
+    public HardwareSnapshot LatestSnapshot { get; private set; } = new() { Timestamp = DateTime.MinValue };
 
     public HardwareMonitorService()
     {
@@ -502,7 +501,8 @@ public sealed class HardwareMonitorService : IDisposable
         ref float maxNicRate)
     {
         var ownedSensors = EnumerateSensors(hw).ToList();
-        var allSensors = ownedSensors.Select(x => x.Sensor).ToList();
+        // Read each sensor value once; all summary and detail consumers use the same finite observation.
+        var allSensors = new List<(ISensor Sensor, float Value)>(ownedSensors.Count);
 
         foreach (var owned in ownedSensors)
         {
@@ -514,9 +514,12 @@ public sealed class HardwareMonitorService : IDisposable
             try { val = s.Value; } catch { }
             try { min = s.Min; } catch { }
             try { max = s.Max; } catch { }
-            if (val.HasValue && !float.IsFinite(val.Value)) val = null;
+            val = TelemetryValues.Finite(val);
+            min = TelemetryValues.Finite(min);
+            max = TelemetryValues.Finite(max);
+            if (val is float measured) allSensors.Add((s, measured));
 
-            if (val.HasValue && !float.IsNaN(val.Value) && !float.IsInfinity(val.Value))
+            if (val.HasValue)
             {
                 if (_minMax.TryGetValue(id, out var mm))
                 {
@@ -560,11 +563,9 @@ public sealed class HardwareMonitorService : IDisposable
                 if (string.IsNullOrWhiteSpace(snap.Cpu.Name) || snap.Cpu.Name == "Unknown CPU")
                     snap.Cpu.Name = hw.Name;
 
-                foreach (var s in allSensors)
+                foreach (var (s, v) in allSensors)
                 {
-                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value) || float.IsInfinity(s.Value.Value)) continue;
                     string name = s.Name;
-                    float v = s.Value.Value;
 
                     if (s.SensorType == SensorType.Temperature)
                     {
@@ -640,10 +641,9 @@ public sealed class HardwareMonitorService : IDisposable
                         _ => ""
                     }
                 };
-                foreach (var s in allSensors)
+                foreach (var (s, v) in allSensors)
                 {
-                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
-                    float v = s.Value.Value;
+
                     string n = s.Name;
 
                     switch (s.SensorType)
@@ -688,10 +688,9 @@ public sealed class HardwareMonitorService : IDisposable
                     Name = hw.Name,
                     MediaType = InferMediaType(hw.Name, "")
                 };
-                foreach (var s in allSensors)
+                foreach (var (s, v) in allSensors)
                 {
-                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
-                    float v = s.Value.Value;
+
                     string n = s.Name;
 
                     switch (s.SensorType)
@@ -733,10 +732,9 @@ public sealed class HardwareMonitorService : IDisposable
             case HardwareType.Battery:
                 lhmBattery.Present = true;
                 if (string.IsNullOrWhiteSpace(lhmBattery.Name)) lhmBattery.Name = hw.Name;
-                foreach (var s in allSensors)
+                foreach (var (s, v) in allSensors)
                 {
-                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
-                    float v = s.Value.Value;
+
                     string n = s.Name;
 
                     if (s.SensorType == SensorType.Level)
@@ -777,10 +775,9 @@ public sealed class HardwareMonitorService : IDisposable
 
             case HardwareType.Network:
                 float nicDown = 0, nicUp = 0;
-                foreach (var s in allSensors)
+                foreach (var (s, v) in allSensors)
                 {
-                    if (!s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
-                    float v = s.Value.Value;
+
                     if (s.SensorType == SensorType.Throughput)
                     {
                         if (s.Name.Contains("Download", StringComparison.OrdinalIgnoreCase)) nicDown += v;
@@ -1511,7 +1508,9 @@ public sealed class HardwareMonitorService : IDisposable
         var sb = new StringBuilder();
         sb.AppendLine("============================================================");
         sb.AppendLine("  SysPulse Monitor - Hardware & Sensor Report");
-        sb.AppendLine($"  Generated: {snap.Timestamp:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"  Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"  Sample:    {(snap.Timestamp == DateTime.MinValue ? "Not yet available" : snap.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"))}");
+        if (!SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow)) sb.AppendLine("  Note: sensor data may be stale; this is not a current reading.");
         sb.AppendLine($"  Machine:   {snap.Motherboard.ComputerName} | UI Admin: {snap.IsAdministrator} | Sensor worker active: {snap.SensorWorkerActive}");
         sb.AppendLine("============================================================");
         sb.AppendLine();
@@ -1521,7 +1520,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine($"  Temp / Load:  {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, settings.UseFahrenheit)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
         sb.AppendLine($"  Fan telemetry: {snap.DescribeFanTelemetry(false)}");
         sb.AppendLine($"  CPU Temp Source: {snap.Cpu.TemperatureSource} | PawnIO installed: {snap.Cpu.PawnIoInstalled?.ToString() ?? "Unknown"} | ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, settings.UseFahrenheit)}");
-        sb.AppendLine($"  Clock / Power:{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--")}");
+        sb.AppendLine($"  Clock / Power:{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(TelemetryValues.Finite(snap.Cpu.PackagePowerW).HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--")}");
         sb.AppendLine();
         sb.AppendLine("[MOTHERBOARD & OS]");
         sb.AppendLine($"  Board:        {snap.Motherboard.Manufacturer} {snap.Motherboard.Product} ({snap.Motherboard.Version})");
@@ -1559,16 +1558,16 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine("[ALL SENSORS]");
         foreach (var s in snap.AllSensors)
         {
-            string valStr = s.Value.HasValue ? $"{s.Value:0.##} {s.Unit}" : "--";
-            string minStr = s.Min.HasValue ? $"{s.Min:0.##}" : "--";
-            string maxStr = s.Max.HasValue ? $"{s.Max:0.##}" : "--";
+            string valStr = TelemetryValues.Finite(s.Value).HasValue ? $"{s.Value:0.##} {s.Unit}" : "--";
+            string minStr = TelemetryValues.Finite(s.Min).HasValue ? $"{s.Min:0.##}" : "--";
+            string maxStr = TelemetryValues.Finite(s.Max).HasValue ? $"{s.Max:0.##}" : "--";
             sb.AppendLine($"  [{s.HardwareName}] {s.SensorType,-12} {s.Name,-32} Cur: {valStr,-14} Min: {minStr,-10} Max: {maxStr}");
         }
         return sb.ToString();
     }
 
     public string GenerateJsonReport(HardwareSnapshot snap) =>
-        JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true });
+        TelemetryValues.SerializeReport(snap);
 
     private static bool TryExtractCoreIndex(string sensorName, out int index)
     {

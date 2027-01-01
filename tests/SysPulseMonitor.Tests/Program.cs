@@ -91,7 +91,7 @@ try
         var testSnap = new HardwareSnapshot
         {
             Cpu = new CpuInfo { PackageTempC = 58.5f, TotalLoadPercent = 32.1f, CurrentClockMhz = 4200f, PackagePowerW = 28.4f },
-            Memory = new MemoryInfo { LoadPercent = 54.2f, UsedGb = 8.67 },
+            Memory = new MemoryInfo { TotalGb=16, LoadPercent = 54.2f, UsedGb = 8.67 },
             Drives = new List<StorageDriveInfo> { new() { Name = "NVMe", TempC = 43f } },
             Battery = new BatteryInfo { Present = true, ChargePercent = 82f, DesignCapacityMwh = 50000, FullChargeCapacityMwh = 44000 }
         };
@@ -1280,6 +1280,50 @@ try
     }
 }
 finally{Directory.Delete(shortRoot,true);}
+// Non-finite provider values are missing, not zero or an export failure.
+Assert(TelemetryValues.Finite(float.PositiveInfinity)==null && TelemetryValues.Finite(float.NaN)==null &&
+       TelemetryValues.Finite(float.NegativeInfinity)==null && TelemetryValues.Finite(0f)==0f,
+       "Finite telemetry preserves real zero and rejects invalid floats");
+Assert(TelemetryValues.Finite(double.PositiveInfinity)==null && TelemetryValues.Finite(double.NaN)==null &&
+       TelemetryValues.Finite(0d)==0d,"Finite telemetry preserves real zero and rejects invalid doubles");
+var badTelemetry = new HardwareSnapshot {
+    Cpu=new CpuInfo { PackageTempC=float.PositiveInfinity, TotalLoadPercent=0f },
+    Memory=new MemoryInfo { UsedGb=double.NaN, TotalGb=8d },
+    CpuTempHistory=new[]{58f,float.NaN,0f},
+    AllSensors=new(){new SensorEntry{Value=null,Min=float.NegativeInfinity,Max=float.PositiveInfinity}}
+};
+using (var reportJson=JsonDocument.Parse(TelemetryValues.SerializeReport(badTelemetry)))
+{
+    var r=reportJson.RootElement;
+    Assert(r.GetProperty("Cpu").GetProperty("PackageTempC").ValueKind==JsonValueKind.Null &&
+           r.GetProperty("Cpu").GetProperty("TotalLoadPercent").GetSingle()==0f &&
+           r.GetProperty("Memory").GetProperty("UsedGb").ValueKind==JsonValueKind.Null &&
+           r.GetProperty("CpuTempHistory")[1].ValueKind==JsonValueKind.Null &&
+           r.GetProperty("CpuTempHistory")[2].GetSingle()==0f &&
+           r.GetProperty("AllSensors")[0].GetProperty("Min").ValueKind==JsonValueKind.Null,
+           "Standards-compliant JSON report keeps keys and values while invalid observations are null");
+}
+Assert(FormattingHelper.FormatTempShort(float.PositiveInfinity,false)=="--" &&
+       FormattingHelper.FormatPercent(float.NegativeInfinity)=="--" &&
+       FormattingHelper.FormatPercent(double.PositiveInfinity)=="--" &&
+       FormattingHelper.FormatClock(float.NaN)=="--" &&
+       FormattingHelper.FormatNetSpeed(float.PositiveInfinity)=="--" &&
+       FormattingHelper.FormatPercent(0f)=="0%",
+       "Presentation hides invalid values without hiding measured zero");
+var invalidCsvPath=Path.Combine(Path.GetTempPath(),"syspulse-nonfinite-"+Guid.NewGuid()+".csv");
+try
+{
+    using(var log=new CsvLoggerService())
+    {
+        log.Start(invalidCsvPath);
+        log.Append(new HardwareSnapshot { Network=new NetworkInfo { DownloadBytesPerSec=float.PositiveInfinity, UploadBytesPerSec=0f }});
+        log.Stop();
+    }
+    var cells=File.ReadAllLines(invalidCsvPath)[1].Split(',');
+    Assert(cells.Length==14 && cells[7]=="" && cells[8]=="" && cells[12]=="" && cells[13]=="0",
+           "CSV blanks unavailable RAM and invalid network while retaining measured zero");
+}
+finally { File.Delete(invalidCsvPath); }
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
