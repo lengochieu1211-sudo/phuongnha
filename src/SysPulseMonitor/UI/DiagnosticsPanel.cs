@@ -27,6 +27,7 @@ internal sealed class DiagnosticsPanel : Panel
     private Label _thermalCpu = null!, _thermalGpu = null!, _thermalDrive = null!, _thermalGuidance = null!;
     private int _thermalWindowIndex;
     private DataGridView? _maintenanceGrid;
+    private TextBox? _maintenanceDetail;
     private string _maintenanceKey="";
     private DateTime _lastMaintenanceRefresh=DateTime.MinValue;
     private string _lastThermalText = "";
@@ -286,7 +287,7 @@ internal sealed class DiagnosticsPanel : Panel
     {
         var card=CreateCard(vi?"Đánh giá bảo trì phần cứng":"Hardware maintenance assessment");
         card.Name="maintenanceEvidenceCard";
-        _maintenanceGrid=new DataGridView {Dock=DockStyle.Top,Height=360,Name="MaintenanceEvidenceGrid"};
+        _maintenanceGrid=new DataGridView {Dock=DockStyle.Top,Height=218,Name="MaintenanceEvidenceGrid",SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false};
         ThemePalette.StyleDataGridView(_maintenanceGrid);
         _maintenanceGrid.AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells;
         _maintenanceGrid.DefaultCellStyle.WrapMode=DataGridViewTriState.True;
@@ -296,8 +297,21 @@ internal sealed class DiagnosticsPanel : Panel
         _maintenanceGrid.Columns.Add("Action",vi?"Khuyến nghị":"Recommendation");
         _maintenanceGrid.Columns[0].FillWeight=14;_maintenanceGrid.Columns[1].FillWeight=16;
         _maintenanceGrid.Columns[2].FillWeight=33;_maintenanceGrid.Columns[3].FillWeight=37;
-        card.Controls.Add(_maintenanceGrid);return card;
+        _maintenanceDetail=new TextBox{Name="MaintenanceEvidenceDetail",Dock=DockStyle.Top,Height=112,Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,
+            BackColor=ThemePalette.BgInput,ForeColor=ThemePalette.TextPrimary,AccessibleName=vi?"Chi tiết dữ liệu và hướng dẫn bảo trì":"Full maintenance evidence and guidance"};
+        _maintenanceGrid.SelectionChanged+=(_,_)=>ShowMaintenanceDetail();
+        card.Controls.Add(_maintenanceDetail);card.Controls.Add(_maintenanceGrid);return card;
     }
+    private void ShowMaintenanceDetail()
+    {
+        if(_maintenanceDetail==null||_maintenanceDetail.IsDisposed||_maintenanceGrid==null)return;
+        bool vi=_settings.IsVietnamese;
+        var row=_maintenanceGrid.CurrentRow?.Tag as MaintenanceFinding;
+        string text=row==null?(vi?"Chọn một dòng để xem đầy đủ dữ liệu và khuyến nghị.":"Select a row for full evidence and guidance."):
+            $"{row.Component} · {MaintenanceAdvisor.LevelLabel(row.Level,vi)}\r\n{(vi?"Dữ liệu đo được":"Evidence")}: {row.Evidence}\r\n{(vi?"Khuyến nghị":"Recommendation")}: {row.NextStep}";
+        if(_maintenanceDetail.Text!=text){_maintenanceDetail.Text=text;_maintenanceDetail.SelectionStart=0;_maintenanceDetail.ScrollToCaret();}
+    }
+
     private void UpdateMaintenance(HardwareSnapshot snap)
     {
         if(_maintenanceGrid==null||_maintenanceGrid.IsDisposed||!Visible)return;
@@ -309,6 +323,8 @@ internal sealed class DiagnosticsPanel : Panel
         string key=string.Join("\n",findings.Select(x=>$"{x.Key}|{x.Level}|{x.Evidence}|{x.NextStep}"));
         if(_maintenanceKey==key)return;
         _maintenanceKey=key;
+        string? selection=(_maintenanceGrid.CurrentRow?.Tag as MaintenanceFinding)?.Key;
+        int firstVisible=_maintenanceGrid.FirstDisplayedScrollingRowIndex;
         _maintenanceGrid.SuspendLayout();
         try
         {
@@ -316,10 +332,19 @@ internal sealed class DiagnosticsPanel : Panel
             foreach(var r in findings)
             {
                 int i=_maintenanceGrid.Rows.Add(r.Component,MaintenanceAdvisor.LevelLabel(r.Level,vi),r.Evidence,r.NextStep);
+                var line=_maintenanceGrid.Rows[i];line.Tag=r;
+                line.Cells[2].ToolTipText=r.Evidence;line.Cells[3].ToolTipText=r.NextStep;
                 _maintenanceGrid.Rows[i].Cells[1].Style.ForeColor=r.Level>=MaintenanceLevel.Warning?ThemePalette.AccentRose:r.Level==MaintenanceLevel.Unverified||r.Level==MaintenanceLevel.Monitor?ThemePalette.AccentAmber:ThemePalette.AccentEmerald;
+            }
+            if(_maintenanceGrid.Rows.Count>0)
+            {
+                var selected=_maintenanceGrid.Rows.Cast<DataGridViewRow>().FirstOrDefault(x=>(x.Tag as MaintenanceFinding)?.Key==selection)??_maintenanceGrid.Rows[0];
+                _maintenanceGrid.CurrentCell=selected.Cells[0];
+                if(firstVisible>=0&&firstVisible<_maintenanceGrid.Rows.Count)_maintenanceGrid.FirstDisplayedScrollingRowIndex=firstVisible;
             }
         }
         finally{_maintenanceGrid.ResumeLayout();}
+        ShowMaintenanceDetail();
     }
 
     private Panel BuildLaptopHardwareCard(bool vi)

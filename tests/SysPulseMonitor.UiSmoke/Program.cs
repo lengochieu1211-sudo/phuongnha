@@ -340,8 +340,11 @@ internal static class Program
                 var diag=(DiagnosticsPanel)pages[6];var maintenance=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="maintenanceEvidenceCard");
                 diag.ScrollControlIntoView(maintenance);Application.DoEvents();
                 var grid=Descendants(maintenance).OfType<DataGridView>().Single(x=>x.Name=="MaintenanceEvidenceGrid");
-                if(!grid.Rows.Cast<DataGridViewRow>().Any(r=>r.Cells[2].Value?.ToString()?.Contains("Fixture SMART SSD")==true&&r.Cells[3].Value?.ToString()?.Contains(lang=="vi"?"Sao lưu":"Back up")==true))
-                    throw new Exception("Maintenance SMART evidence/advice absent or not localized");
+                var smartRow=grid.Rows.Cast<DataGridViewRow>().SingleOrDefault(r=>r.Cells[2].Value?.ToString()?.Contains("Fixture SMART SSD")==true);
+                if(smartRow==null||smartRow.Cells[3].Value?.ToString()?.Contains(lang=="vi"?"Sao lưu":"Back up")!=true)throw new Exception("Maintenance SMART evidence/advice absent or not localized");
+                grid.CurrentCell=smartRow.Cells[0];Application.DoEvents();
+                var full=Descendants(maintenance).OfType<TextBox>().Single(x=>x.Name=="MaintenanceEvidenceDetail");
+                if(!full.Text.Contains(smartRow.Cells[3].Value!.ToString()!)||smartRow.Cells[3].ToolTipText!=smartRow.Cells[3].Value!.ToString())throw new Exception("Maintenance full recommendation inaccessible");
                 using var shot=new Bitmap(maintenance.Width,maintenance.Height);maintenance.DrawToBitmap(shot,new Rectangle(Point.Empty,maintenance.Size));
                 shot.Save(Path.Combine("ui-evidence",$"hardware-maintenance-{skin}-{lang}.png"));
             }
