@@ -43,7 +43,7 @@ internal sealed class MainForm : Form
     private Font[] _headerTitleFonts=Array.Empty<Font>();
     private readonly ToolTip _headerTip=new();
     private string _headerLunarFullText="",_headerLunarCompactText="";
-    private bool _layingOutHeader;
+    private bool _layingOutHeader,_fittingHeaderTitle;
     private Button _btnHeaderJarvis = null!;
     private Button _btnHeaderLunarPill = null!;
     private Button _btnThemeSwitch = null!;
@@ -543,12 +543,31 @@ internal sealed class MainForm : Form
 
     private void FitHeaderTitle()
     {
-        if(_lblHeaderTitle==null||_headerTitleFonts.Length==0||_lblHeaderTitle.Width<=0)return;
-        int width=Math.Max(1,_lblHeaderTitle.ClientSize.Width-_lblHeaderTitle.Padding.Horizontal);
-        var font=_headerTitleFonts.FirstOrDefault(f=>TextRenderer.MeasureText(_lblHeaderTitle.Text,f,Size.Empty,
-            TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width<=width)??_headerTitleFonts[^1];
-        if(!ReferenceEquals(_lblHeaderTitle.Font,font))_lblHeaderTitle.Font=font;
-        _headerTip.SetToolTip(_lblHeaderTitle,_lblHeaderTitle.Text);
+        if(_fittingHeaderTitle||_lblHeaderTitle==null||_headerTitleFonts.Length==0||_lblHeaderTitle.Width<=0)return;
+        _fittingHeaderTitle=true;
+        try
+        {
+            int width=Math.Max(1,_lblHeaderTitle.ClientSize.Width-_lblHeaderTitle.Padding.Horizontal);
+            string full=GetTabTitles(_settings.IsVietnamese)[_activeTab];
+            // Preserve the full navigation name; compact header labels are intentionally
+            // shorter than tiny/unreadable fonts on unusually narrow screens.
+            string shortTitle=(_settings.IsVietnamese
+                ?new[]{"Tổng quan","CPU","Main & RAM","GPU / Ổ cứng","Pin","Cảm biến","Kiểm tra","Phần mềm","Âm lịch","Cài đặt"}
+                :new[]{"Overview","CPU","Board & RAM","GPU / Disk","Battery","Sensors","Diagnostics","Apps","Calendar","Settings"})[_activeTab];
+            Font? Fits(string text)=>_headerTitleFonts.FirstOrDefault(f=>TextRenderer.MeasureText(text,f,Size.Empty,
+                TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width<=width);
+            var font=Fits(full);
+            var shown=full;
+            if(font is null){shown=shortTitle;font=Fits(shown)??_headerTitleFonts[^1];}
+            if(_lblHeaderTitle.Text!=shown)_lblHeaderTitle.Text=shown;
+            if(!ReferenceEquals(_lblHeaderTitle.Font,font))_lblHeaderTitle.Font=font;
+            if(_lblHeaderTitle.AccessibleName!=full)
+            {
+                _lblHeaderTitle.AccessibleName=full;
+                _headerTip.SetToolTip(_lblHeaderTitle,full);
+            }
+        }
+        finally{_fittingHeaderTitle=false;}
     }
 
     internal void UpdateCsvButtonState()
@@ -783,7 +802,7 @@ internal sealed class MainForm : Form
             e.Graphics.DrawLine(pen, 0, _topHeader.Height - 1, _topHeader.Width, _topHeader.Height - 1);
         };
 
-        _headerTitleFonts=new[]{13f,12f,11f,10f,9f}.Select(size=>new Font("Segoe UI",size,FontStyle.Bold)).ToArray();
+        _headerTitleFonts=new[]{13f,12f,11f,10f}.Select(size=>new Font("Segoe UI",size,FontStyle.Bold)).ToArray();
         _lblHeaderTitle = new Label
         {
             Dock = DockStyle.Fill,

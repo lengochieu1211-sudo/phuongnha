@@ -336,7 +336,7 @@ internal sealed class LunarReminderPanel : Panel
         _dgvReminders.Columns.Add("Title", "");
         _dgvReminders.Columns.Add("Schedule", "");
         _dgvReminders.Columns[0].FillWeight = 23;
-        _dgvReminders.Columns[0].MinimumWidth=72;
+        _dgvReminders.Columns[0].MinimumWidth=86;
         _dgvReminders.Columns[1].FillWeight = 34;
         _dgvReminders.Columns[2].FillWeight = 43;
         _dgvReminders.CellDoubleClick += (_, e) =>

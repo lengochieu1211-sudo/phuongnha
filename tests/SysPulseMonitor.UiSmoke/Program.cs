@@ -597,6 +597,7 @@ internal static class Program
         var width=TextRenderer.MeasureText(title.Text,title.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width;
         if(width>title.ClientSize.Width-title.Padding.Horizontal+1)
             throw new Exception("Header title no longer fits one line: "+title.Text+" "+width+"/"+title.ClientSize.Width);
+        if(string.IsNullOrWhiteSpace(title.AccessibleName))throw new Exception("Header full title accessibility missing");
     }
 
     private static void CheckAncestorBounds(Control control,Control root)

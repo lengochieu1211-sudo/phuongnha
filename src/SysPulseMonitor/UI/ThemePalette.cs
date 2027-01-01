@@ -506,7 +506,7 @@ internal static class ThemePalette
                 bool selected=(e.State&DrawItemState.Selected)!=0&&(e.State&DrawItemState.ComboBoxEdit)==0;
                 using var brush=new SolidBrush(selected?BgCardHover:BgInput);
                 e.Graphics.FillRectangle(brush,e.Bounds);
-                string value=e.Index>=0&&e.Index<combo.Items.Count?combo.GetItemText(combo.Items[e.Index]):combo.Text;
+                string value=(e.Index>=0&&e.Index<combo.Items.Count?combo.GetItemText(combo.Items[e.Index]):combo.Text)??"";
                 var textBounds=Rectangle.Inflate(e.Bounds,-2,0);
                 TextRenderer.DrawText(e.Graphics,value,combo.Font,textBounds,combo.Enabled?TextPrimary:TextMuted,
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
