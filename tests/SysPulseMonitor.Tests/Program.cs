@@ -891,5 +891,58 @@ foreach(var mode in new[]{"local","windows","bundled"})
     Assert(round.JarvisVietnameseVoiceMode==mode && !round.JarvisVoiceEnabled && !round.RememberSensorAccess && !round.JarvisStartupGreeting,
         $"Compact update preserves selected {mode}, mute, disabled UAC and greeting preferences");
 }
+Assert(OperationalFanReading.Decode("CPU Fan",5,18,0,2300,2,"Normal")==2300 &&
+    OperationalFanReading.Decode("Fan 1",1,18,-1,12340,2,"Normal")==1234 &&
+    OperationalFanReading.Decode("Fan 1",5,18,0,0,10,"Stopped")==0,
+    "HP CMI decodes verified RPM and decimal scale, including real stopped zero");
+Assert(OperationalFanReading.Decode("Fan 1",5,65,0,65,2,"Normal")==null &&
+    OperationalFanReading.Decode("Fan 1",5,18,0,2200,13,"Lost Communication")==null &&
+    OperationalFanReading.Decode("Fan 1",5,18,0,0,2,"Not Present")==null &&
+    OperationalFanReading.Decode("Fan 1",5,18,null,1200,2,"Normal")==null &&
+    OperationalFanReading.Decode("Fan 1",5,18,0,4294967295,2,"Normal")==null,
+    "HP CMI rejects percent, unavailable, missing scaling and sentinel/absurd readings");
+var gpuOnlyFan=new HardwareSnapshot{Fans=new(){new(){Source="GPU",Name="Fan",HardwareType="GpuNvidia",Rpm=1800}}};
+Assert(gpuOnlyFan.PrimaryFanRpm==1800 && gpuOnlyFan.PrimarySystemFanRpm==null &&
+    gpuOnlyFan.DescribeFanTelemetry(true).Contains("quạt hệ thống chưa đọc được"),"GPU fan cannot certify system fan availability");
+gpuOnlyFan.Fans.Add(new(){Source="HP CMI",Name="CPU Fan",HardwareType="Motherboard",Rpm=900});
+Assert(gpuOnlyFan.PrimaryFanRpm==900 && gpuOnlyFan.PrimarySystemFanRpm==900 &&
+    !gpuOnlyFan.DescribeFanTelemetry(true).Contains("chưa đọc được"), "System fan takes precedence over a faster GPU fan");
+var fanResponse=jarvis.ProcessQuery("Nhiệt độ máy",gpuOnlyFan,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(fanResponse.Text.Contains("900 RPM") && !fanResponse.Text.Contains("Quạt: chưa đọc được RPM"),"Pulse no longer reports known fan RPM and missing fan RPM together");
+var onlyGpuHot = new HardwareSnapshot { Cpu=healthySnap.Cpu, Memory=healthySnap.Memory, Drives=healthySnap.Drives,
+    Battery=healthySnap.Battery, Gpus=new(){new(){Name="GPU hot",CoreTempC=93}} };
+var gpuHealth=DiagnosticsService.EvaluateSystemHealth(onlyGpuHot,Array.Empty<SystemErrorEntry>(),true);
+Assert(gpuHealth.HasCritical && gpuHealth.Score<=69 && gpuHealth.Items.Any(i=>i.Component=="GPU"&&i.Status=="Critical"),
+    "Known hot GPU is included and cannot be averaged into healthy summary");
+onlyGpuHot.Cpu=new CpuInfo();
+var incompleteCritical=DiagnosticsService.EvaluateSystemHealth(onlyGpuHot,Array.Empty<SystemErrorEntry>(),true);
+Assert(!incompleteCritical.IsComplete && incompleteCritical.HasCritical && incompleteCritical.Summary.Contains("nghiêm trọng"),
+    "Missing data does not hide a known critical observation");
+var event41=DiagnosticsService.EvaluateSystemHealth(healthySnap,new[]{new SystemErrorEntry{Source="Microsoft-Windows-Kernel-Power",EventId="41"}},true);
+Assert(event41.Items.Any(i=>i.Status=="Warn"&&i.Detail.Contains("1 tắt đột ngột")), "Kernel-Power 41 counted without assuming root cause");
+var trendClock=DateTime.UtcNow;
+var trendTracker=new ThermalTrendTracker();
+ThermalObservation ObserveTrend(int sec,float? temp,float? load=10,string source="CPU")=>trendTracker.Observe(trendClock.AddSeconds(sec),trendClock.AddSeconds(sec),source,temp,load,75,88,1000);
+Assert(ObserveTrend(0,55).Level==0 && ObserveTrend(1,90).Level==1 && ObserveTrend(2,60).Level==0,"Brief CPU heat peak is monitored without warning");
+for(int i=3;i<=34;i++) ObserveTrend(i,90,80);
+Assert(ObserveTrend(34,90,80).Level==3,"Sustained hot CPU reaches critical after elapsed seconds; duplicate does not advance");
+Assert(!ObserveTrend(35,null).Valid && ObserveTrend(36,90).Level==1,"Missing sample breaks sustained episode");
+Assert(ObserveTrend(37,96).Level==3,"Very high configured advisory escalates immediately");
+Assert(ObserveTrend(100,90).Level==1 && ObserveTrend(101,90,10,"alternate").Level==1,"Gap and source switch reset durations");
+var recurrence=new ThermalTrendTracker(); ThermalObservation repeated=new();
+for(int cycle=0;cycle<3;cycle++) for(int i=0;i<14;i++)
+{
+    var mark=trendClock.AddSeconds(cycle*14+i);
+    repeated=recurrence.Observe(mark,mark,"CPU",i<7?90:60,10,75,88,1000);
+}
+var latest=trendClock.AddSeconds(42);
+repeated=recurrence.Observe(latest,latest,"CPU",90,10,75,88,1000);
+Assert(repeated.Episodes==3 && repeated.LowLoadEpisodes==3 && repeated.Level==2,"Recurring low-load heat produces consolidated warning");
+var briefSnap=new HardwareSnapshot{Cpu=new CpuInfo{PackageTempC=90},CpuThermal=new ThermalObservation{Valid=true,Level=1}};
+var trendAlerts=new JarvisAssistantService().EvaluateProactiveAlerts(briefSnap,jSettingsVi,trendClock);
+Assert(!trendAlerts.Any(a=>a.Key=="cpu-crit") && new JarvisAssistantService().ComputeOrbSeverity(briefSnap,jSettingsVi)!=JarvisSeverity.Critical,
+    "Pulse honors transient-monitor classification rather than immediate threshold alarm");
+Assert(inventorySource.Contains("DriverHardwareID") && inventorySource.Contains("CompatibleID") && inventorySource.Contains("matches.Count==1") && inventorySource.Contains("Device not present"),"Driver offers associated only with unique matching IDs; disconnected hardware distinguished");
+Assert(monitorSrc.Contains("HP_BIOSNumericSensor WHERE BaseUnits=18") && monitorSrc.Contains("Task.Run(ReadHpFanSensors)") && !monitorSrc.Contains("DesiredSpeed"),"HP fan fallback is read-only, background, actual RPM only");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

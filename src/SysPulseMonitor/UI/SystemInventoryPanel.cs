@@ -31,7 +31,8 @@ internal sealed class SystemInventoryPanel : Panel
         _grid=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect};
         _grid.Columns.Add("name",vi?"Thiết bị / Sản phẩm":"Device / Product");
         _grid.Columns.Add("kind",vi?"Nhà cung cấp / Kênh":"Provider / Channel");
-        _grid.Columns.Add("version",vi?"Phiên bản":"Version");
+        _grid.Columns.Add("version",vi?"Đang cài":"Installed version");
+        _grid.Columns.Add("offer",vi?"Gói / chữ ký":"Offered package / signature");
         _grid.Columns.Add("status",vi?"Trạng thái":"Status");
         _grid.Columns[0].FillWeight=145; _grid.Columns[1].FillWeight=110;
         _grid.BackgroundColor=ThemePalette.BgCard; _grid.ForeColor=ThemePalette.TextPrimary;
@@ -52,7 +53,7 @@ internal sealed class SystemInventoryPanel : Panel
         try {
             var data=await work.WaitAsync(TimeSpan.FromMinutes(3),wait.Token);
             if(IsDisposed)return;
-            foreach(var row in data.Rows)_grid.Rows.Add(row.Name,row.Kind,row.Version,row.Status);
+            foreach(var row in data.Rows)_grid.Rows.Add(row.Name,row.Kind,row.Version,row.Offer,row.Status);
             _status.Text=data.Summary;
         }catch(OperationCanceledException){
             if(!IsDisposed)_status.Text=_vi?"Đã dừng chờ; yêu cầu hệ thống vẫn kết thúc nền, chưa xác minh kết quả.":"Stopped waiting; OS request may still finish in background, result unverified.";

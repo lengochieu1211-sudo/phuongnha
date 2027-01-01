@@ -292,7 +292,7 @@ public sealed class ReminderService
             // Hardware Alert 1: CPU / GPU Critical Temperature (5 min cooldown)
             if (settings.EnableTempAlertNotification)
             {
-                if (snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC && (DateTime.UtcNow - _lastTempAlertUtc).TotalMinutes>=5)
+                if (snap.Cpu.PackageTempC is float ct && (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 3 : ct >= settings.TempCriticalC) && (DateTime.UtcNow - _lastTempAlertUtc).TotalMinutes>=5)
                 {
                     _lastTempAlertUtc = DateTime.UtcNow;
                     string critLabel = FormattingHelper.FormatTemp(settings.TempCriticalC, settings.UseFahrenheit);
@@ -303,7 +303,7 @@ public sealed class ReminderService
                            : $"CPU reached {FormattingHelper.FormatTemp(ct, settings.UseFahrenheit)} (threshold {critLabel}).",
                         IsHardwareAlert: true));
                 }
-                if (snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC && (DateTime.UtcNow-_lastGpuTempAlertUtc).TotalMinutes>=5)
+                if (snap.PrimaryGpu?.CoreTempC is float gt && (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 3 : gt >= settings.TempCriticalC) && (DateTime.UtcNow-_lastGpuTempAlertUtc).TotalMinutes>=5)
                 {
                     _lastGpuTempAlertUtc = DateTime.UtcNow;
                     string critLabel = FormattingHelper.FormatTemp(settings.TempCriticalC, settings.UseFahrenheit);

@@ -44,6 +44,12 @@ public sealed class HardwareMonitorService : IDisposable
     private bool? _pawnIoInstalled;
     private DateTime _lastPawnIoCheckUtc = DateTime.MinValue;
     private bool _disposed;
+    private Task<(List<SensorEntry> Sensors, string Status)>? _hpFanTask;
+    private List<SensorEntry> _hpFanReadings = new();
+    private string _hpFanStatus = "";
+    private DateTime _hpFanCompletedUtc = DateTime.MinValue;
+    private DateTime _hpFanStartedUtc = DateTime.MinValue;
+    private DateTime _hpFanNextUtc = DateTime.MinValue;
 
     // Rolling history (60 samples, guarded by _syncLock)
     private const int HistoryCapacity = 60;
@@ -159,7 +165,7 @@ public sealed class HardwareMonitorService : IDisposable
         lock (_syncLock)
         {
             if (_disposed || _localSuspended) return LatestSnapshot;
-            if ((!LatestSnapshot.Cpu.PackageTempC.HasValue || !LatestSnapshot.PrimaryFanRpm.HasValue) && DateTime.UtcNow-_lastPawnIoCheckUtc>TimeSpan.FromSeconds(15))
+            if ((!LatestSnapshot.Cpu.PackageTempC.HasValue || !LatestSnapshot.PrimarySystemFanRpm.HasValue) && DateTime.UtcNow-_lastPawnIoCheckUtc>TimeSpan.FromSeconds(15))
             {
                 _lastPawnIoCheckUtc=DateTime.UtcNow;
                 try
@@ -209,6 +215,9 @@ public sealed class HardwareMonitorService : IDisposable
                 }
                 catch { /* a failing device must not discard other readings */ }
             }
+
+            // Independent, documented OEM read-only source; never probe raw EC or write control values.
+            SupplementHpFanSensors(snap);
 
             // Finalize CPU cores & zero-driver fallbacks
             snap.Cpu.Cores = coreMap.Values.OrderBy(c => c.Index).ToList();
@@ -277,6 +286,92 @@ public sealed class HardwareMonitorService : IDisposable
             LatestSnapshot = snap;
             return snap;
         }
+    }
+
+
+    // HP Client Management Interface exposes actual numeric sensor readings on supported HP systems.
+    // Single nonblocking request, slow retry when unavailable, no stale values after a missed refresh.
+    private void SupplementHpFanSensors(HardwareSnapshot snap)
+    {
+        if (!OperationalFanReading.IsHp(snap.Motherboard.Manufacturer) || !OperatingSystem.IsWindows()
+            || snap.PrimarySystemFanRpm.HasValue) return;
+        DateTime now = DateTime.UtcNow;
+        if (_hpFanTask is { IsCompleted: true })
+        {
+            try
+            {
+                var result = _hpFanTask.GetAwaiter().GetResult();
+                _hpFanReadings = result.Sensors;
+                _hpFanStatus = result.Status;
+            }
+            catch { _hpFanReadings = new(); _hpFanStatus = "Unavailable"; }
+            _hpFanCompletedUtc = _hpFanStartedUtc; // age from request start, not delayed completion
+            _hpFanNextUtc = now.AddSeconds(_hpFanStatus == "Measured" ? 5 : 60);
+            _hpFanTask = null;
+        }
+        if (_hpFanTask == null && now >= _hpFanNextUtc)
+        {
+            _hpFanStartedUtc = now;
+            _hpFanTask = Task.Run(ReadHpFanSensors);
+        }
+        snap.HpFanProbeStatus = _hpFanStatus;
+        // A failed/late update must never cause a cached RPM to masquerade as a fresh live reading.
+        if (now - _hpFanCompletedUtc > TimeSpan.FromSeconds(10) || now < _hpFanCompletedUtc)
+        {
+            if (_hpFanStatus == "Measured") snap.HpFanProbeStatus = "Unavailable";
+            return;
+        }
+        foreach (var entry in _hpFanReadings)
+        {
+            var reading = new SensorEntry { HardwareName = entry.HardwareName, HardwareType = entry.HardwareType,
+                SensorType = entry.SensorType, Identifier = entry.Identifier, Name = entry.Name, Value = entry.Value, Unit = entry.Unit };
+            if (reading.Value is float value)
+            {
+                if (_minMax.TryGetValue(reading.Identifier, out var mm))
+                    _minMax[reading.Identifier] = (Math.Min(mm.Min, value), Math.Max(mm.Max, value));
+                else _minMax[reading.Identifier] = (value, value);
+                var range = _minMax[reading.Identifier];
+                reading.Min = range.Min; reading.Max = range.Max;
+                snap.Fans.Add(new FanInfo { Source = reading.HardwareName, Name = reading.Name, HardwareType = reading.HardwareType,
+                    Identifier = reading.Identifier, Rpm = value });
+            }
+            snap.AllSensors.Add(reading);
+            snap.Motherboard.BoardSensors.Add(reading);
+        }
+    }
+
+    private static (List<SensorEntry> Sensors, string Status) ReadHpFanSensors()
+    {
+        var sensors = new List<SensorEntry>();
+        try
+        {
+            using var search = new ManagementObjectSearcher(@"\\.\root\HP\InstrumentedBIOS",
+                "SELECT Name, SensorType, BaseUnits, UnitModifier, CurrentReading, OperationalStatus, CurrentState FROM HP_BIOSNumericSensor WHERE BaseUnits=18");
+            search.Options.Timeout = TimeSpan.FromSeconds(3);
+            search.Options.ReturnImmediately = true; search.Options.Rewindable = false;
+            using var rows = search.Get();
+            foreach (ManagementObject row in rows)
+            {
+                using (row)
+                {
+                    try
+                    {
+                        string name = Convert.ToString(row["Name"]) ?? "";
+                        if (string.IsNullOrWhiteSpace(name) || sensors.Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+                        int? Int(string key) => row[key] == null ? null : Convert.ToInt32(row[key], System.Globalization.CultureInfo.InvariantCulture);
+                        double? raw = row["CurrentReading"] == null ? null : Convert.ToDouble(row["CurrentReading"], System.Globalization.CultureInfo.InvariantCulture);
+                        int? type = Int("SensorType"), unit = Int("BaseUnits");
+                        if (!OperationalFanReading.IsFan(name, type, unit)) continue;
+                        float? rpm = OperationalFanReading.Decode(name, type, unit, Int("UnitModifier"), raw, Int("OperationalStatus"), Convert.ToString(row["CurrentState"]));
+                        sensors.Add(new SensorEntry { HardwareName = "HP CMI", HardwareType = "Motherboard", SensorType = "Fan",
+                            Name = name, Identifier = "hp-cmi/fan/" + name, Value = rpm, Unit = "RPM" });
+                    }
+                    catch { /* incomplete row cannot become a reading */ }
+                }
+            }
+            return (sensors, sensors.Any(s => s.Value.HasValue) ? "Measured" : sensors.Count > 0 ? "NoValidReading" : "NoSensor");
+        }
+        catch { return (new(), "Unavailable"); }
     }
 
     private static IEnumerable<(IHardware Owner, ISensor Sensor)> EnumerateSensors(IHardware root)
@@ -362,7 +457,8 @@ public sealed class HardwareMonitorService : IDisposable
                 snap.Motherboard.BoardSensors.Add(entry);
             // Valid zero RPM is a stopped fan, not an unavailable reading.
             if (s.SensorType == SensorType.Fan && val is >= 0 && float.IsFinite(val.Value))
-                snap.Fans.Add(new FanInfo { Source = owner.Name, Name = s.Name, Rpm = val.Value });
+                snap.Fans.Add(new FanInfo { Source = owner.Name, Name = s.Name, HardwareType = owner.HardwareType.ToString(),
+                    Identifier = id, Rpm = val.Value });
         }
 
         switch (hw.HardwareType)
@@ -1112,6 +1208,8 @@ public sealed class HardwareMonitorService : IDisposable
                     }
                 }
 
+                var ambiguousNames = idToName.Values.GroupBy(x => x, StringComparer.OrdinalIgnoreCase)
+                    .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 using var relSearcher = new ManagementObjectSearcher(@"\\.\root\Microsoft\Windows\Storage",
                     "SELECT DeviceId, Temperature, Wear FROM MSFT_StorageReliabilityCounter");
                 using var relResults = relSearcher.Get();
@@ -1120,7 +1218,7 @@ public sealed class HardwareMonitorService : IDisposable
                     using (r)
                     {
                         string id = (r["DeviceId"]?.ToString() ?? "").Trim();
-                        if (!idToName.TryGetValue(id, out string? name)) continue;
+                        if (!idToName.TryGetValue(id, out string? name) || ambiguousNames.Contains(name)) continue;
                         float? temp = r["Temperature"] != null ? Convert.ToSingle(r["Temperature"]) : null;
                         if (temp is <= 0 or > 110) temp = null;
                         float? wear = r["Wear"] != null ? Convert.ToSingle(r["Wear"]) : null;
@@ -1135,14 +1233,13 @@ public sealed class HardwareMonitorService : IDisposable
 
         foreach (var drive in drives)
         {
-            foreach (var kv in _cachedWmiDiskSmart)
+            // No fuzzy model match; identity is unavailable, so even exact names must be unique.
+            if (drives.Count(d => string.Equals(d.Name.Trim(), drive.Name.Trim(), StringComparison.OrdinalIgnoreCase)) != 1)
+                continue;
+            if (_cachedWmiDiskSmart.TryGetValue(drive.Name.Trim(), out var value))
             {
-                if (NamesLooselyMatch(drive.Name, kv.Key))
-                {
-                    drive.TempC ??= kv.Value.TempC;
-                    drive.RemainingLifePercent ??= kv.Value.WearPct;
-                    break;
-                }
+                drive.TempC ??= value.TempC;
+                drive.RemainingLifePercent ??= value.WearPct;
             }
         }
     }

@@ -580,7 +580,7 @@ internal sealed class DiagnosticsPanel : Panel
         _lastHealthReport = report;
         bool vi = _settings.IsVietnamese;
         _lblHealthGrade.Text = report.Grade;
-        _lblHealthGrade.ForeColor = !report.IsComplete ? ThemePalette.AccentAmber : report.Score >= 85 ? ThemePalette.AccentEmerald : report.Score >= 70 ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
+        _lblHealthGrade.ForeColor = report.HasCritical ? ThemePalette.AccentRose : !report.IsComplete ? ThemePalette.AccentAmber : report.Score >= 85 ? ThemePalette.AccentEmerald : report.Score >= 70 ? ThemePalette.AccentAmber : ThemePalette.AccentRose;
         _lblHealthSummary.Text = $"{report.DisplayScore}  —  {report.Summary}";
 
         _dgvHealth.Rows.Clear();

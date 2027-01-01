@@ -91,6 +91,7 @@ public sealed class SystemHealthReport
 {
     public int Score { get; init; }
     public bool IsComplete => Items.All(i=>i.Status!="Unknown");
+    public bool HasCritical => Items.Any(i => i.Status == "Critical");
     public string DisplayScore => IsComplete ? $"{Score}/100 ({Grade})" : "—";
     public string Grade { get; init; } = "A";
     public string Summary { get; init; } = "";
@@ -790,15 +791,15 @@ public static class DiagnosticsService
         var items = new List<HealthCheckItem>();
 
         // 1. CPU Thermal
-        if (snap.Cpu.PackageTempC is float ct && float.IsFinite(ct) && ct>0 && ct<=150)
+        if (snap.Cpu.PackageTempC is float ct && float.IsFinite(ct) && ct>0 && ct<=150 && (snap.CpuThermal==null || snap.CpuThermal.Valid))
         {
             string ctStr = FormattingHelper.FormatTemp(ct, useFahrenheit);
-            if (ct >= 88f)
+            if (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 3 : ct >= 88f)
             {
                 score -= 22;
                 items.Add(new HealthCheckItem { Component = "CPU", Status = "Critical", Detail = vi ? $"Nhiệt độ CPU rất cao ({ctStr}) — nên vệ sinh tản nhiệt/keo." : $"CPU temperature critical ({ctStr}) — check cooling." });
             }
-            else if (ct >= 75f)
+            else if (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 1 : ct >= 75f)
             {
                 score -= 10;
                 items.Add(new HealthCheckItem { Component = "CPU", Status = "Warn", Detail = vi ? $"Nhiệt độ CPU hơi ấm ({ctStr})." : $"CPU running warm ({ctStr})." });
@@ -870,23 +871,41 @@ public static class DiagnosticsService
 
         if(snap.Battery.Present && !snap.Battery.WearLevelPercent.HasValue)
             items.Add(new HealthCheckItem {Component=vi?"Pin":"Battery",Status="Unknown",Detail=vi?"Chưa đọc được độ chai pin.":"Battery wear unavailable."});
-        if(snap.PrimaryGpu!=null && !snap.PrimaryGpu.CoreTempC.HasValue)
-            items.Add(new HealthCheckItem {Component="GPU",Status="Unknown",Detail=vi?"Chưa đọc được nhiệt độ GPU.":"GPU temperature unavailable."});
+        foreach(var gpu in snap.Gpus)
+        {
+            if (gpu.CoreTempC is not float gt || !float.IsFinite(gt) || gt <= 0 || gt > 150 || (ReferenceEquals(gpu,snap.PrimaryGpu) && snap.GpuThermal is {Valid:false}))
+                items.Add(new HealthCheckItem {Component="GPU",Status="Unknown",Detail=vi?$"{gpu.Name}: chưa đọc được nhiệt độ GPU.":$"{gpu.Name}: GPU temperature unavailable."});
+            else if(ReferenceEquals(gpu,snap.PrimaryGpu) && snap.GpuThermal!=null ? snap.GpuThermal.Valid && snap.GpuThermal.Level>=3 : gt >= 88f)
+            {
+                score -= 22;
+                items.Add(new HealthCheckItem {Component="GPU",Status="Critical",Detail=vi?$"{gpu.Name}: nhiệt độ {FormattingHelper.FormatTemp(gt,useFahrenheit)}, vượt ngưỡng kiểm tra.":$"{gpu.Name}: {FormattingHelper.FormatTemp(gt,useFahrenheit)}, above advisory threshold."});
+            }
+            else if(ReferenceEquals(gpu,snap.PrimaryGpu) && snap.GpuThermal!=null ? snap.GpuThermal.Valid && snap.GpuThermal.Level>=1 : gt >= 75f)
+            {
+                score -= 10;
+                items.Add(new HealthCheckItem {Component="GPU",Status="Warn",Detail=vi?$"{gpu.Name}: nhiệt độ {FormattingHelper.FormatTemp(gt,useFahrenheit)}, cần theo dõi.":$"{gpu.Name}: {FormattingHelper.FormatTemp(gt,useFahrenheit)}, monitor temperature."});
+            }
+            else items.Add(new HealthCheckItem {Component="GPU",Status="OK",Detail=$"{gpu.Name}: {FormattingHelper.FormatTemp(gt,useFahrenheit)}"});
+        }
 
         // 5. Recent Windows Crash / Hardware Event Errors
         int bsodCount = recentErrors.Count(e => e.Category.Contains("BSOD", StringComparison.OrdinalIgnoreCase));
         int wheaCount = recentErrors.Count(e => e.Source.Contains("WHEA", StringComparison.OrdinalIgnoreCase));
-        int diskErrCount = recentErrors.Count(e => e.Category.Contains("ổ cứng", StringComparison.OrdinalIgnoreCase));
-        if (bsodCount > 0 || wheaCount > 0 || diskErrCount > 0)
+        int diskErrCount = recentErrors.Count(e => e.Category.Contains("ổ cứng", StringComparison.OrdinalIgnoreCase)
+            || e.Source.Equals("disk", StringComparison.OrdinalIgnoreCase) || e.Source.Equals("Ntfs",StringComparison.OrdinalIgnoreCase)
+            || e.Source.Equals("stornvme",StringComparison.OrdinalIgnoreCase));
+        int uncleanCount = recentErrors.Count(e => e.Source.Equals("Microsoft-Windows-Kernel-Power",StringComparison.OrdinalIgnoreCase) && e.EventId=="41");
+        if (bsodCount > 0 || wheaCount > 0 || diskErrCount > 0 || uncleanCount > 0)
         {
-            score -= Math.Min(25, bsodCount * 8 + wheaCount * 6 + diskErrCount * 5);
+            score -= Math.Min(25, bsodCount * 8 + wheaCount * 6 + diskErrCount * 5 + uncleanCount * 3);
             items.Add(new HealthCheckItem
             {
                 Component = vi ? "Nhật ký lỗi Windows" : "Windows Stability",
                 Status = (bsodCount >= 2 || diskErrCount >= 2) ? "Critical" : "Warn",
                 Detail = vi
-                    ? $"30 ngày qua: {bsodCount} BSOD, {wheaCount} lỗi phần cứng WHEA, {diskErrCount} lỗi đĩa."
-                    : $"Last 30d: {bsodCount} BSOD, {wheaCount} WHEA hardware, {diskErrCount} disk errors."
+                    ? $"Trong tối đa 30 sự kiện gần nhất của 30 ngày: {bsodCount} BSOD, {wheaCount} WHEA, {diskErrCount} lỗi đĩa, {uncleanCount} tắt đột ngột (chưa xác định nguyên nhân)."
+                    : $"Up to 30 latest matching events in 30d: {bsodCount} BSOD, {wheaCount} WHEA, {diskErrCount} disk errors, {uncleanCount} unclean shutdowns (cause unknown)."
+                
             });
         }
         else if(!errorsVerified)
@@ -902,6 +921,9 @@ public static class DiagnosticsService
         }
 
         score = Math.Clamp(score, 0, 100);
+        bool critical=items.Any(i=>i.Status=="Critical");
+        bool incomplete=items.Any(i=>i.Status=="Unknown");
+        if (critical) score=Math.Min(score,69); // a serious known issue cannot be averaged away
         string grade = score >= 92 ? "A+" : score >= 82 ? "A" : score >= 70 ? "B" : score >= 55 ? "C" : "D";
         string summary = score >= 85
             ? (vi ? "Máy tính hoạt động rất tốt và ổn định." : "System is in excellent, stable condition.")
@@ -909,11 +931,14 @@ public static class DiagnosticsService
                 ? (vi ? "Máy hoạt động ổn, có một vài điểm cần lưu ý bảo dưỡng." : "System is healthy with minor maintenance items.")
                 : (vi ? "Phát hiện cảnh báo phần cứng/nhiệt độ cần kiểm tra sớm." : "Hardware or thermal warnings detected — attention recommended.");
 
-        if(items.Any(i=>i.Status=="Unknown"))
+        if(incomplete)
         {
             grade="—";
             summary=vi?"Chưa đủ dữ liệu để kết luận sức khỏe tổng thể.":"Incomplete data; overall health is unverified.";
         }
+        if(critical)
+            summary=(vi?"Có mục nghiêm trọng cần kiểm tra sớm.":"Critical finding requires attention.") + (incomplete ?
+                (vi?" Chưa đủ dữ liệu cho các mục còn lại.":" Other readings are incomplete.") : "");
         return new SystemHealthReport { Score = score, Grade = grade, Summary = summary, Items = items };
     }
 }

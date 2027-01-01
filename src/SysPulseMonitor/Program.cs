@@ -505,6 +505,9 @@ internal sealed class SysPulseAppContext : ApplicationContext
         }
     }
 
+    private readonly ThermalTrendTracker _cpuThermalTrend = new();
+    private readonly ThermalTrendTracker _gpuThermalTrend = new();
+
     private async Task PollOnceAsync()
     {
         if (_isPolling || _exiting) return;
@@ -536,6 +539,15 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     _mainForm.UpdateCsvButtonState();
                     _trayManager.ShowBalloon(_settings.IsVietnamese?"Ghi CSV bị dừng":"CSV logging stopped",result.csvError,true);
                 }
+                // Both notification paths and the UI consume the same observation.
+                var nowUtc=DateTime.UtcNow;
+                var sampledUtc=snap.Timestamp.ToUniversalTime();
+                snap.CpuThermal=_cpuThermalTrend.Observe(sampledUtc,nowUtc,
+                    snap.Cpu.Name+"|"+snap.Cpu.TemperatureSource+"|"+snap.SensorWorkerActive,
+                    snap.Cpu.PackageTempC,snap.Cpu.TotalLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,_settings.RefreshIntervalMs);
+                var gpu=snap.PrimaryGpu;
+                snap.GpuThermal=_gpuThermalTrend.Observe(sampledUtc,nowUtc,(gpu?.Name??"")+"|"+snap.SensorWorkerActive,
+                    gpu?.CoreTempC,gpu?.CoreLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,_settings.RefreshIntervalMs);
                 ApplySnapshotToUi(snap);
                 TryRememberedSensorAccess();
 

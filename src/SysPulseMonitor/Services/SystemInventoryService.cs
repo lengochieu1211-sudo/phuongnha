@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace SysPulseMonitor.Services;
 
-internal sealed record InventoryRow(string Name, string Kind, string Version, string Status);
+internal sealed record InventoryRow(string Name, string Kind, string Version, string Status, string Offer = "");
 internal sealed record InventoryResult(string Summary, List<InventoryRow> Rows);
 internal static class SystemInventoryService
 {
@@ -17,7 +17,8 @@ internal static class SystemInventoryService
             {
                 var row = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
                 foreach (PropertyData p in item.Properties)
-                    row[p.Name] = Convert.ToString(p.Value, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                    row[p.Name] = p.Value is string[] ids ? string.Join("\u001F",ids) :
+                        Convert.ToString(p.Value, System.Globalization.CultureInfo.InvariantCulture) ?? "";
                 yield return row;
             }
         }
@@ -26,16 +27,20 @@ internal static class SystemInventoryService
     internal static string DriverStatus(string code,bool known,bool vi) => code switch
     {
         "28" => vi ? "Thiếu driver (28)" : "Missing driver (28)",
+        "22" => vi ? "Thiết bị đã tắt (22)" : "Device disabled (22)",
+        "45" => vi ? "Thiết bị chưa kết nối (45)" : "Device disconnected (45)",
+        "14" => vi ? "Cần khởi động lại (14)" : "Restart required (14)",
+        "10" or "31" or "43" => (vi ? "Thiết bị báo lỗi " : "Device reported problem ") + code,
         "0" => known ? (vi ? "Đã cài" : "Installed") : (vi ? "Chưa rõ phiên bản" : "Version unknown"),
         "" => vi ? "Chưa xác minh" : "Unverified",
         _ => (vi ? "Mã lỗi thiết bị " : "Device problem code ") + code
     };
     internal static InventoryResult Drivers(bool vi)
     {
-        var devices = Query("SELECT Name,PNPClass,PNPDeviceID,ConfigManagerErrorCode FROM Win32_PnPEntity").ToList();
+        var devices = Query("SELECT Name,PNPClass,PNPDeviceID,ConfigManagerErrorCode,Present,HardwareID,CompatibleID FROM Win32_PnPEntity").ToList();
         List<Dictionary<string,string>> drivers;
         bool driverQueryOk=true;
-        try { drivers=Query("SELECT DeviceID,DriverVersion,DriverProviderName FROM Win32_PnPSignedDriver").ToList(); }
+        try { drivers=Query("SELECT DeviceID,DriverVersion,DriverProviderName,DriverDate,IsSigned,InfName FROM Win32_PnPSignedDriver").ToList(); }
         catch { drivers=new(); driverQueryOk=false; }
         var byId=drivers.Where(d=>!string.IsNullOrWhiteSpace(V(d,"DeviceID"))).GroupBy(d=>V(d,"DeviceID"),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.First(),StringComparer.OrdinalIgnoreCase);
         string machine=vi?"Model chưa xác định":"Unknown model";
@@ -46,7 +51,13 @@ internal static class SystemInventoryService
         var rows=devices.OrderBy(d=>V(d,"ConfigManagerErrorCode")=="28"?0:V(d,"ConfigManagerErrorCode")!="0"?1:2).ThenBy(d=>V(d,"Name")).Select(d=>{
             byId.TryGetValue(V(d,"PNPDeviceID"),out var drv);
             string ver=drv==null?"—":V(drv,"DriverVersion");
-            return new InventoryRow(V(d,"Name"),drv==null?V(d,"PNPClass"):V(drv,"DriverProviderName"),ver,DriverStatus(V(d,"ConfigManagerErrorCode"),drv!=null,vi));
+            string status=string.Equals(V(d,"Present"),"False",StringComparison.OrdinalIgnoreCase)
+                ? (vi?"Thiết bị không hiện diện":"Device not present")
+                : DriverStatus(V(d,"ConfigManagerErrorCode"),drv!=null,vi);
+            string provider=drv==null?V(d,"PNPClass"):V(drv,"DriverProviderName");
+            return new InventoryRow(V(d,"Name"),provider,ver,status,
+                drv==null?"":(V(drv,"IsSigned").Equals("True",StringComparison.OrdinalIgnoreCase) ? (vi?"Đã ký":"Signed") :
+                    V(drv,"IsSigned").Equals("False",StringComparison.OrdinalIgnoreCase) ? (vi?"Chưa ký":"Unsigned") : (vi?"Chưa xác minh chữ ký":"Signature unverified")));
         }).ToList();
         return new(machine+" • "+(vi?"Thiết bị: ":"Devices: ")+rows.Count+(driverQueryOk?"":vi?" • Không đọc được phiên bản driver":" • Driver versions unavailable"),rows);
     }
@@ -63,13 +74,45 @@ internal static class SystemInventoryService
             if(status!=2) throw new InvalidOperationException((vi?"Windows Update chưa xác nhận kết quả hoàn chỉnh: ":"Windows Update returned incomplete results: ")+status);
             updates=r.Updates; dynamic list=updates;
             var rows=new List<InventoryRow>();
+            List<Dictionary<string,string>> devices=new(), drivers=new();
+            bool inventoryOk=true;
+            try
+            {
+                devices=Query("SELECT Name,PNPDeviceID,Present,HardwareID,CompatibleID FROM Win32_PnPEntity").ToList();
+                drivers=Query("SELECT DeviceID,DriverVersion FROM Win32_PnPSignedDriver").ToList();
+            }
+            catch { inventoryOk=false; }
             for(int i=0;i<(int)list.Count;i++)
             {
                 object? update=null;
-                try { update=list.Item(i); dynamic item=update; rows.Add(new((string)item.Title,"Windows Update","—",vi?"Có bản cập nhật":"Update available")); }
+                try
+                {
+                    update=list.Item(i); dynamic item=update;
+                    string title=(string)item.Title, hardware="", provider="", date="";
+                    // IWindowsDriverUpdate exposes model/ID/provider/date; do not guess a version from title.
+                    try { hardware=(string)item.DriverHardwareID; } catch {}
+                    try { provider=(string)item.DriverProvider; } catch {}
+                    try { date=((DateTime)item.DriverVerDate).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture); } catch {}
+                    var matches=devices.Where(d=>!V(d,"Present").Equals("False",StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(hardware) &&
+                        (V(d,"HardwareID").Split('\u001F').Contains(hardware,StringComparer.OrdinalIgnoreCase) ||
+                         V(d,"CompatibleID").Split('\u001F').Contains(hardware,StringComparer.OrdinalIgnoreCase))).ToList();
+                    string channel="Windows Update"+(string.IsNullOrWhiteSpace(provider)?"":" / "+provider);
+                    string offered=title + (date.Length==0?"":" ("+date+")");
+                    if(inventoryOk && matches.Count==1)
+                    {
+                        var device=matches[0];
+                        var installed=drivers.Where(d=>V(d,"DeviceID").Equals(V(device,"PNPDeviceID"),StringComparison.OrdinalIgnoreCase))
+                          .Select(d=>V(d,"DriverVersion")).Where(v=>v.Length>0).Distinct().ToList();
+                        rows.Add(new(V(device,"Name"),channel,installed.Count==1?installed[0]:"—",
+                            vi?"Windows cung cấp; xem trước khi cài":"Offered by Windows; review before installation",offered));
+                    }
+                    else rows.Add(new(title,channel,"—",vi?"Windows cung cấp; chưa ghép duy nhất thiết bị":"Offered by Windows; no unique device match",offered));
+                }
                 finally { Release(update); }
             }
-            return new(vi?$"Windows Update: {rows.Count} bản driver phù hợp được cung cấp.":$"Windows Update: {rows.Count} applicable driver updates offered.",rows);
+            return new(vi?$"Windows Update: {rows.Count} gói được cung cấp tại {DateTime.Now:HH:mm dd/MM}. Không khẳng định driver mới nhất; không tự cài."
+                :$"Windows Update: {rows.Count} offers at {DateTime.Now:yyyy-MM-dd HH:mm}. Latest driver not guaranteed; no installation.",rows);
         }
         finally { Release(updates); Release(result); Release(searcher); Release(session); }
     }

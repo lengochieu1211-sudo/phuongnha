@@ -219,6 +219,8 @@ public class FanInfo
 {
     public string Source { get; set; } = "";
     public string Name { get; set; } = "";
+    public string HardwareType { get; set; } = "";
+    public string Identifier { get; set; } = "";
     public float Rpm { get; set; }
     public float? Percent { get; set; }
 }
@@ -231,8 +233,21 @@ public class TopProcessInfo
     public double MemoryMb { get; set; }
 }
 
+public sealed class ThermalObservation
+{
+    public bool Valid { get; set; }
+    public int Level { get; set; } // 0 normal, 1 monitor, 2 warning, 3 critical
+    public double HotSeconds { get; set; }
+    public int Episodes { get; set; }
+    public int LowLoadEpisodes { get; set; }
+    public float PeakC { get; set; }
+    public int Samples { get; set; }
+}
+
 public class HardwareSnapshot
 {
+    public ThermalObservation? CpuThermal { get; set; }
+    public ThermalObservation? GpuThermal { get; set; }
     public DateTime Timestamp { get; set; } = DateTime.Now;
     public bool IsAdministrator { get; set; }
     public bool SensorWorkerActive { get; set; }
@@ -246,6 +261,7 @@ public class HardwareSnapshot
     public BatteryInfo Battery { get; set; } = new();
     public NetworkInfo Network { get; set; } = new();
     public List<FanInfo> Fans { get; set; } = new();
+    public string HpFanProbeStatus { get; set; } = "";
     public List<SensorEntry> AllSensors { get; set; } = new();
     public List<TopProcessInfo> TopProcesses { get; set; } = new();
 
@@ -263,7 +279,13 @@ public class HardwareSnapshot
     public float? HottestDriveTempC =>
         Drives.Where(d => d.TempC.HasValue).Select(d => d.TempC!.Value).DefaultIfEmpty(float.NaN).Max() is var m && !float.IsNaN(m) ? m : null;
 
-    public float? PrimaryFanRpm =>
+    // System cooling and GPU fans are distinct. Unknown legacy type remains readable.
+    public float? PrimarySystemFanRpm =>
+        Fans.Where(f => !f.HardwareType.StartsWith("Gpu", StringComparison.OrdinalIgnoreCase) &&
+            float.IsFinite(f.Rpm) && f.Rpm >= 0)
+            .OrderByDescending(f => f.Rpm).Select(f => (float?)f.Rpm).FirstOrDefault();
+
+    public float? PrimaryFanRpm => PrimarySystemFanRpm ??
         Fans.Where(f => float.IsFinite(f.Rpm) && f.Rpm >= 0).OrderByDescending(f => f.Rpm).Select(f => (float?)f.Rpm).FirstOrDefault();
 
     public string DescribeFanTelemetry(bool vi)
@@ -271,7 +293,14 @@ public class HardwareSnapshot
         var valid = Fans.Where(f => float.IsFinite(f.Rpm) && f.Rpm >= 0).OrderByDescending(f => f.Rpm).ToList();
         if (valid.Count > 0)
             return string.Join("; ", valid.Take(4).Select(f => $"{f.Source} / {f.Name}: {f.Rpm:0} RPM")) +
-                (valid.Count > 4 ? (vi ? $" (+{valid.Count-4} quạt)" : $" (+{valid.Count-4} fans)") : "");
+                (valid.Count > 4 ? (vi ? $" (+{valid.Count-4} quạt)" : $" (+{valid.Count-4} fans)") : "") +
+                (!PrimarySystemFanRpm.HasValue ? (vi ? "; quạt hệ thống chưa đọc được" : "; system fan RPM unavailable") : "");
+        if (HpFanProbeStatus == "NoValidReading")
+            return vi ? "HP CMI: thấy cảm biến nhưng chưa có RPM hợp lệ" : "HP CMI: sensor found but no valid RPM";
+        if (HpFanProbeStatus == "Unavailable")
+            return vi ? "HP CMI: chưa công bố RPM hoặc không có quyền đọc" : "HP CMI: RPM unavailable or access denied";
+        if (HpFanProbeStatus == "NoSensor")
+            return vi ? "HP CMI và nguồn hiện tại chưa công bố RPM" : "HP CMI and current provider expose no RPM";
         int exposed = AllSensors.Count(s => string.Equals(s.SensorType, "Fan", StringComparison.OrdinalIgnoreCase));
         if (exposed > 0)
             return vi ? $"Thấy {exposed} cảm biến quạt nhưng chưa trả RPM" : $"{exposed} fan sensors exposed, no valid RPM";

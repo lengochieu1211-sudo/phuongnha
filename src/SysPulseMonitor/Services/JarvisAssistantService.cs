@@ -105,13 +105,13 @@ public sealed class JarvisAssistantService
             _ => "Good evening"
         };
 
-        string statusLineVi = !health.IsComplete ? "Chưa đủ dữ liệu để kết luận sức khỏe máy; hãy mở Kiểm tra máy." : health.Score >= 85
+        string statusLineVi = health.HasCritical ? "Có mục nghiêm trọng cần kiểm tra sớm." : !health.IsComplete ? "Chưa đủ dữ liệu để kết luận sức khỏe máy; hãy mở Kiểm tra máy." : health.Score >= 85
             ? "Mọi hệ thống phần cứng đều đang vận hành ổn định."
             : health.Score >= 70
                 ? "Hệ thống có vài chỉ số cần lưu ý — bạn có thể bấm Kiểm tra máy."
                 : "Phát hiện cảnh báo phần cứng quan trọng — hãy kiểm tra ngay.";
 
-        string statusLineEn = !health.IsComplete ? "Overall health is unverified; open PC Diagnostics." : health.Score >= 85
+        string statusLineEn = health.HasCritical ? "Critical finding requires attention." : !health.IsComplete ? "Overall health is unverified; open PC Diagnostics." : health.Score >= 85
             ? "All hardware systems are operating within nominal parameters."
             : health.Score >= 70
                 ? "A few metrics warrant attention — consider running PC Diagnostics."
@@ -150,13 +150,13 @@ public sealed class JarvisAssistantService
 
     public JarvisSeverity ComputeOrbSeverity(HardwareSnapshot snap, AppSettings settings)
     {
-        if (snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC) return JarvisSeverity.Critical;
-        if (snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC) return JarvisSeverity.Critical;
+        if (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 3 : snap.Cpu.PackageTempC is float ct && ct >= settings.TempCriticalC) return JarvisSeverity.Critical;
+        if (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 3 : snap.PrimaryGpu?.CoreTempC is float gt && gt >= settings.TempCriticalC) return JarvisSeverity.Critical;
         if (snap.HottestDriveTempC is float dt && dt >= settings.DiskTempAlertC) return JarvisSeverity.Critical;
         if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is <= 15f) return JarvisSeverity.Critical;
 
-        if (snap.Cpu.PackageTempC is float ctW && ctW >= settings.TempWarningC) return JarvisSeverity.Warning;
-        if (snap.PrimaryGpu?.CoreTempC is float gtW && gtW >= settings.TempWarningC) return JarvisSeverity.Warning;
+        if (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 2 : snap.Cpu.PackageTempC is float ctW && ctW >= settings.TempWarningC) return JarvisSeverity.Warning;
+        if (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 2 : snap.PrimaryGpu?.CoreTempC is float gtW && gtW >= settings.TempWarningC) return JarvisSeverity.Warning;
         if (snap.HottestDriveTempC is float dtW && dtW >= Math.Max(42f, settings.DiskTempAlertC - 8f)) return JarvisSeverity.Warning;
         if (snap.Memory.LoadPercent >= 90f) return JarvisSeverity.Warning;
         if (snap.Battery.Present && snap.Battery.ConfirmedOnBattery && snap.Battery.ChargePercent is <= 25f) return JarvisSeverity.Warning;
@@ -187,7 +187,7 @@ public sealed class JarvisAssistantService
             }
 
             // 1. CPU Critical Thermal Sentinel
-            if (snap.Cpu.PackageTempC is float cpuT && cpuT >= settings.TempCriticalC && CanFire("cpu-crit", 5.0))
+            if (snap.Cpu.PackageTempC is float cpuT && (snap.CpuThermal != null ? snap.CpuThermal.Valid && snap.CpuThermal.Level >= 3 : cpuT >= settings.TempCriticalC) && CanFire("cpu-crit", 5.0))
             {
                 var topCpu = snap.TopProcesses.OrderByDescending(p => p.CpuPercent).FirstOrDefault();
                 string culpritVi = topCpu is { CpuPercent: >= 8f } ? $" Ứng dụng đang ngốn CPU nhất: {topCpu.Name} ({topCpu.CpuPercent:0.#}%)." : "";
@@ -209,8 +209,16 @@ public sealed class JarvisAssistantService
                     }));
             }
 
+            if (snap.CpuThermal is {Valid:true,Level:2} ctTrend && CanFire("cpu-trend",15))
+            {
+                string detail=vi?$"CPU cần theo dõi: {ctTrend.Episodes} đợt vượt ngưỡng trong cửa sổ tối đa 15 phút, {ctTrend.LowLoadEpisodes} đợt bắt đầu khi tải thấp. Đã nóng liên tục {ctTrend.HotSeconds:0} giây. Kiểm tra tác vụ và khe thông gió."
+                    :$"CPU needs monitoring: {ctTrend.Episodes} hot episodes in up to 15 minutes, {ctTrend.LowLoadEpisodes} started at low load; {ctTrend.HotSeconds:0}s continuously hot. Check workload and ventilation.";
+                alerts.Add(new JarvisSentinelAlert("cpu-trend",vi?"CPU nóng kéo dài hoặc lặp lại":"Sustained or recurring CPU heat",detail,
+                    vi?detail:"",vi?"":detail,JarvisSeverity.Warning,new List<JarvisQuickAction>{new(vi?"Nhiệt độ":"Temperatures",JarvisActionType.SendFollowUp,-1,vi?"Nhiệt độ máy":"Temperatures")}));
+            }
+
             // 2. GPU Critical Thermal Sentinel
-            if (snap.PrimaryGpu?.CoreTempC is float gpuT && gpuT >= settings.TempCriticalC && CanFire("gpu-crit", 5.0))
+            if (snap.PrimaryGpu?.CoreTempC is float gpuT && (snap.GpuThermal != null ? snap.GpuThermal.Valid && snap.GpuThermal.Level >= 3 : gpuT >= settings.TempCriticalC) && CanFire("gpu-crit", 5.0))
             {
                 string tStr = FormattingHelper.FormatTemp(gpuT, f);
                 alerts.Add(new JarvisSentinelAlert(
@@ -227,6 +235,14 @@ public sealed class JarvisAssistantService
                         new(vi ? "🎮 Xem GPU" : "🎮 Open GPU", JarvisActionType.OpenTab, 3),
                         new(vi ? "❄️ Mẹo hạ nhiệt" : "❄️ Cooling Guide", JarvisActionType.SendFollowUp, -1, vi ? "Hướng dẫn hạ nhiệt" : "Cooling advice")
                     }));
+            }
+
+            if (snap.GpuThermal is {Valid:true,Level:2} gtTrend && CanFire("gpu-trend",15))
+            {
+                string detail=vi?$"GPU cần theo dõi: {gtTrend.Episodes} đợt nóng trong tối đa 15 phút, nóng liên tục {gtTrend.HotSeconds:0} giây. Kiểm tra tải đồ họa và thông gió."
+                    :$"GPU needs monitoring: {gtTrend.Episodes} hot episodes in up to 15 minutes, {gtTrend.HotSeconds:0}s continuous. Check graphics workload and ventilation.";
+                alerts.Add(new JarvisSentinelAlert("gpu-trend",vi?"Nhiệt độ GPU cần theo dõi":"GPU temperature advisory",detail,
+                    vi?detail:"",vi?"":detail,JarvisSeverity.Warning,new List<JarvisQuickAction>{new(vi?"Nhiệt độ":"Temperatures",JarvisActionType.SendFollowUp,-1,vi?"Nhiệt độ máy":"Temperatures")}));
             }
 
             // 3. Storage SSD/NVMe Overheat Sentinel
@@ -590,6 +606,9 @@ public sealed class JarvisAssistantService
         var sb = new StringBuilder();
         sb.AppendLine(vi ? "🌡 PHÂN TÍCH NHIỆT ĐỘ & TẢN NHIỆT" : "🌡 THERMAL & COOLING ANALYSIS");
         sb.AppendLine($"• CPU Package: {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)} ({(vi ? "ngưỡng cảnh báo" : "warn")} {FormattingHelper.FormatTemp(settings.TempWarningC, f)} / {(vi ? "nguy hiểm" : "crit")} {FormattingHelper.FormatTemp(settings.TempCriticalC, f)})");
+        if (snap.CpuThermal is {Valid:true} trend)
+            sb.AppendLine(vi ? $"• Theo dõi tối đa 15 phút: {trend.Episodes} đợt nóng, {trend.LowLoadEpisodes} đợt bắt đầu khi tải thấp; liên tục {trend.HotSeconds:0} giây."
+                : $"• Up to 15-minute observation: {trend.Episodes} hot episodes, {trend.LowLoadEpisodes} starting at low load; {trend.HotSeconds:0}s continuous.");
         if (snap.PrimaryGpu != null)
             sb.AppendLine($"• GPU ({snap.PrimaryGpu.Name}): {FormattingHelper.FormatTemp(snap.PrimaryGpu.CoreTempC, f)}");
         else sb.AppendLine(vi ? "• GPU: chưa có số liệu" : "• GPU: no readings");
@@ -603,15 +622,15 @@ public sealed class JarvisAssistantService
             sb.AppendLine($"• {d.MediaType} ({d.Name}): {FormattingHelper.FormatTemp(d.TempC, f)}");
         if (snap.PrimaryFanRpm.HasValue)
             sb.AppendLine($"• {(vi ? "Quạt tản nhiệt" : "Fan Speed")}: {snap.DescribeFanTelemetry(vi)}");
-        if (snap.PrimaryFanRpm==null && snap.SensorAccessElevated && snap.Motherboard.Manufacturer.Equals("HP",StringComparison.OrdinalIgnoreCase))
-            sb.AppendLine(vi ? "• HP PC Hardware Diagnostics có thể kiểm tra quạt nếu máy hỗ trợ; không bảo đảm cung cấp RPM." : "• HP PC Hardware Diagnostics may test the fan where supported; RPM output is not guaranteed.");
         else
             sb.AppendLine((vi ? "• Quạt: chưa đọc được RPM. " : "• Fan: RPM unavailable. ") + snap.DescribeFanTelemetry(vi));
+        if (!snap.PrimarySystemFanRpm.HasValue && snap.SensorAccessElevated && OperationalFanReading.IsHp(snap.Motherboard.Manufacturer))
+            sb.AppendLine(vi ? "• HP PC Hardware Diagnostics có thể kiểm tra quạt nếu máy hỗ trợ; không bảo đảm cung cấp RPM." : "• HP PC Hardware Diagnostics may test the fan where supported; RPM output is not guaranteed.");
         if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.AcpiThermalZoneTempC.HasValue)
             sb.AppendLine(vi ? $"• Vùng ACPI (không phải CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}" :
                 $"• ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}");
         bool incomplete = !snap.Cpu.PackageTempC.HasValue || snap.PrimaryGpu?.CoreTempC == null
-            || snap.Drives.Count == 0 || snap.Drives.Any(d => !d.TempC.HasValue) || !snap.PrimaryFanRpm.HasValue;
+            || snap.Drives.Count == 0 || snap.Drives.Any(d => !d.TempC.HasValue) || !snap.PrimarySystemFanRpm.HasValue;
         bool hasThermal = snap.Cpu.PackageTempC.HasValue || snap.PrimaryGpu?.CoreTempC != null || snap.Drives.Any(d => d.TempC.HasValue);
 
         var topCpu = snap.TopProcesses.OrderByDescending(p => p.CpuPercent).FirstOrDefault();
