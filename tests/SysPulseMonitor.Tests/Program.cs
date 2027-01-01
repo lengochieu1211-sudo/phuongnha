@@ -981,5 +981,87 @@ Assert(reportAdvice.Contains("Gen 11")&&reportAdvice.Contains("Chưa xác minh n
 profileSnap.CpuThermal=new ThermalObservation{Valid=true,Level=2};
 Assert(WorkloadAdviceService.DescribeUptime(profileSnap,true).Contains("cân nhắc khởi động lại"),"Long uptime with measured heat advises save/review, not auto shutdown");
 Assert(WorkloadAdviceService.PollInterval(500,true,false,false)==5000&&WorkloadAdviceService.PollInterval(1000,true,false,true)==2000&&WorkloadAdviceService.PollInterval(500,true,true,false)==500&&WorkloadAdviceService.PollInterval(500,false,false,false)==500,"Eco polling retains responsive foreground and user off switch");
+
+// Cloud AI uses synthetic HTTP only: no keys, no outbound network, no system actions.
+using(var fake=new AiFixtureHandler(r=>r.RequestUri!.Query.Contains("pageToken")
+    ? """{"models":[{"name":"models/gemini-b","supportedGenerationMethods":["generateContent"]}]}"""
+    : """{"models":[{"name":"models/gemini-a","supportedGenerationMethods":["generateContent"]},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"p 2"}"""))
+using(var ai=new CloudAiClient(fake))
+{
+    var listed=await ai.ListModelsAsync(CloudAiProvider.Gemini,"test-key",CancellationToken.None);
+    Assert(listed.SequenceEqual(new[]{"gemini-a","gemini-b"})&&fake.Count==2,"Gemini catalog follows all pages and filters generation capability");
+    Assert(fake.LastUri.Contains("pageToken=p%202")&&fake.LastKey=="test-key"&&!fake.LastUri.Contains("test-key"),"Gemini key header only; cursor encoded");
+}
+using(var fake=new AiFixtureHandler(r=>r.RequestUri!.Query.Contains("after")
+    ? """{"data":[{"id":"claude-b"}],"has_more":false}"""
+    : """{"data":[{"id":"claude-a"}],"has_more":true,"last_id":"claude-a"}"""))
+using(var ai=new CloudAiClient(fake))
+{
+    Assert((await ai.ListModelsAsync(CloudAiProvider.Claude,"test-key",CancellationToken.None)).Count==2&&fake.Count==2&&fake.LastKey=="test-key","Claude follows cursor and separate credential header");
+}
+using(var fake=new AiFixtureHandler(_=>"""{"data":[{"id":"gpt-a"},{"id":"gpt-a"}],"has_more":false}"""))
+using(var ai=new CloudAiClient(fake))
+{
+    Assert((await ai.ListModelsAsync(CloudAiProvider.OpenAI,"test-key",CancellationToken.None)).SequenceEqual(new[]{"gpt-a"})&&fake.LastKey=="Bearer test-key","OpenAI exact catalog, dedup and Bearer auth");
+}
+using(var fake=new AiFixtureHandler(_=>"""{"data":[{"id":"groq-a"}]}"""))
+using(var ai=new CloudAiClient(fake))
+{
+    Assert((await ai.ListModelsAsync(CloudAiProvider.Groq,"test-key",CancellationToken.None)).Single()=="groq-a"&&fake.LastUri.StartsWith("https://api.groq.com/"),"Groq uses its own endpoint");
+}
+var aiTurns=new[]{new CloudAiTurn("user","Nhiệt độ CPU?")};
+foreach(var provider in Enum.GetValues<CloudAiProvider>())
+{
+    string answer=provider switch{
+        CloudAiProvider.Gemini=>"""{"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden"},{"text":"Tiếng Việt"}]}}]}""",
+        CloudAiProvider.Claude=>"""{"content":[{"type":"text","text":"Tiếng Việt"}]}""",
+        _=>"""{"choices":[{"message":{"content":"Tiếng Việt"}}]}"""};
+    using var fake=new AiFixtureHandler(_=>answer);
+    using var ai=new CloudAiClient(fake);
+    var result=await ai.AskAsync(provider,"test-key","model-a",aiTurns,CancellationToken.None);
+    Assert(result=="Tiếng Việt"&&fake.Count==1&&(fake.LastBody.Contains("model-a")== (provider!=CloudAiProvider.Gemini))&&!fake.LastBody.Contains("test-key")&&!fake.LastBody.Contains("tool_calls"),$"{provider}: one text-only request, native response extraction, no key or tool payload");
+}
+using(var fake=new AiFixtureHandler(_=>"""{"data":[{"id":"repeat"}],"has_more":true,"last_id":"repeat"}"""))
+using(var ai=new CloudAiClient(fake))
+{
+    bool rejected=false;try{await ai.ListModelsAsync(CloudAiProvider.OpenAI,"test-key",CancellationToken.None);}catch(CloudAiException){rejected=true;}
+    Assert(rejected&&fake.Count==2,"Repeated catalog cursor rejects partial result");
+}
+using(var fake=new AiFixtureHandler(_=>"""{"secret":"test-key"}""",System.Net.HttpStatusCode.Unauthorized))
+using(var ai=new CloudAiClient(fake))
+{
+    bool safe=false;try{await ai.AskAsync(CloudAiProvider.OpenAI,"test-key","model-a",aiTurns,CancellationToken.None);}catch(CloudAiException ex){safe=ex.Message.Contains("401")&&!ex.Message.Contains("test-key");}
+    Assert(safe&&fake.Count==1,"401 reports status without key or raw response; no retry");
+}
+using(var fake=new AiFixtureHandler(_=>new string('x',2*1024*1024+1)))
+using(var ai=new CloudAiClient(fake))
+{
+    bool rejected=false;try{await ai.ListModelsAsync(CloudAiProvider.Groq,"test-key",CancellationToken.None);}catch(CloudAiException){rejected=true;}
+    Assert(rejected,"Oversized response safely rejected");
+}
+using(var fake=new AiFixtureHandler(_=>"{}"))
+using(var ai=new CloudAiClient(fake))
+{
+    bool invalid=false;try{await ai.AskAsync(CloudAiProvider.Gemini,"test-key","../bad",aiTurns,CancellationToken.None);}catch(CloudAiException){invalid=true;}
+    Assert(invalid&&fake.Count==0,"Unsafe model path rejected before HTTP");
+    invalid=false;try{await ai.AskAsync(CloudAiProvider.OpenAI,"bad\r\nkey","model-a",aiTurns,CancellationToken.None);}catch(CloudAiException){invalid=true;}
+    Assert(invalid&&fake.Count==0,"Invalid key rejected before HTTP");
+    invalid=false;try{await ai.AskAsync(CloudAiProvider.OpenAI,"test-key","model-a",new[]{new CloudAiTurn("system","not allowed")},CancellationToken.None);}catch(CloudAiException){invalid=true;}
+    Assert(invalid&&fake.Count==0,"Untrusted role cannot become system message");
+}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+sealed class AiFixtureHandler(Func<System.Net.Http.HttpRequestMessage,string> response,
+    System.Net.HttpStatusCode status=System.Net.HttpStatusCode.OK) : System.Net.Http.HttpMessageHandler
+{
+    public int Count;
+    public string LastUri="",LastKey="",LastBody="";
+    protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage req,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();Count++;LastUri=req.RequestUri!.AbsoluteUri;
+        LastKey=req.Headers.Authorization?.ToString()??(req.Headers.TryGetValues("x-goog-api-key",out var g)?g.Single():req.Headers.TryGetValues("x-api-key",out var c)?c.Single():"");
+        LastBody=req.Content==null?"":await req.Content.ReadAsStringAsync(ct);
+        return new System.Net.Http.HttpResponseMessage(status){Content=new System.Net.Http.StringContent(response(req))};
+    }
+}

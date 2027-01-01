@@ -1,4 +1,4 @@
-# SysPulse Monitor 1.4.18 TEST — Compact update only
+# SysPulse Monitor 1.4.19 TEST — Compact update only
 
 System tools stage: session-only power timer (relative or local time), warning before due, user cancel, normal Windows shutdown/restart only after explicit confirmation, no forced shutdown or persistent privileged task. App review ranks CPU and RAM independently; close/hung app actions require selection, confirmation, same owner/session, exact process start time and noncritical non-Windows executable; never a process tree/background or system process. Offline workload advice distinguishes BIOS release from manufacture, preliminary Windows requirements from verified compatibility. Eco background UI interval, 3s process/15s partition scans, minimized UI paint suppression, long uptime only with symptoms, sensor-process self-load advisory. Cloud AI provider/chat/control extensions are not yet implemented.
 
@@ -33,7 +33,7 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
   - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows tùy chọn; UI mở ở quyền thường, đọc cảm biến nâng quyền riêng khi người dùng chọn.
 
-## TEST 1.4.18
+## TEST 1.4.19
 - Pulse audit: only exact explicit commands trigger actions; question/negation never auto-executes. Fixed on/off, target theme, CSV start/stop. Driver status, missing and stale telemetry are honest; fan status distinguishes no exposed fan, exposed-but-no-RPM, and measured RPM (including zero). Recheck newly available PawnIO even if CPU temperature already reads but fan RPM is absent. Mic requires matching offline Windows recognizer; recognized text is placed in the composer for review, never automatically sent. Voice R2 included in the full build; compact update reuses existing packs; existing voice selections/caches remain unchanged.
 - Pulse: Unicode multiline, IME composition guard, copy menu, aligned input/mic/send, exact language commands; responsive conversation and diagnostics.
 - Recursively enumerate nested hardware sensors, preserve owner; legitimate zero RPM distinct from unavailable. Physical CPU/fan depends on driver and hardware.
@@ -53,8 +53,8 @@ Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPul
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.18-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.18-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.19-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.19-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 
@@ -75,3 +75,7 @@ Default OFF. When enabled, the next launch of this installed Program Files app m
 Full Setup variant (not this compact update) first normal foreground launch prepares included R2 offline in background regardless of prior voice choice; does not switch voice, enable speech, or play sound. Existing R1 remains untouched. Portable prepares only when R2 is selected. Settings exposes preparation/verification status. Installed and portable selftest runs the same preparation function without playback.
 
 OEM references: Dell Command Monitor DCIM_NumericSensor (https://www.dell.com/support/manuals/en-us/command-monitor/dcm_rg_10.9/dcimnumericsensor?guid=guid-73240455-4440-463b-a011-b1c2e450053d&lang=en-us); Lenovo support fan diagnostics (https://pcsupport.lenovo.com/us/en/solutions/ht077046); ASUS Fan Xpert (https://www.asus.com/global/support/faq/1050426/); Acer NitroSense (https://community.acer.com/en/en/kb/articles/16481). These OEM tools do not imply a public live RPM API for every model. No automatic OEM driver/service installation.
+
+### Pulse AI nâng cao (1.4.19 TEST)
+Pulse vẫn mặc định xử lý cục bộ. Nút **AI** trên đầu bảng chat mở cuộc trò chuyện AI đám mây riêng, không gửi dữ liệu phần cứng/ảnh/chương trình tự động. Chọn OpenAI, Gemini, Claude hoặc Groq; nhập khóa của đúng nhà cung cấp; bấm **Tải model** (danh mục theo khóa, phân trang; Gemini lọc generateContent); chọn model hỗ trợ chat; bấm **Lưu API** nếu muốn giữ khóa bằng DPAPI theo Windows user. Mỗi lần gửi có xác nhận nội dung và số lượt ngữ cảnh, API có thể tính phí. Không có tự chuyển provider, chạy lệnh hay gửi telemetry. Nút Dừng hủy yêu cầu phía máy khách, không bảo đảm hủy phí của provider. Model hiện trong danh mục không đồng nghĩa tài khoản có quyền gọi mọi API. Không lưu lịch sử chat lên đĩa.
+Tài liệu API: https://developers.openai.com/api/reference/resources/models/methods/list ; https://ai.google.dev/api/models ; https://platform.claude.com/docs/en/api/models/list ; https://console.groq.com/docs/api-reference .

@@ -36,6 +36,7 @@ internal sealed class JarvisHudForm : Form
     private Button _btnLang = null!;
     private Button _btnMute = null!;
     private Button _btnBrief = null!;
+    private Button _btnCloudAi = null!;
     private Button _btnClose = null!;
     private FlowLayoutPanel _chatFlow = null!;
     private FlowLayoutPanel _chipsFlow = null!;
@@ -239,6 +240,9 @@ internal sealed class JarvisHudForm : Form
             _onSettingsChanged();
         };
 
+        _btnCloudAi = MakeHeaderBtn("AI", 34);
+        _btnCloudAi.Click += (_, _) => { _voice.StopListening(); using var cloud = new CloudAiForm(_settings.UseJarvisVietnamese); cloud.ShowDialog(this); };
+        _tips.SetToolTip(_btnCloudAi, "AI nâng cao / Advanced AI");
         _btnClose = MakeHeaderBtn("✕", 32);
         _btnClose.Click += (_, _) =>
         {
@@ -246,7 +250,7 @@ internal sealed class JarvisHudForm : Form
             Hide();
         };
 
-        rightBtns.Controls.AddRange(new Control[] { _btnLang, _btnBrief, _btnMute, _btnClose });
+        rightBtns.Controls.AddRange(new Control[] { _btnLang, _btnBrief, _btnCloudAi, _btnMute, _btnClose });
         _headerPanel.Controls.Add(titleStack);
         _headerPanel.Controls.Add(_wavePanel);
         _headerPanel.Controls.Add(rightBtns);
@@ -514,6 +518,7 @@ internal sealed class JarvisHudForm : Form
 
         ThemePalette.RefreshControlTree(this, invalidate: false);
         ThemePalette.StyleNeutralButton(_btnBrief);
+        ThemePalette.StyleNeutralButton(_btnCloudAi);
         ThemePalette.StyleNeutralButton(_btnClose);
         ThemePalette.StylePrimaryButton(_btnSend);
         UpdateLangButton();

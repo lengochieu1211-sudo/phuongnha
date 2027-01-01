@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.18 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.19 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -298,6 +298,36 @@ internal static class Program
             }
             hud.Hide();
         }
+        // Actual native cloud dialog; fixture key only, no HTTP or persistence to user settings.
+        string keyRoot=Path.Combine(Path.GetTempPath(),"syspulse-ai-smoke-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            CloudAiCredentialStore.Save(CloudAiProvider.Gemini,new("fixture-credential","fixture-model"),keyRoot);
+            if(CloudAiCredentialStore.Load(CloudAiProvider.Gemini,keyRoot)?.Key!="fixture-credential"||
+                CloudAiCredentialStore.Load(CloudAiProvider.OpenAI,keyRoot)!=null||
+                System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(keyRoot,"Gemini.dpapi"))).Contains("fixture-credential"))
+                throw new Exception("DPAPI credential separation or roundtrip failed");
+            CloudAiCredentialStore.Delete(CloudAiProvider.Gemini,keyRoot);
+            if(CloudAiCredentialStore.Load(CloudAiProvider.Gemini,keyRoot)!=null)throw new Exception("Credential deletion failed");
+        }
+        finally{if(Directory.Exists(keyRoot))Directory.Delete(keyRoot,true);}
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            ThemePalette.ApplyTheme(skin);
+            using var cloud=new CloudAiForm(true);cloud.Show();Application.DoEvents();
+            CheckRoundedControls(cloud);
+            var controls=Descendants(cloud).ToArray();
+            if(!controls.OfType<Button>().Any(b=>b.Text=="Tải model"&&b.Visible)||
+               !controls.OfType<Button>().Any(b=>b.Text=="Gửi AI"&&b.Visible)||
+               !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
+               !controls.OfType<TextBox>().Any(b=>b.UseSystemPasswordChar))
+                throw new Exception("Cloud AI dialog controls invalid");
+            using var shot=new Bitmap(cloud.Width,cloud.Height);
+            cloud.DrawToBitmap(shot,new Rectangle(Point.Empty,cloud.Size));
+            shot.Save(Path.Combine("ui-evidence",$"pulse-cloud-{skin}.png"));
+            cloud.Close();
+        }
+        Console.WriteLine("Pulse Cloud AI native four theme smoke and DPAPI key roundtrip: PASS (no network)");
         var remoteFixture = new HardwareSnapshot { IsAdministrator=false, SensorWorkerActive=true,
             Cpu=new CpuInfo { Name="Read-only elevated sensor fixture", PackageTempC=58, PawnIoInstalled=true } };
         form.UpdateSnapshot(remoteFixture);
