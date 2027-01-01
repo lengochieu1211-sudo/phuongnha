@@ -50,13 +50,22 @@ public class ConnectInstrumentedTest {
             assertTrue(act.getApplicationInfo().icon!=0);
             android.widget.Button nr=button(root,"Nhận file"),sg=button(root,"Gửi file");
             assertNotNull(nr);assertNotNull(sg);assertTrue(nr.isSelected());
-            android.widget.Button receive=button(root,"Bắt đầu nhận"),copy=button(root,"Sao chép"),choose=button(root,"Chọn ảnh / file");
+            android.widget.Button receive=button(root,"Bắt đầu nhận"),copy=button(root,"Sao chép"),choose=button(root,"Chọn file");
             assertNotNull(receive);assertNotNull(copy);assertNotNull(choose);
             assertTrue(receive.isShown());assertFalse(choose.isShown());assertFalse(copy.isEnabled());
             assertNotNull(receive.getCompoundDrawablesRelative()[0]);
             assertNotEquals(receive.getCurrentTextColor(),copy.getCurrentTextColor());
             sg.performClick();assertTrue(sg.isSelected());assertTrue(choose.isShown());assertFalse(receive.isShown());assertTrue(button(root,"Dừng").isShown());
-            nr.performClick();assertTrue(receive.isShown());assertFalse(choose.isShown());
+        });ins.waitForIdleSync();ins.runOnMainSync(()->{
+            android.view.View root=act.getWindow().getDecorView();
+            android.widget.Button choose=button(root,"Chọn file");
+            android.view.ViewGroup group=(android.view.ViewGroup)choose.getParent();
+            android.view.View action=group.getChildAt(1);
+            android.graphics.Rect bounds=new android.graphics.Rect();
+            assertTrue(action.getGlobalVisibleRect(bounds));
+            assertEquals("Send action must be fully visible at startup",action.getHeight(),bounds.height());
+            assertEquals(choose.getHeight(),action.getHeight());
+            button(root,"Nhận file").performClick();assertFalse(choose.isShown());
         });}finally{ins.runOnMainSync(act::finish);}
     }
     @Test public void actualAndroidTlsLoopback()throws Exception{

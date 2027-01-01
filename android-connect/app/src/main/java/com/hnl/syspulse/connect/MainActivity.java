@@ -87,8 +87,7 @@ public final class MainActivity extends Activity {
         TextView codeLabel=label("Mã ghép thiết bị",13);codeLabel.setTextColor(muted);sendCard.addView(codeLabel);
         sendCode=new EditText(this);sendCode.setTextColor(fg);sendCode.setHintTextColor(muted);sendCode.setTextSize(14);sendCode.setHint("Nhập mã ngắn hoặc mã SP1");sendCode.setSingleLine(false);sendCode.setMinLines(2);sendCode.setMaxLines(4);sendCode.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1024)});sendCode.setBackground(round(inputBg,border,6));sendCode.setPadding(dp(10),dp(8),dp(10),dp(8));sendCard.addView(sendCode,new LinearLayout.LayoutParams(-1,dp(70)));
         selectedFile=label("Chưa chọn file",13);selectedFile.setTextColor(muted);sendCard.addView(selectedFile);
-        LinearLayout select=row(sendCard);choose=button(select,"Chọn ảnh / file",false,"folder");
-        LinearLayout sendRow=row(sendCard);send=button(sendRow,"Gửi file",true,"send");
+        LinearLayout select=row(sendCard);choose=button(select,"Chọn file",false,"folder");choose.setContentDescription("Chọn ảnh hoặc file");send=button(select,"Gửi file",true,"send");
         LinearLayout footer=column();footer.setBackgroundColor(card);footer.setPadding(dp(14),dp(6),dp(14),dp(7));
         LinearLayout footerRow=new LinearLayout(this);footerRow.setOrientation(LinearLayout.HORIZONTAL);footerRow.setGravity(Gravity.CENTER_VERTICAL);footer.addView(footerRow);
         status=label("Sẵn sàng · Chỉ truyền trong LAN",12);status.setTextColor(muted);status.setPadding(0,dp(4),dp(5),dp(4));footerRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
