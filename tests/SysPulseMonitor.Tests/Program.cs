@@ -1168,6 +1168,41 @@ using(var discoverCts=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
     Assert(peers.Count==1&&peers[0].Port==5555&&peers[0].CertificateSha256==discoveryTicket.CertificateSha256,"Actual UDP loopback query and nonce-bound response");
     discoverCts.Cancel();try{await replyLoop;}catch(OperationCanceledException){}
 }
+
+// PC-to-PC short code: independently read certificate prefix plus one-use PIN.
+var samplePeer=new LanPeer(System.Net.IPAddress.Parse("192.168.1.7"),5555,new string('A',64));
+string shortCode=LanFileTransfer.ShortCode(samplePeer.CertificateSha256,"01234567");
+var shortTicket=LanFileTransfer.FromShortCode(samplePeer,shortCode);
+Assert(shortCode=="AAAA-AAAA-AAAA-01234567"&&shortTicket.Token=="PIN:01234567","Short code includes certificate prefix and 8-digit PIN");
+bool wrongPrefix=false;try{LanFileTransfer.FromShortCode(samplePeer,"BBBB-AAAA-AAAA-01234567");}catch(InvalidDataException){wrongPrefix=true;}
+Assert(wrongPrefix,"Mismatched discovered certificate prefix rejected before connection");
+Assert(LanFileTransfer.TokenMatches(new string('B',32),"01234567","PIN:01234567")&&!LanFileTransfer.TokenMatches(new string('B',32),"01234567","PIN:01234568"),"Short PIN match is exact and full SP1 token remains separate");
+string shortRoot=Path.Combine(Path.GetTempPath(),"syspulse-short-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(shortRoot);
+try
+{
+    var inputFile=Path.Combine(shortRoot,"input.bin");var dest=Path.Combine(shortRoot,"out.bin");File.WriteAllBytes(inputFile,new byte[]{9,8,7});
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        var peer=new LanPeer(System.Net.IPAddress.Loopback,session.Ticket.Port,session.Ticket.CertificateSha256);
+        var recv=session.ReceiveAsync((_,_)=>Task.FromResult<string?>(dest),null,cts.Token);
+        var send=LanFileTransfer.SendShortAsync(peer,session.PairingShortCode,inputFile,null,cts.Token,true);
+        try{await Task.WhenAll(send,recv);}catch{Console.WriteLine($"Short sender: {send.Exception}; receiver: {recv.Exception}");throw;}
+        Assert(await recv==dest&&File.ReadAllBytes(dest).SequenceEqual(new byte[]{9,8,7}),"Actual TLS PC short pairing transfer byte-for-byte");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        bool offered=false;var peer=new LanPeer(System.Net.IPAddress.Loopback,session.Ticket.Port,session.Ticket.CertificateSha256);
+        var recv=session.ReceiveAsync((_,_)=>{offered=true;return Task.FromResult<string?>(null);},null,cts.Token);
+        var wrong=session.PairingShortCode[..^1]+(session.PairingShortCode[^1]=='9'?"8":"9");
+        bool refused=false,receiverRejected=false;
+        try{await LanFileTransfer.SendShortAsync(peer,wrong,inputFile,null,cts.Token,true);}catch{refused=true;}
+        try{await recv;}catch{receiverRejected=true;}
+        Assert(refused&&receiverRejected&&!offered,"Wrong short PIN rejected before consent; one session consumed");
+    }
+}
+finally{Directory.Delete(shortRoot,true);}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

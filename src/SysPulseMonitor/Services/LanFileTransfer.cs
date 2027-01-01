@@ -49,7 +49,28 @@ public static class LanFileTransfer
         string stem=name.Split('.')[0].TrimEnd();
         return !new[]{"CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"}.Contains(stem,StringComparer.OrdinalIgnoreCase);
     }
-    internal static bool ValidOffer(LanOffer? o)=>o!=null&&ValidName(o.Name)&&o.Size is >=0 and <=MaxFileBytes&&Hex(o.Sha256,64)&&Hex(o.Token,32);
+    internal static bool IsPinToken(string? t)=>t!=null&&t.Length==12&&t.StartsWith("PIN:",StringComparison.Ordinal)&&t[4..].All(c=>c is >= '0' and <= '9');
+    internal static bool ValidOffer(LanOffer? o)=>o!=null&&ValidName(o.Name)&&o.Size is >=0 and <=MaxFileBytes&&Hex(o.Sha256,64)&&(Hex(o.Token,32)||IsPinToken(o.Token));
+    // Code combines an independently read 48-bit certificate fingerprint prefix and an 8-digit
+    // one-use PIN. Discovery never contains the PIN; sender does not transmit it before pinning TLS.
+    public static string ShortCode(string certificateSha256,string pin)
+    {
+        if(!Hex(certificateSha256,64)||!IsPinToken("PIN:"+pin))throw new InvalidDataException("Invalid short pairing code.");
+        string f=certificateSha256[..12].ToUpperInvariant();
+        return f[..4]+"-"+f[4..8]+"-"+f[8..12]+"-"+pin;
+    }
+    public static LanTicket FromShortCode(LanPeer peer,string code,bool loopbackFixture=false)
+    {
+        if(code.Length>32||!LanFileTransfer.IsPrivate(peer.Address,loopbackFixture)||peer.Port is <1 or >65535||!Hex(peer.CertificateSha256,64))
+            throw new InvalidDataException("Invalid peer or short code.");
+        string normalized=code.Trim().Replace("-","").ToUpperInvariant();
+        if(normalized.Length!=20||!Hex(normalized[..12],12)||!IsPinToken("PIN:"+normalized[12..])||
+           !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(normalized[..12]),Convert.FromHexString(peer.CertificateSha256[..12])))
+            throw new InvalidDataException("Short code does not match receiver fingerprint.");
+        return new(peer.Address.ToString(),peer.Port,peer.CertificateSha256,"PIN:"+normalized[12..]);
+    }
+    internal static bool TokenMatches(string expectedFull,string expectedPin,string supplied)
+        =>Hex(supplied,32)?SafeEqualsHex(expectedFull,supplied):IsPinToken(supplied)&&CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(expectedPin),System.Text.Encoding.ASCII.GetBytes(supplied[4..]));
     internal static bool SafeEqualsHex(string a,string b)=>CryptographicOperations.FixedTimeEquals(Convert.FromHexString(a),Convert.FromHexString(b));
     internal static async Task WriteFrame<T>(Stream s,T value,CancellationToken ct)
     {
@@ -66,9 +87,12 @@ public static class LanFileTransfer
         var data=new byte[len];await s.ReadExactlyAsync(data,ct).ConfigureAwait(false);
         return JsonSerializer.Deserialize<T>(data)??throw new InvalidDataException("Invalid frame.");
     }
-    public static async Task SendAsync(string pairing,string path,IProgress<long>? progress,CancellationToken ct,bool loopbackFixture=false)
+    public static Task SendAsync(string pairing,string path,IProgress<long>? progress,CancellationToken ct,bool loopbackFixture=false)
+        =>SendCoreAsync(DecodeTicket(pairing.Trim(),loopbackFixture),path,progress,ct);
+    public static Task SendShortAsync(LanPeer peer,string code,string path,IProgress<long>? progress,CancellationToken ct,bool loopbackFixture=false)
+        =>SendCoreAsync(FromShortCode(peer,code,loopbackFixture),path,progress,ct);
+    private static async Task SendCoreAsync(LanTicket t,string path,IProgress<long>? progress,CancellationToken ct)
     {
-        var t=DecodeTicket(pairing.Trim(),loopbackFixture);
         var name=Path.GetFileName(path);
         if(!ValidName(name))throw new InvalidDataException("Unsupported file name.");
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromMinutes(30));var token=deadline.Token;
@@ -116,10 +140,12 @@ public sealed class LanReceiveSession : IDisposable
     private readonly ECDsa _key;
     private readonly X509Certificate2 _cert;
     private readonly string _token;
+    private readonly string _pin;
     private readonly bool _fixture;
     private int _used;
     private readonly DateTimeOffset _created=DateTimeOffset.UtcNow;
     public LanTicket Ticket { get; }
+    public string PairingShortCode=>LanFileTransfer.ShortCode(Ticket.CertificateSha256,_pin);
     public LanReceiveSession(IPAddress local,bool loopbackFixture=false)
     {
         if(!LanFileTransfer.IsPrivate(local,loopbackFixture))throw new ArgumentException("Select a private local IPv4 address.");
@@ -141,6 +167,7 @@ public sealed class LanReceiveSession : IDisposable
         }
         else _cert=generated;
         _token=Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        _pin=RandomNumberGenerator.GetInt32(0,100_000_000).ToString("D8",System.Globalization.CultureInfo.InvariantCulture);
         _listener=new TcpListener(local,0); // one selected interface, no wildcard
         try{_listener.Start(1);}
         catch{_cert.Dispose();_key.Dispose();throw;}
@@ -175,7 +202,7 @@ public sealed class LanReceiveSession : IDisposable
                     await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions{ServerCertificate=_cert,EnabledSslProtocols=SslProtocols.Tls12|SslProtocols.Tls13,ClientCertificateRequired=false},handshake.Token).ConfigureAwait(false);
                     offer=await LanFileTransfer.ReadFrame<LanOffer>(ssl,handshake.Token).ConfigureAwait(false);
                 }
-                if(!LanFileTransfer.ValidOffer(offer)||!LanFileTransfer.SafeEqualsHex(_token,offer.Token))
+                if(!LanFileTransfer.ValidOffer(offer)||!LanFileTransfer.TokenMatches(_token,_pin,offer.Token))
                     throw new IOException("Invalid or expired pairing.");
                 string? destination;
                 using(var decision=CancellationTokenSource.CreateLinkedTokenSource(token))

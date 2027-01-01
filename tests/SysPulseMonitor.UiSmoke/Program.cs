@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.22 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.23 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -351,6 +351,7 @@ internal static class Program
                 !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
                 !controls.OfType<Button>().Any(b=>b.Text=="Sao chép mã"&&!b.Enabled)||
                 !controls.OfType<Button>().Any(b=>b.Text=="Mã QR"&&!b.Enabled)||
+                !controls.OfType<Label>().Any(l=>l.Text=="Mã ngắn PC"&&l.Visible)||
                 !controls.OfType<Button>().Any(b=>b.Text=="Tìm thiết bị"&&b.Enabled))
                 throw new Exception("Connect fresh UI not safe/visible");
             foreach(var width in new[]{660,560})
