@@ -45,7 +45,7 @@ internal sealed class LanTransferForm : Form
         ButtonStyle(_find,L("Tìm thiết bị","Find devices"));
         sendActions.Controls.AddRange(new Control[]{_browse,_send,_stop,_find});Span(grid,sendActions,9);
         Span(grid,_progress,10);Span(grid,ConnectDialogLayout.Footer(_status),11);
-        var projectionActions=Flow();ButtonStyle(_projection,L("Chiếu màn hình / TV","Project screen / TV"));
+        var projectionActions=Flow();ButtonStyle(_projection,L("Chiếu màn hình","Project screen"));
         ButtonStyle(_assistance,L("Hỗ trợ từ xa","Remote assistance"));
         projectionActions.Controls.AddRange(new Control[]{_projection,_assistance});Span(grid,projectionActions,12);
         ThemePalette.StyleComboBox(_ip);
@@ -54,8 +54,8 @@ internal sealed class LanTransferForm : Form
         _refresh.Click+=(_,_)=>RefreshAdresses();
         _qr.Click+=(_,_)=>ShowPairingQr();
         _find.Click+=async(_,_)=>await FindDevices();
-        _projection.Click+=(_,_)=>{if(_busy!=null)return;using var dlg=new ProjectionForm(_vi);dlg.ShowDialog(this);};
-        _assistance.Click+=(_,_)=>{if(_busy!=null)return;using var dlg=new AssistanceForm(_vi);dlg.ShowDialog(this);};
+        _projection.Click+=(_,_)=>{if(_busy!=null)return;using var dlg=new LanScreenShareForm(_vi,true);dlg.ShowDialog(this);};
+        _assistance.Click+=(_,_)=>{if(_busy!=null)return;using var dlg=new LanScreenShareForm(_vi,false);dlg.ShowDialog(this);};
         _copy.Click+=(_,_)=>{if(_receiveCode.TextLength!=0)try{Clipboard.SetText(_receiveCode.Text);_status.Text=L("Đã sao chép; chỉ gửi mã cho người tin cậy","Copied. Share only with a trusted person.");}catch{_status.Text=L("Không sao chép được","Clipboard unavailable");}};
         _browse.Click+=(_,_)=>{using var dlg=new OpenFileDialog{CheckFileExists=true,Multiselect=false};if(dlg.ShowDialog(this)==DialogResult.OK){_path=dlg.FileName;_file.Text=Path.GetFileName(_path);}};
         _stop.Click+=(_,_)=>_busy?.Cancel();

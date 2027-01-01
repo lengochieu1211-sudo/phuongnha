@@ -1542,6 +1542,78 @@ Assert(new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần 
 Assert(FormattingHelper.SensorNameLabel("CPU Package",true)=="Toàn bộ CPU" && FormattingHelper.SensorNameLabel("CPU Core #1",true)=="Nhân CPU 1" && FormattingHelper.SensorNameLabel("Fan #2",true)=="Quạt 2","Vietnamese known sensor labels");
 Assert(FormattingHelper.SensorNameLabel("CPU Package",false)=="CPU Package" && FormattingHelper.SensorNameLabel("Intel vendor sensor",true)=="Intel vendor sensor","English and vendor sensor names preserved");
 Assert(DiagnosticsService.LocalizeProgress("Sequential Write (64 MB) on C:/...",true).Contains("Ghi tuần tự") && DiagnosticsService.LocalizeProgress("Sequential Write (64 MB) on C:/...",false)=="Sequential Write (64 MB) on C:/...","Diagnostic phase translated without changing raw English");
+
+Assert(AssistanceLauncher.EvaluateReceiving(0,1)==AssistanceReceivePolicy.OrganizationBlocked &&
+       AssistanceLauncher.EvaluateReceiving(null,0)==AssistanceReceivePolicy.Disabled &&
+       AssistanceLauncher.EvaluateReceiving(null,null)==AssistanceReceivePolicy.Unknown,"Remote Assistance policy and missing distinction");
+Assert(AssistanceLauncher.InterpretProcess(true,false,null).State==AssistanceLaunchState.Requested &&
+       AssistanceLauncher.InterpretProcess(false,false,null).State==AssistanceLaunchState.Failed &&
+       AssistanceLauncher.InterpretProcess(false,true,7).State==AssistanceLaunchState.Failed,"Shell activation is unverified, missing binary and nonzero exits fail");
+Assert(AssistanceLauncher.FromException(new System.ComponentModel.Win32Exception(1155)).State==AssistanceLaunchState.Missing &&
+       AssistanceLauncher.FromException(new System.ComponentModel.Win32Exception(1223)).State==AssistanceLaunchState.Cancelled &&
+       AssistanceLauncher.FromException(new System.ComponentModel.Win32Exception(5)).State==AssistanceLaunchState.Blocked,"Launcher error codes and cancellation distinguished");
+byte[] screenFixtureJpeg={255,216,255,192,0,11,8,0,1,0,1,1,1,17,0,255,217};
+Assert(LanScreenShare.ValidJpeg(screenFixtureJpeg),"Screen frame envelope with bounded JPEG dimensions");
+var oversizedScreen=(byte[])screenFixtureJpeg.Clone();oversizedScreen[9]=7;
+Assert(!LanScreenShare.ValidJpeg(oversizedScreen)&&!LanScreenShare.ValidJpeg(new byte[LanScreenShare.MaxJpegBytes+1]),"Oversized screen image rejected before decode");
+bool screenCrossRejected=false;try{LanScreenShare.Decode(LanFileTransfer.EncodeTicket(new LanTicket("127.0.0.1",12345,new string('A',64),new string('B',32))),true);}catch(InvalidDataException){screenCrossRejected=true;}
+Assert(screenCrossRejected,"File transfer ticket cannot open screen session");
+
+using(var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+using(var viewerStop=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
+{
+    int captures=0,approved=0,received=0;
+    var server=host.ShareAsync((_,_)=>{approved++;return Task.FromResult(true);},_=>{captures++;return Task.FromResult(screenFixtureJpeg);},()=>{},stop.Token);
+    try{await LanScreenShare.ViewAsync(host.Code,(bytes,_)=>{if(!bytes.SequenceEqual(screenFixtureJpeg))throw new IOException("Fixture mismatch");received++;if(received>=2)viewerStop.Cancel();return Task.CompletedTask;},()=>{},viewerStop.Token,true);}catch(OperationCanceledException){}catch(IOException){}
+    try{await server;}catch(OperationCanceledException){}catch(IOException){}
+    Assert(approved==1&&captures>=2&&received==2,"Pinned TLS loopback screen frames only after explicit approval, viewer stop cancels");
+}
+using(var stop=new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
+{
+    int captures=0;
+    var server=host.ShareAsync((_,_)=>Task.FromResult(false),_=>{captures++;return Task.FromResult(screenFixtureJpeg);},()=>{},stop.Token);
+    bool denied=false;try{await LanScreenShare.ViewAsync(host.Code,(_,_)=>Task.CompletedTask,()=>{},stop.Token,true);}catch(IOException){denied=true;}
+    await server;
+    Assert(denied&&captures==0,"Sharer decline prevents all capture");
+}
+using(var stop=new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
+{
+    int approvals=0,captures=0;
+    var server=host.ShareAsync((_,_)=>{approvals++;return Task.FromResult(true);},_=>{captures++;return Task.FromResult(screenFixtureJpeg);},()=>{},stop.Token);
+    bool rejected=false;
+    try{await LanScreenShare.ViewAsync(LanScreenShare.Encode(host.Ticket with{Token=new string('A',32)}),(_,_)=>Task.CompletedTask,()=>{},stop.Token,true);}catch(IOException){rejected=true;}catch(System.Security.Authentication.AuthenticationException){rejected=true;}
+    try{await server;}catch(IOException){}
+    Assert(rejected&&approvals==0&&captures==0,"Invalid screen ticket never prompts or captures");
+}
+using(var stop=new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
+{
+    int approvals=0,captures=0;
+    var server=host.ShareAsync((_,_)=>{approvals++;return Task.FromResult(true);},_=>{captures++;return Task.FromResult(screenFixtureJpeg);},()=>{},stop.Token);
+    bool rejected=false;try{await LanScreenShare.ViewAsync(LanScreenShare.Encode(host.Ticket with{CertificateSha256=new string('A',64)}),(_,_)=>Task.CompletedTask,()=>{},stop.Token,true);}catch(System.Security.Authentication.AuthenticationException){rejected=true;}catch(IOException){rejected=true;}
+    try{await server;}catch(IOException){}catch(System.Security.Authentication.AuthenticationException){}
+    Assert(rejected&&approvals==0&&captures==0,"Wrong TLS certificate pin never prompts or captures");
+}
+using(var stop=new CancellationTokenSource())
+using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
+{
+    stop.CancelAfter(100);
+    bool stopped=false;try{await host.ShareAsync((_,_)=>Task.FromResult(true),_=>Task.FromResult(screenFixtureJpeg),()=>{},stop.Token);}catch(OperationCanceledException){stopped=true;}
+    Assert(stopped,"Waiting screen share listener closes on cancellation");
+}
+using(var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+using(var viewerStop=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
+{
+    int received=0;bool viewerEnded=false;
+    var server=host.ShareAsync((_,_)=>Task.FromResult(true),_=>Task.FromResult(screenFixtureJpeg),()=>{},stop.Token);
+    try{await LanScreenShare.ViewAsync(host.Code,(_,_)=>{received++;stop.Cancel();return Task.CompletedTask;},()=>{},viewerStop.Token,true);}catch(IOException){viewerEnded=true;}catch(OperationCanceledException){viewerEnded=true;}
+    try{await server;}catch(OperationCanceledException){}catch(IOException){}
+    Assert(received==1&&viewerEnded,"Sharer stops active stream and receiver detects disconnect");
+}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

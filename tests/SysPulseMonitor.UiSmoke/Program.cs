@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.46 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.47 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -861,7 +861,7 @@ internal static class Program
                 if(!Find("Bắt đầu nhận","Start receiving").Visible||!Find("Gửi tệp","Send file").Visible||
                    Find("Dừng","Stop").Enabled||Find("Sao chép mã","Copy code").Enabled||Find("Mã QR","QR code").Enabled||
                    !controls.OfType<Label>().Any(l=>l.Text==(vi?"Mã ngắn PC":"PC short code")&&l.Visible)||
-                   !Find("Tìm thiết bị","Find devices").Enabled||!Find("Chiếu màn hình / TV","Project screen / TV").Enabled||
+                   !Find("Tìm thiết bị","Find devices").Enabled||!Find("Chiếu màn hình","Project screen").Enabled||
                    !Find("Hỗ trợ từ xa","Remote assistance").Enabled)
                     throw new Exception("Connect fresh UI not safe/visible");
                 foreach(var width in new[]{660,560})
@@ -920,7 +920,7 @@ internal static class Program
             foreach(var vi in new[]{true,false})
             {
                 var launches=new List<AssistanceDestination>();bool succeed=true;
-                using var dialog=new AssistanceForm(vi,dest=>{launches.Add(dest);return succeed;});
+                using var dialog=new AssistanceForm(vi,dest=>{launches.Add(dest);return new AssistanceLaunchResult(succeed?AssistanceLaunchState.Requested:AssistanceLaunchState.Failed);},new AssistanceReadiness(true,AssistanceReceivePolicy.Disabled,false));
                 dialog.Show();Application.DoEvents();CheckRoundedControls(dialog);
                 if(launches.Count!=0)throw new Exception("Assistance launched on open");
                 var lan=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở hỗ trợ từ xa":"Open Remote Assistance"));
@@ -942,12 +942,36 @@ internal static class Program
                 dialog.Close();
             }
         }
-        int badAssistanceCalls=0;
-        if(AssistanceForm.TryLaunch((AssistanceDestination)99,_=>{badAssistanceCalls++;return true;})||badAssistanceCalls!=0||
-           AssistanceForm.TryLaunch(AssistanceDestination.QuickAssist,_=>throw new IOException("Synthetic error")))
-            throw new Exception("Assistance invalid/failed target accepted");
-        Console.WriteLine("Remote assistance native four themes VI/EN, fixed Windows tool launch and fallback: PASS (no actual remote session)");
 
+        // New independent screen sharing form: no desktop capture, real pairing or network calls
+        // from UI fixtures. Verify the exact UI is reached and readable before user initiates.
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            ThemePalette.ApplyTheme(skin);
+            foreach(var vi in new[]{true,false})
+            {
+                using var dialog=new LanScreenShareForm(vi,true,true);
+                dialog.Show();Application.DoEvents();dialog.Size=dialog.MinimumSize;dialog.PerformLayout();Application.DoEvents();
+                CheckRoundedControls(dialog);CheckDialogGeometry(dialog);
+                var controls=Descendants(dialog).OfType<Button>().ToArray();
+                if(!controls.Any(b=>b.Text==(vi?"Tạo mã chia sẻ":"Create share code")) ||
+                   !controls.Any(b=>b.Text==(vi?"Yêu cầu xem":"Request viewing")) ||
+                   controls.Single(b=>b.Text==(vi?"Dừng":"Stop")).Enabled ||
+                   controls.Single(b=>b.Text==(vi?"Cho phép xem":"Allow viewing")).Enabled)
+                    throw new Exception("Screen-share consent/idle action state incorrect");
+                if(Descendants(dialog).OfType<TextBox>().Any(t=>t.TextLength>0))throw new Exception("Screen-sharing secret generated before user action");
+                using(var shot=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(shot,new Rectangle(Point.Empty,dialog.Size));shot.Save(Path.Combine("ui-evidence",$"native-screen-share-{skin}-{(vi?"vi":"en")}.png"));}
+                dialog.Close();
+            }
+        }
+        using(var image=new Bitmap(1280,720))
+        using(var bytes=new MemoryStream())
+        {
+            using(var g=Graphics.FromImage(image))g.Clear(Color.RoyalBlue);
+            image.Save(bytes,System.Drawing.Imaging.ImageFormat.Jpeg);
+            if(!LanScreenShare.ValidJpeg(bytes.ToArray()))throw new Exception("Actual bounded native JPEG encoding rejected");
+        }
+        Console.WriteLine("Native SysPulse view-only sharing UI four themes VI/EN and actual synthetic JPEG encoding: PASS. No desktop capture or peer connected.");
 
         // QR library rendered with artificial ticket; never generates a live pairing secret in screenshots.
         using(var generator=new QRCoder.QRCodeGenerator())

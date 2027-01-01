@@ -29,6 +29,8 @@
     <Compile Include="../../src/SysPulseMonitor/Services/SensorBridgeProtocol.cs" Link="Services/SensorBridgeProtocol.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/CloudAiClient.cs" Link="Services/CloudAiClient.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/LocalAiActionPlan.cs" Link="Services/LocalAiActionPlan.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/LanScreenShare.cs" Link="Services/LanScreenShare.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/AssistanceLauncher.cs" Link="Services/AssistanceLauncher.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/LanFileTransfer.cs" Link="Services/LanFileTransfer.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/LanDiscovery.cs" Link="Services/LanDiscovery.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/TelemetryValues.cs" Link="Services/TelemetryValues.cs" />
