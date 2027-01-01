@@ -322,9 +322,19 @@ internal static class Program
                !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
                !controls.OfType<TextBox>().Any(b=>b.UseSystemPasswordChar))
                 throw new Exception("Cloud AI dialog controls invalid");
-            using var shot=new Bitmap(cloud.Width,cloud.Height);
-            cloud.DrawToBitmap(shot,new Rectangle(Point.Empty,cloud.Size));
-            shot.Save(Path.Combine("ui-evidence",$"pulse-cloud-{skin}.png"));
+            foreach(var width in new[]{690,580})
+            {
+                cloud.Width=width;cloud.PerformLayout();Application.DoEvents();
+                foreach(var combo in controls.OfType<ComboBox>())
+                    if(combo.FlatStyle!=FlatStyle.Flat||combo.DrawMode!=DrawMode.OwnerDrawFixed||combo.Right>combo.Parent!.ClientSize.Width)
+                        throw new Exception("Cloud dropdown does not match theme or clipped");
+                foreach(var button in controls.OfType<Button>().Where(b=>b.Visible))
+                    if(button.Right>button.Parent!.ClientSize.Width+1||button.Bottom>button.Parent.ClientSize.Height+1)
+                        throw new Exception("Cloud action clipped: "+button.Text);
+                using var shot=new Bitmap(cloud.Width,cloud.Height);
+                cloud.DrawToBitmap(shot,new Rectangle(Point.Empty,cloud.Size));
+                shot.Save(Path.Combine("ui-evidence",$"pulse-cloud-{skin}-{width}.png"));
+            }
             cloud.Close();
         }
         Console.WriteLine("Pulse Cloud AI native four theme smoke and DPAPI key roundtrip: PASS (no network)");

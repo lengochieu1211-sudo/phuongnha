@@ -9,13 +9,13 @@ internal sealed class CloudAiForm : Form
 {
     private readonly bool _vi;
     private readonly CloudAiClient _client=new();
-    private readonly ComboBox _provider=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
-    private readonly TextBox _key=new(){UseSystemPasswordChar=true,MaxLength=4096,Dock=DockStyle.Fill};
-    private readonly ComboBox _model=new(){DropDownStyle=ComboBoxStyle.DropDown,Dock=DockStyle.Fill,MaxLength=256};
+    private readonly ComboBox _provider=new(){DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,Dock=DockStyle.Fill};
+    private readonly TextBox _key=new(){UseSystemPasswordChar=true,MaxLength=4096,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
+    private readonly ComboBox _model=new(){DropDownStyle=ComboBoxStyle.DropDown,FlatStyle=FlatStyle.Flat,Dock=DockStyle.Fill,MaxLength=256};
     private readonly CheckBox _showKey=new(){AutoSize=true};
     private readonly Label _status=new(){AutoEllipsis=true,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
-    private readonly TextBox _history=new(){Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,WordWrap=true};
-    private readonly TextBox _question=new(){Multiline=true,Dock=DockStyle.Fill,MaxLength=8000,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
+    private readonly TextBox _history=new(){Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,WordWrap=true};
+    private readonly TextBox _question=new(){Multiline=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill,MaxLength=8000,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
     private readonly Button _load=new(),_save=new(),_forget=new(),_send=new(),_stop=new(),_newChat=new();
     private readonly List<CloudAiTurn> _turns=new();
     private CancellationTokenSource? _pending;
@@ -28,15 +28,17 @@ internal sealed class CloudAiForm : Form
         _vi=vi;Text=L("Pulse · AI nâng cao","Pulse · Advanced AI");
         Icon=ThemePalette.LoadAppIcon();Font=new Font("Segoe UI",9.5f);StartPosition=FormStartPosition.CenterParent;
         Size=new Size(690,650);MinimumSize=new Size(580,550);Tag="window";
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=8,Padding=new Padding(14),Tag="window"};
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=9,Padding=new Padding(14),Tag="window"};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,116));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int h in new[]{32,36,36,36,36})grid.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute,25));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute,84));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
         Controls.Add(grid);
         var intro=new Label{Dock=DockStyle.Fill,Text=L("Chat AI đám mây · Chỉ gửi nội dung bạn nhập, không tự gửi dữ liệu máy.","Cloud AI · Sends only your typed conversation, never automatic device data."),TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
         Span(grid,intro,0);
+        StyleCombo(_provider);StyleCombo(_model);
         _provider.Items.AddRange(new object[]{"OpenAI","Google Gemini","Anthropic Claude","Groq"});
         grid.Controls.Add(Caption(L("Nhà cung cấp","Provider")),0,1);grid.Controls.Add(_provider,1,1);
         grid.Controls.Add(Caption("API key"),0,2);grid.Controls.Add(_key,1,2);
@@ -45,13 +47,15 @@ internal sealed class CloudAiForm : Form
         ButtonStyle(_load,L("Tải model","Load models"));ButtonStyle(_save,L("Lưu API","Save API"));ButtonStyle(_forget,L("Xóa API","Forget API"));
         _showKey.Text=L("Hiện khóa","Show key");_showKey.Margin=new Padding(10,8,0,0);
         actions.Controls.AddRange(new Control[]{_load,_save,_forget,_showKey});
-        Span(grid,actions,4);Span(grid,_history,5);Span(grid,_question,6);
+        Span(grid,actions,4);Span(grid,_history,5);
+        Span(grid,new Label{Text=L("Tin nhắn","Message"),Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Tag="secondary"},6);
+        Span(grid,_question,7);
         var footer=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Margin=Padding.Empty,Tag="window"};
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int w in new[]{100,82,82})footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,w));
         ButtonStyle(_newChat,L("Chat mới","New chat"));ButtonStyle(_stop,L("Dừng","Stop"));ButtonStyle(_send,L("Gửi AI","Send AI"),true);
         footer.Controls.Add(_status,0,0);footer.Controls.Add(_newChat,1,0);footer.Controls.Add(_stop,2,0);footer.Controls.Add(_send,3,0);
-        Span(grid,footer,7);
+        Span(grid,footer,8);
         _question.PlaceholderText=L("Nhập câu hỏi hoặc mô tả triệu chứng máy…","Type a question or describe a PC symptom…");
         _history.Text=L("Pulse AI nâng cao — trả lời tư vấn, không thực thi lệnh.\r\n","Pulse Advanced AI — advisory only; no command execution.\r\n");
         _provider.SelectedIndexChanged+=(_,_)=>LoadProvider();
@@ -77,6 +81,22 @@ internal sealed class CloudAiForm : Form
     {
         b.Text=title;b.AutoSize=true;b.Height=30;b.Margin=new Padding(0,3,6,3);
         if(primary)ThemePalette.StylePrimaryButton(b);else ThemePalette.StyleNeutralButton(b);
+    }
+    // Match SettingsPanel's flat native dropdown; draw menu/selected item with shared theme palette.
+    private static void StyleCombo(ComboBox combo)
+    {
+        combo.DrawMode=DrawMode.OwnerDrawFixed;
+        combo.FlatStyle=FlatStyle.Flat;
+        combo.DrawItem+=(_,e)=>
+        {
+            bool selected=(e.State&DrawItemState.Selected)!=0 && (e.State&DrawItemState.ComboBoxEdit)==0;
+            using var bg=new SolidBrush(selected?ThemePalette.BgCardHover:ThemePalette.BgInput);
+            e.Graphics.FillRectangle(bg,e.Bounds);
+            string value=e.Index>=0&&e.Index<combo.Items.Count?combo.GetItemText(combo.Items[e.Index]):combo.Text;
+            TextRenderer.DrawText(e.Graphics,value,combo.Font,e.Bounds,ThemePalette.TextPrimary,
+                TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
+            if(selected)e.DrawFocusRectangle();
+        };
     }
     private void ResetChat(bool clearDraft)
     {
