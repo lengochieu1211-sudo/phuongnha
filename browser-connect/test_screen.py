@@ -21,13 +21,13 @@ with sync_playwright() as p:
  cb=b.new_context(viewport={'width':390,'height':844},color_scheme='dark')
  a=ca.new_page();c=cb.new_page()
  # Test-only synthetic moving screen. Production code always invokes browser getDisplayMedia on user click.
- a.add_init_script("""() => {window.testCaptureCalls=0;window.testCaptureMode='normal';window.testTrack=null;window.testPending=null;
+ a.add_init_script("""(() => {window.testCaptureCalls=0;window.testCaptureMode='normal';window.testTrack=null;window.testPending=null;
  function fixture(){const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;let k=0;const ctx=canvas.getContext('2d');
  function draw(){ctx.fillStyle='#075985';ctx.fillRect(0,0,640,360);ctx.fillStyle='#fff';ctx.font='bold 32px sans-serif';ctx.fillText('SysPulse Connect TEST',30,65);ctx.font='20px sans-serif';ctx.fillText('Khung hinh mo phong',30,105);ctx.fillStyle='#38bdf8';ctx.fillRect(30,160,Math.floor((++k%100)/100*530)+10,40);}
  draw();const timer=setInterval(draw,80);const stream=canvas.captureStream(12);const track=stream.getVideoTracks()[0];window.testTrack=track;window.testCanvasTimer=timer;return stream;}
  Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:()=>{window.testCaptureCalls++;if(window.testCaptureMode==='deny')return Promise.reject(new DOMException('fixture denial','NotAllowedError'));if(window.testCaptureMode==='pending')return new Promise(resolve=>{window.testPending=()=>resolve(fixture());});return Promise.resolve(fixture());}});
  window.testEnd=()=>{window.testTrack.stop();window.testTrack.dispatchEvent(new Event('ended'));clearInterval(window.testCanvasTimer);};
- }""")
+ })()""")
  for page in [a,c]:
   page.on('pageerror',lambda e:errors.append(str(e)))
   page.on('request',lambda r:external.append(r.url) if not r.url.startswith(url) else None)
@@ -51,7 +51,7 @@ with sync_playwright() as p:
    c.locator('#match').check();c.locator('#confirm').click();expect(a.locator('#share')).to_be_enabled(timeout=22000)
    expect(c.locator('#preview')).to_be_hidden()
  def stream():
-  before=a.evaluate('window.testCaptureCalls')
+  before=a.evaluate('window.testCaptureCalls');assert isinstance(before,int), 'Synthetic fixture did not initialize'
   pair();assert a.evaluate('window.testCaptureCalls')==before
   expect(c.locator('#share')).to_be_hidden()
   a.locator('#share').click();expect(a.locator('#sessionState')).to_contain_text('ĐANG CHIA SẺ')
