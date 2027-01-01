@@ -300,6 +300,7 @@ internal sealed class DiagnosticsPanel : Panel
         _maintenanceDetail=new TextBox{Name="MaintenanceEvidenceDetail",Dock=DockStyle.Top,Height=112,Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,
             BackColor=ThemePalette.BgInput,ForeColor=ThemePalette.TextPrimary,AccessibleName=vi?"Chi tiết dữ liệu và hướng dẫn bảo trì":"Full maintenance evidence and guidance"};
         _maintenanceGrid.SelectionChanged+=(_,_)=>ShowMaintenanceDetail();
+        _maintenanceGrid.CurrentCellChanged+=(_,_)=>ShowMaintenanceDetail();
         card.Controls.Add(_maintenanceDetail);card.Controls.Add(_maintenanceGrid);return card;
     }
     private void ShowMaintenanceDetail()
