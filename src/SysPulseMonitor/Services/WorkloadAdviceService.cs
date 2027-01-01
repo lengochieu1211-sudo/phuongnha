@@ -34,9 +34,9 @@ public static class WorkloadAdviceService
         b.AppendLine(profile switch
         {
             "cad"=>vi?"CAD: kiểm tra tốc độ một nhân, RAM, GPU và bản vẽ 2D/3D cụ thể; không chỉ dựa số nhân. Đối chiếu AutoCAD theo phiên bản.":"CAD: check single-core performance, RAM, GPU and the drawing workload; compare the exact AutoCAD version.",
-            "excel"=>vi?"Excel: file lớn cần RAM sẵn có, bộ Office 64-bit và kiểm tra thời gian tính công thức trước khi đề xuất nâng cấp.":"Excel: large files benefit from available RAM, suitable 64-bit Office and measured calculation time before upgrading.",
-            "ai"=>vi?"AI offline: phụ thuộc model, lượng RAM/VRAM, CPU/GPU và thời gian xử lý; chưa đo tốc độ thì không xếp hạng.":"Offline AI depends on model, RAM/VRAM, CPU/GPU and measured runtime; no benchmark means no ranking.",
-            _=>vi?"Chọn CAD, Excel hoặc AI offline để tư vấn theo mục đích sử dụng.":"Choose CAD, Excel or offline AI for workload-specific guidance."
+            "excel"=>vi?"Excel: tệp lớn cần RAM sẵn có, bộ Office 64-bit và kiểm tra thời gian tính công thức trước khi đề xuất nâng cấp.":"Excel: large files benefit from available RAM, suitable 64-bit Office and measured calculation time before upgrading.",
+            "ai"=>vi?"AI ngoại tuyến: phụ thuộc mô hình, lượng RAM/VRAM, CPU/GPU và thời gian xử lý; chưa đo tốc độ thì không xếp hạng.":"Offline AI depends on model, RAM/VRAM, CPU/GPU and measured runtime; no benchmark means no ranking.",
+            _=>vi?"Chọn CAD, Excel hoặc AI ngoại tuyến để tư vấn theo mục đích sử dụng.":"Choose CAD, Excel or offline AI for workload-specific guidance."
         });
         if(snap.Memory.TotalGb>0 && snap.Memory.LoadPercent>=90)
             b.AppendLine(vi?"RAM hiện cao; cần kiểm tra paging và mức kéo dài, chưa đủ để kết luận cần nâng RAM.":"Memory use is high; verify paging and persistence before recommending more RAM.");

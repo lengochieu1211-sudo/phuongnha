@@ -17,6 +17,7 @@ public sealed class ReminderService
     private bool _writeBlocked;
     public string? LastPersistenceError { get; private set; }
     public string? LoadWarning { get; private set; }
+    public string LoadWarningText(bool vi)=>_writeBlocked?(vi?"Không đọc được nhắc nhở. Đã khóa ghi để bảo toàn dữ liệu.":"Reminders could not be read. Writes are blocked to protect data."):(vi?"Không đọc được nhắc nhở. Đã giữ bản lỗi để khôi phục.":"Reminders could not be read. A recovery copy was preserved.");
     private DateTime _lastTempAlertUtc = DateTime.MinValue;
     private DateTime _lastGpuTempAlertUtc = DateTime.MinValue;
     private DateTime _lastDiskAlertUtc = DateTime.MinValue;

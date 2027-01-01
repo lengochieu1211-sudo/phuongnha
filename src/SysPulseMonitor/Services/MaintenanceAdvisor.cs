@@ -52,7 +52,7 @@ public static class MaintenanceAdvisor
         string boardEvidence=boardTemp==null?L("Chưa đọc được nhiệt độ bo mạch.","Board temperature unavailable."):$"{boardTemp.Name}: {FormattingHelper.FormatTemp(boardTemp.Value,fahrenheit)}";
         boardEvidence+=" · "+(voltage.Count==0?L("Chưa đọc được điện áp.","Voltage unavailable."):string.Join(", ",voltage.Select(s=>$"{s.Name}: {s.Value:0.###} V")));
         rows.Add(new("board",L("Bo mạch","Motherboard"),boardTemp!=null||voltage.Count>0?MaintenanceLevel.Monitor:MaintenanceLevel.Unverified,boardEvidence,
-            L("Đối chiếu giới hạn đúng model/OEM; không dùng ngưỡng CPU cho bo mạch hoặc kết luận nguồn lỗi từ điện áp không rõ đường cấp.","Compare the exact model's OEM limits; do not apply CPU thresholds to boards or diagnose PSU faults from unknown rails.")));
+            L("Đối chiếu giới hạn theo đúng mẫu máy của hãng; không dùng ngưỡng CPU cho bo mạch hoặc kết luận nguồn lỗi từ điện áp không rõ đường cấp.","Compare the exact model's OEM limits; do not apply CPU thresholds to boards or diagnose PSU faults from unknown rails.")));
         if(snap.Drives.Count==0)rows.Add(new("storage",L("Ổ cứng","Storage"),MaintenanceLevel.Unverified,L("Chưa phát hiện ổ đĩa.","No drives detected."),L("Kiểm tra lại quyền đọc và thiết bị.","Recheck read access and drives.")));
         foreach(var drive in snap.Drives)
         {

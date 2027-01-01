@@ -25,6 +25,7 @@ public static class SettingsService
     private static bool _writesBlocked;
     public static string? LastPersistenceError { get; private set; }
     public static string? LoadWarning { get; private set; }
+    public static string LoadWarningText(bool vi)=>_writesBlocked?(vi?"Không đọc được cấu hình. Đã khóa ghi để bảo toàn dữ liệu.":"Settings could not be read. Writes are blocked to protect data."):(vi?"Không đọc được cấu hình. Đã giữ bản lỗi để khôi phục.":"Settings could not be read. A recovery copy was preserved.");
 
     public static AppSettings Load()
     {

@@ -127,7 +127,7 @@ public sealed class JarvisAssistantService
               $"• Sức khỏe máy: {health.DisplayScore} • CPU {cpuTemp} • RAM {(snap.Memory.TotalGb > 0 ? FormattingHelper.FormatPercent(snap.Memory.LoadPercent) : "--")}{batPart}\n" +
               $"• Hôm nay: {DateTime.Now:dd/MM/yyyy} • {lunar.FullLabel(true)}" +
               (!string.IsNullOrEmpty(lunar.HolidayVi) ? $"\n★ {lunar.HolidayVi}" : "") +
-              "\n\nBạn có thể gõ hoặc bấm nút Micro để hỏi về nhiệt độ, độ chai pin, máy lag, lịch Âm hoặc ra lệnh trực tiếp."
+              "\n\nBạn có thể gõ hoặc bấm nút Micrô để hỏi về nhiệt độ, độ chai pin, máy chậm, lịch Âm hoặc ra lệnh trực tiếp."
             : $"{greetingTimeEn}, I am Pulse.\n" +
               $"{statusLineEn}\n" +
               $"• System Health: {health.DisplayScore} • CPU {cpuTemp} • RAM {(snap.Memory.TotalGb > 0 ? FormattingHelper.FormatPercent(snap.Memory.LoadPercent) : "--")}{batPart}\n" +
@@ -294,7 +294,7 @@ public sealed class JarvisAssistantService
                 alerts.Add(new JarvisSentinelAlert(
                     "ram-high",
                     vi ? $"RAM gần đầy ({snap.Memory.LoadPercent:0}%)" : $"High RAM Pressure ({snap.Memory.LoadPercent:0}%)",
-                    vi ? $"Bộ nhớ RAM đã sử dụng {snap.Memory.UsedGb:0.1}/{snap.Memory.TotalGb:0.#} GB ({snap.Memory.LoadPercent:0}%).{topAppVi}\nHướng dẫn: Đóng bớt tab trình duyệt hoặc ứng dụng không cần thiết để tránh giật lag."
+                    vi ? $"Bộ nhớ RAM đã sử dụng {snap.Memory.UsedGb:0.1}/{snap.Memory.TotalGb:0.#} GB ({snap.Memory.LoadPercent:0}%).{topAppVi}\nHướng dẫn: Đóng bớt thẻ trình duyệt hoặc ứng dụng không cần thiết để tránh giật, chậm."
                        : $"RAM usage is at {snap.Memory.UsedGb:0.1}/{snap.Memory.TotalGb:0.#} GB ({snap.Memory.LoadPercent:0}%).{topAppEn}\nGuidance: Close unused browser tabs or heavy apps to prevent stuttering.",
                     vi ? $"Lưu ý! Bộ nhớ RAM đang đầy {Math.Round(snap.Memory.LoadPercent)} phần trăm.{topAppVi}"
                        : $"Memory alert. RAM usage is at {Math.Round(snap.Memory.LoadPercent)} percent.",
@@ -302,7 +302,7 @@ public sealed class JarvisAssistantService
                     JarvisSeverity.Warning,
                     new List<JarvisQuickAction>
                     {
-                        new(vi ? "⚡ Xem Top Ứng dụng" : "⚡ Top Processes", JarvisActionType.SendFollowUp, -1, vi ? "Máy bị lag" : "Why is PC slow"),
+                        new(vi ? "⚡ Xem ứng dụng dùng nhiều tài nguyên" : "⚡ Top Processes", JarvisActionType.SendFollowUp, -1, vi ? "Máy chạy chậm" : "Why is PC slow"),
                         new(vi ? "📊 Tab Tổng quan" : "📊 Overview", JarvisActionType.OpenTab, 0)
                     }));
             }
@@ -391,9 +391,9 @@ public sealed class JarvisAssistantService
                 alerts.Add(new JarvisSentinelAlert(
                     "bat-wear",
                     vi ? $"Độ chai pin cao ({wear:0.#}%)" : $"Elevated Battery Wear ({wear:0.#}%)",
-                    vi ? $"Pin laptop đã chai {wear:0.#}% (sức khỏe còn {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)}). Bạn có thể xuất Báo cáo Pin Windows chuyên sâu ở mục Kiểm tra máy để theo dõi."
+                    vi ? $"Pin máy tính xách tay đã chai {wear:0.#}% (sức khỏe còn {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)}). Bạn có thể xuất Báo cáo Pin Windows chuyên sâu ở mục Kiểm tra máy để theo dõi."
                        : $"Laptop battery wear is at {wear:0.#}% (health {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)}). Consider generating a Windows Battery Report in PC Diagnostics.",
-                    vi ? $"Lưu ý sức khỏe pin: Pin laptop của bạn đã chai {Math.Round(wear)} phần trăm."
+                    vi ? $"Lưu ý sức khỏe pin: Pin máy tính xách tay của bạn đã chai {Math.Round(wear)} phần trăm."
                        : $"Battery health notice. Battery wear is currently at {Math.Round(wear)} percent.",
                     $"Battery health notice. Wear level is at {Math.Round(wear)} percent.",
                     JarvisSeverity.Warning,
@@ -497,16 +497,16 @@ public sealed class JarvisAssistantService
             return Reply("Đổi trạng thái cửa sổ nổi.", "Toggle floating overlay.", JarvisActionType.ToggleFloating);
 
         if (Exact("bat taskbar", "bat thanh tac vu", "show taskbar", "enable taskbar"))
-            return Reply("Bật thông số trên Taskbar.", "Enable taskbar telemetry.", JarvisActionType.SetTaskbarOn);
+            return Reply("Bật thông số trên thanh tác vụ.", "Enable taskbar telemetry.", JarvisActionType.SetTaskbarOn);
         if (Exact("tat taskbar", "tat thanh tac vu", "hide taskbar", "disable taskbar"))
-            return Reply("Tắt thông số trên Taskbar.", "Disable taskbar telemetry.", JarvisActionType.SetTaskbarOff);
-        if (Exact("doi trang thai taskbar", "toggle taskbar"))
-            return Reply("Đổi trạng thái thông số Taskbar.", "Toggle taskbar telemetry.", JarvisActionType.ToggleTaskbar);
+            return Reply("Tắt thông số trên thanh tác vụ.", "Disable taskbar telemetry.", JarvisActionType.SetTaskbarOff);
+        if (Exact("doi trang thai thanh tac vu", "doi trang thai taskbar", "toggle taskbar"))
+            return Reply("Đổi trạng thái thông số thanh tác vụ.", "Toggle taskbar telemetry.", JarvisActionType.ToggleTaskbar);
 
-        if (Exact("liquid glass toi", "glass toi", "dark glass", "liquid glass dark", "chuyen sang liquid glass toi", "bat liquid glass toi"))
-            return Reply("Chọn giao diện Glass Tối.", "Select Liquid Glass Dark.", JarvisActionType.SetLiquidGlassDark);
-        if (Exact("liquid glass", "liqui glass", "glass mode", "bat liquid glass", "chuyen sang liquid glass", "bat giao dien liquid glass nhu iphone", "giao dien iphone"))
-            return Reply("Chọn giao diện Liquid Glass.", "Select Liquid Glass.", JarvisActionType.SetLiquidGlass);
+        if (Exact("kinh toi", "kinh long toi", "liquid glass toi", "glass toi", "dark glass", "liquid glass dark", "chuyen sang liquid glass toi", "bat liquid glass toi"))
+            return Reply("Chọn giao diện kính tối.", "Select Liquid Glass Dark.", JarvisActionType.SetLiquidGlassDark);
+        if (Exact("kinh sang", "kinh long sang", "liquid glass", "liqui glass", "glass mode", "bat liquid glass", "chuyen sang liquid glass", "bat giao dien liquid glass nhu iphone", "giao dien iphone"))
+            return Reply("Chọn giao diện kính sáng.", "Select Liquid Glass.", JarvisActionType.SetLiquidGlass);
         if (Exact("che do toi", "giao dien toi", "dark mode", "bat giao dien toi"))
             return Reply("Chọn giao diện Tối.", "Select Dark theme.", JarvisActionType.SetThemeDark);
         if (Exact("che do sang", "giao dien sang", "light mode", "bat giao dien sang"))
@@ -536,7 +536,7 @@ public sealed class JarvisAssistantService
                 : Reply("Xin quyền riêng cho tiến trình đọc cảm biến; Windows sẽ yêu cầu xác nhận.",
                     "Request elevation for the sensor reader only; Windows will ask for confirmation.", JarvisActionType.ElevateAdmin);
 
-        if (Exact("test man hinh", "kiem tra diem chet", "dead pixel test", "screen test"))
+        if (Exact("test man hinh", "kiem tra man hinh", "kiem tra diem chet", "dead pixel test", "screen test"))
             return Reply("Mở kiểm tra điểm chết màn hình; ESC để thoát.", "Open dead pixel test; Esc to exit.", JarvisActionType.RunDeadPixelTest);
         if (Exact("test phim", "test ban phim", "kiem tra ban phim", "keyboard test"))
             return Reply("Mở kiểm tra bàn phím.", "Open keyboard test.", JarvisActionType.RunKeyboardTest);
@@ -555,17 +555,17 @@ public sealed class JarvisAssistantService
 
         // Reject stale telemetry instead of reporting it as live (commands and calendar remain usable).
         if (DateTime.Now - snap.Timestamp > TimeSpan.FromSeconds(Math.Max(30, settings.RefreshIntervalMs / 1000.0 * 3)) &&
-            ContainsAny(q, "cpu", "gpu", "nhiet do", "temp", "temperature", "temperatures", "quat", "fan", "pin", "battery", "ram", "memory", "dung luong", "o cung", "storage", "ssd", "disk", "driver", "pawnio", "tinh trang", "status", "trang thai", "overview", "lag", "slow"))
+            ContainsAny(q, "cpu", "gpu", "nhiet do", "temp", "temperature", "temperatures", "quat", "fan", "pin", "battery", "ram", "memory", "dung luong", "o cung", "storage", "ssd", "disk", "driver", "trinh dieu khien", "pawnio", "tinh trang", "status", "trang thai", "overview", "lag", "cham", "slow"))
             return Reply($"Dữ liệu phần cứng gần nhất lúc {snap.Timestamp:HH:mm:ss}; chưa có mẫu mới. Mở Kiểm tra máy để kiểm tra kết nối cảm biến.",
                 $"The latest hardware sample was at {snap.Timestamp:HH:mm:ss}; no fresh sample is available. Open PC Diagnostics to check sensor access.",
                 actions: new() { new(vi ? "Mở Kiểm tra máy" : "Open Diagnostics", JarvisActionType.OpenTab, 6) });
         // Read-only routing. Specific topics before broad words, and full word boundaries.
-        if (ContainsAny(q, "pawnio", "driver", "quyen admin", "quyen cam bien", "administrator") &&
+        if (ContainsAny(q, "pawnio", "driver", "trinh dieu khien", "quyen quan tri", "quyen admin", "quyen cam bien", "administrator") &&
             !ContainsAny(q, "nhiet do", "thermal", "temp", "quat", "fan"))
         {
             string viStatus = snap.Cpu.PawnIoInstalled switch { true => "Đã phát hiện PawnIO.", false => "Chưa phát hiện PawnIO.", _ => "Chưa xác minh được PawnIO." };
             string enStatus = snap.Cpu.PawnIoInstalled switch { true => "PawnIO detected.", false => "PawnIO not detected.", _ => "PawnIO state is unverified." };
-            return Reply($"{viStatus} Quyền cảm biến: {(snap.SensorAccessElevated ? "đã cấp" : "chưa cấp")}. Vào CPU > Driver PawnIO để cài ngoại tuyến khi cần. Không tự cài driver.",
+            return Reply($"{viStatus} Quyền cảm biến: {(snap.SensorAccessElevated ? "đã cấp" : "chưa cấp")}. Vào CPU để cài trình điều khiển PawnIO ngoại tuyến khi cần. Không tự cài.",
                 $"{enStatus} Sensor access: {(snap.SensorAccessElevated ? "active" : "not granted")}. Open CPU > PawnIO driver to install offline if needed. No automatic installation.",
                 actions: new() { new(vi ? "Mở CPU" : "Open CPU", JarvisActionType.OpenTab, 1) });
         }
@@ -588,7 +588,7 @@ public sealed class JarvisAssistantService
             return BuildNetworkResponse(snap, settings);
 
         if (ContainsAny(q, "taskbar", "thanh tac vu", "cua so noi", "overlay", "floating"))
-            return Reply($"Thông số Taskbar: {(settings.ShowTaskbarOverlay ? "bật" : "tắt")}; cửa sổ nổi: {(settings.ShowFloatingOverlay ? "bật" : "tắt")}. Chọn Tùy chọn để chỉnh. Câu hỏi không thay đổi trạng thái.",
+            return Reply($"Thông số thanh tác vụ: {(settings.ShowTaskbarOverlay ? "bật" : "tắt")}; cửa sổ nổi: {(settings.ShowFloatingOverlay ? "bật" : "tắt")}. Chọn Tùy chọn để chỉnh. Câu hỏi không thay đổi trạng thái.",
                 $"Taskbar telemetry: {(settings.ShowTaskbarOverlay ? "on" : "off")}; floating overlay: {(settings.ShowFloatingOverlay ? "on" : "off")}. Open Settings to adjust. No state changed.", actions: SettingsAction());
         if (ContainsAny(q, "liquid glass", "liqui glass", "kinh long", "giao dien", "theme"))
             return Reply("Giao diện hiện tại: " + settings.ThemeMode + ". Có thể chọn giao diện trong Tùy chọn. Chưa đổi giao diện.",
@@ -610,7 +610,7 @@ public sealed class JarvisAssistantService
         if (ContainsAny(q, "tong quan", "trang thai", "tinh trang", "bao cao", "status", "overview", "on khong", "khoe khong", "summary"))
             return BuildStatusBriefing(snap, settings);
 
-        return Reply("Pulse là trợ lý cục bộ theo quy tắc, chưa hiểu câu hỏi này. Hãy hỏi nhiệt độ, pin, RAM, cấu hình, driver, ổ cứng hoặc âm lịch. Không có thao tác nào được thực hiện.",
+        return Reply("Pulse là trợ lý cục bộ theo quy tắc, chưa hiểu câu hỏi này. Hãy hỏi nhiệt độ, pin, RAM, cấu hình, trình điều khiển, ổ cứng hoặc âm lịch. Không có thao tác nào được thực hiện.",
             "Pulse is a local rule-based assistant and did not understand this request. Ask about temperatures, battery, RAM, specs, drivers, storage or the calendar. No action was taken.",
             actions: new() { new(vi ? "Xem hướng dẫn" : "Show help", JarvisActionType.SendFollowUp, -1, vi ? "Hướng dẫn" : "Help") });
     }
@@ -691,7 +691,7 @@ public sealed class JarvisAssistantService
 
         var sb = new StringBuilder();
         sb.AppendLine(vi ? "🌡 PHÂN TÍCH NHIỆT ĐỘ & TẢN NHIỆT" : "🌡 THERMAL & COOLING ANALYSIS");
-        sb.AppendLine($"• CPU Package: {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)} ({(vi ? "ngưỡng cảnh báo" : "warn")} {FormattingHelper.FormatTemp(settings.TempWarningC, f)} / {(vi ? "nguy hiểm" : "crit")} {FormattingHelper.FormatTemp(settings.TempCriticalC, f)})");
+        sb.AppendLine( $"• {(vi?"Toàn bộ CPU":"CPU Package")}: {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)} ({(vi ? "ngưỡng cảnh báo" : "warn")} {FormattingHelper.FormatTemp(settings.TempWarningC, f)} / {(vi ? "nguy hiểm" : "crit")} {FormattingHelper.FormatTemp(settings.TempCriticalC, f)})");
         if (snap.CpuThermal is {Valid:true} trend)
         {
             sb.AppendLine("• "+ThermalAdviser.AlertDetail(trend,vi,"CPU",f));
@@ -748,7 +748,7 @@ public sealed class JarvisAssistantService
             ? $"Nhiệt độ CPU là {Math.Round(FormattingHelper.ToDisplayTemp(snap.Cpu.PackageTempC.Value, f))} độ {(f ? "F" : "C")}" +
               (snap.PrimaryGpu?.CoreTempC is float g ? $", GPU {Math.Round(FormattingHelper.ToDisplayTemp(g, f))} độ {(f ? "F" : "C")}." : ".") +
               (sev >= JarvisSeverity.Warning ? " Nhiệt độ đang hơi cao, bạn nên kiểm tra tản nhiệt."  : incomplete ? " Chưa đủ dữ liệu đánh giá toàn bộ máy." : " Các nhiệt độ đo được trong ngưỡng.")
-            : "Hiện chưa đọc được cảm biến nhiệt độ CPU. Hãy kiểm tra quyền cảm biến, driver và khả năng phần cứng.";
+            : "Hiện chưa đọc được cảm biến nhiệt độ CPU. Hãy kiểm tra quyền cảm biến, trình điều khiển và khả năng phần cứng.";
 
         string spokenEn = snap.Cpu.PackageTempC.HasValue
             ? $"CPU temperature is {Math.Round(FormattingHelper.ToDisplayTemp(snap.Cpu.PackageTempC.Value, f))} degrees" +
@@ -759,7 +759,7 @@ public sealed class JarvisAssistantService
         var actions = new List<JarvisQuickAction>
         {
             new(vi ? "🌡 Mở Tất cả cảm biến" : "🌡 All Sensors", JarvisActionType.OpenTab, 5),
-            new(vi ? "🔥 Stress Test tản nhiệt" : "🔥 Thermal Stress Test", JarvisActionType.OpenTab, 6)
+            new(vi ? "🔥 Kiểm tra tản nhiệt" : "🔥 Thermal Stress Test", JarvisActionType.OpenTab, 6)
         };
         if (!snap.SensorAccessElevated)
             actions.Add(new(vi ? "🛡 Mở quyền cảm biến" : "🛡 Enable sensor access", JarvisActionType.ElevateAdmin));
@@ -847,7 +847,7 @@ public sealed class JarvisAssistantService
             sb.AppendLine(vi?$"• Tiến trình đọc cảm biến SysPulse: CPU {FormattingHelper.FormatPercent(snap.MonitorCpuPercent)}, RAM {(snap.MonitorMemoryMb.HasValue?$"{snap.MonitorMemoryMb:0} MB":"—")}.":$"• SysPulse sensor process: CPU {FormattingHelper.FormatPercent(snap.MonitorCpuPercent)}, RAM {(snap.MonitorMemoryMb.HasValue?$"{snap.MonitorMemoryMb:0} MB":"—")}.");
         sb.AppendLine(WorkloadAdviceService.DescribeUptime(snap,vi));
         if (sev >= JarvisSeverity.Warning)
-            sb.AppendLine(vi ? "\n🛠 Khuyến nghị: Đóng các ứng dụng/tab trình duyệt chiếm RAM/CPU cao ở danh sách trên, hoặc kiểm tra RAM tại mục Kiểm tra máy." : "\n🛠 Guidance: Close top memory/CPU consumers above or run a RAM integrity check in PC Diagnostics.");
+            sb.AppendLine(vi ? "\n🛠 Khuyến nghị: Đóng các ứng dụng/thẻ trình duyệt chiếm RAM/CPU cao ở danh sách trên, hoặc kiểm tra RAM tại mục Kiểm tra máy." : "\n🛠 Guidance: Close top memory/CPU consumers above or run a RAM integrity check in PC Diagnostics.");
 
         var top = snap.TopProcesses.FirstOrDefault();
         string spokenVi = (snap.Memory.TotalGb > 0 ? $"RAM dùng {Math.Round(snap.Memory.LoadPercent)} phần trăm. " : "Chưa đọc được RAM. ") +
@@ -866,7 +866,7 @@ public sealed class JarvisAssistantService
             {
                 new(vi ? "📊 Tab Tổng quan" : "📊 Overview", JarvisActionType.OpenTab, 0),
                 new(vi ? "Xem & xử lý ứng dụng" : "Review apps", JarvisActionType.OpenProcessTools),
-                new(vi ? "🧪 Test RAM" : "🧪 RAM Test", JarvisActionType.OpenTab, 6)
+                new(vi ? "🧪 Kiểm tra RAM" : "🧪 RAM Test", JarvisActionType.OpenTab, 6)
             });
     }
 
@@ -985,7 +985,7 @@ public sealed class JarvisAssistantService
         bool vi = settings.UseJarvisVietnamese;
         var text = vi
             ? $"🌐 MẠNG & THỜI GIAN HOẠT ĐỘNG\n" +
-              $"• Card mạng: {(string.IsNullOrWhiteSpace(snap.Network.ActiveAdapter) ? "--" : snap.Network.ActiveAdapter)}\n" +
+              $"• Bộ điều hợp mạng: {(string.IsNullOrWhiteSpace(snap.Network.ActiveAdapter) ? "--" : snap.Network.ActiveAdapter)}\n" +
               $"• Tốc độ hiện tại: ↓ {FormattingHelper.FormatNetSpeed(snap.Network.DownloadBytesPerSec)}  |  ↑ {FormattingHelper.FormatNetSpeed(snap.Network.UploadBytesPerSec)}\n" +
               $"• Thời gian bật máy (Uptime): {snap.Motherboard.Uptime:d\\d\\ hh\\h\\ mm\\m\\ ss\\s}"
             : $"🌐 NETWORK & SYSTEM UPTIME\n" +
@@ -1000,7 +1000,7 @@ public sealed class JarvisAssistantService
             JarvisSeverity.Nominal,
             new List<JarvisQuickAction>
             {
-                new(vi ? "🌐 Test Ping & Jitter" : "🌐 Ping & Jitter Test", JarvisActionType.OpenTab, 6)
+                new(vi ? "🌐 Đo độ trễ mạng" : "🌐 Ping & Jitter Test", JarvisActionType.OpenTab, 6)
             });
     }
 
@@ -1009,15 +1009,15 @@ public sealed class JarvisAssistantService
         bool vi = settings.UseJarvisVietnamese;
         string text = vi
             ? "🤖 HƯỚNG DẪN TƯƠNG TÁC VỚI Pulse\n" +
-              "• Hỏi thông số: \"Tình trạng máy\", \"Nhiệt độ\", \"Độ chai pin\", \"Sao máy lag?\", \"Ổ cứng\", \"Cấu hình\", \"Âm lịch hôm nay\".\n" +
-              "• Điều khiển trực tiếp: \"Kiểm tra máy\", \"Cài phần mềm\", \"Test màn hình\", \"Test phím\", \"Test chuột\", \"Bật/tắt cửa sổ nổi\", \"Bật/tắt Taskbar\", \"Đổi giao diện\", \"Ghi CSV\", \"Tắt tiếng\".\n" +
-              "• Nhập giọng nói: Bấm Micro nếu Windows có bộ nhận dạng offline đúng ngôn ngữ; kiểm tra văn bản rồi gửi. Giọng đọc AI không đồng nghĩa có nhận dạng tiếng Việt offline.\n" +
-              "• Phím tắt toàn cục: Ctrl+Alt+J (Mở Pulse), Ctrl+Alt+F (Nổi), Ctrl+Alt+X (Xuyên chuột), Ctrl+Alt+T (Taskbar)."
+              "• Hỏi thông số: \"Tình trạng máy\", \"Nhiệt độ\", \"Độ chai pin\", \"Sao máy chậm?\", \"Ổ cứng\", \"Cấu hình\", \"Âm lịch hôm nay\".\n" +
+              "• Điều khiển trực tiếp: \"Kiểm tra máy\", \"Cài phần mềm\", \"Kiểm tra màn hình\", \"Kiểm tra bàn phím\", \"Kiểm tra chuột\", \"Bật/tắt cửa sổ nổi\", \"Bật/tắt thanh tác vụ\", \"Đổi giao diện\", \"Ghi CSV\", \"Tắt tiếng\".\n" +
+              "• Nhập giọng nói: Bấm Micrô nếu Windows có bộ nhận dạng ngoại tuyến đúng ngôn ngữ; kiểm tra văn bản rồi gửi. Giọng đọc AI không đồng nghĩa có nhận dạng tiếng Việt ngoại tuyến.\n" +
+              "• Phím tắt toàn cục: Ctrl+Alt+J (Mở Pulse), Ctrl+Alt+F (Nổi), Ctrl+Alt+X (Xuyên chuột), Ctrl+Alt+T (Thanh tác vụ)."
             : "🤖 Pulse INTERACTION GUIDE\n" +
               "• Ask Telemetry: \"System status\", \"Temperatures\", \"Battery wear\", \"Why is PC slow?\", \"Storage\", \"Hardware specs\", \"Lunar calendar\".\n" +
               "• Direct Commands: \"PC Diagnostics\", \"Install apps\", \"Dead pixel test\", \"Keyboard test\", \"Mouse test\", \"Toggle floating\", \"Toggle taskbar\", \"Dark mode\", \"Log CSV\", \"Mute\".\n" +
               "• Voice Input: Use Mic if Windows has a matching offline recognizer; review recognized text before sending.\n" +
-              "• Global Hotkeys: Ctrl+Alt+J (Summon Pulse), Ctrl+Alt+F (Floating), Ctrl+Alt+X (Click-through), Ctrl+Alt+T (Taskbar).";
+              "• Global Hotkeys: Ctrl+Alt+J (Summon Pulse), Ctrl+Alt+F (Floating), Ctrl+Alt+X (Click-through), Ctrl+Alt+T (Thanh tác vụ).";
 
         return new JarvisResponse(
             text,

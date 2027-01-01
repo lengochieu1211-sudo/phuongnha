@@ -1539,6 +1539,9 @@ var stalePulse=new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi
 Assert(stalePulse.Text.Contains("Chưa xác minh cấu hình hiện tại")&&stalePulse.Text.Contains("trước đây")&&stalePulse.Text.Contains("Bo mạch")&&stalePulse.Text.Contains("Lần quét trước")&&stalePulse.Text.Contains("Fixture New"),"Stale Pulse comparison labels historical change and localizes hardware type");
 staleHardware.HardwareBaselineScanUtc=freshClock;staleHardware.HardwareBaselineScanFailed=true;
 Assert(new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",staleHardware,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("Chưa xác minh cấu hình hiện tại"),"Failed current scan cannot be narrated as current");
+Assert(FormattingHelper.SensorNameLabel("CPU Package",true)=="Toàn bộ CPU" && FormattingHelper.SensorNameLabel("CPU Core #1",true)=="Nhân CPU 1" && FormattingHelper.SensorNameLabel("Fan #2",true)=="Quạt 2","Vietnamese known sensor labels");
+Assert(FormattingHelper.SensorNameLabel("CPU Package",false)=="CPU Package" && FormattingHelper.SensorNameLabel("Intel vendor sensor",true)=="Intel vendor sensor","English and vendor sensor names preserved");
+Assert(DiagnosticsService.LocalizeProgress("Sequential Write (64 MB) on C:/...",true).Contains("Ghi tuần tự") && DiagnosticsService.LocalizeProgress("Sequential Write (64 MB) on C:/...",false)=="Sequential Write (64 MB) on C:/...","Diagnostic phase translated without changing raw English");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

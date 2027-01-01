@@ -439,7 +439,7 @@ internal sealed class MainForm : Form
         _secGpu.Text = vi ? "Card đồ họa (GPU)" : "Graphics (GPU)";
         _secDrives.Text = vi ? "Ổ cứng: nhiệt độ và tình trạng (HDD / SSD / NVMe)" : "Storage Drives — HDD / SSD / NVMe Temperature & SMART";
         _secParts.Text = vi ? "Phân vùng ổ đĩa (C:, D:, ...)" : "Logical Partitions (C:, D:, ...)";
-        SetHeaders(_dgvGpus, vi ? new[] { "GPU", "Nhiệt độ", "Tải GPU", "Xung nhịp", "VRAM", "Công suất / Quạt", "Driver" }
+        SetHeaders(_dgvGpus, vi ? new[] { "GPU", "Nhiệt độ", "Tải GPU", "Xung nhịp", "VRAM", "Công suất / Quạt", "Trình điều khiển" }
                                 : new[] { "GPU", "Temperature", "Load", "Clock", "VRAM", "Power / Fan", "Driver" });
         SetHeaders(_dgvDrives, vi ? new[] { "Ổ cứng", "Loại", "Dung lượng", "Nhiệt độ", "Sức khỏe SMART", "Đọc / Ghi", "Tình trạng" }
                                   : new[] { "Drive", "Type", "Capacity", "Temperature", "SMART Health", "Read / Write", "Status" });
@@ -464,8 +464,8 @@ internal sealed class MainForm : Form
         bool vi = _settings.IsVietnamese;
         var text = _settings.ThemeMode switch
         {
-            AppThemeMode.LiquidGlass => "💧 Liquid Glass",
-            AppThemeMode.LiquidGlassDark => vi ? "🌌 Glass Tối" : "🌌 Glass Dark",
+            AppThemeMode.LiquidGlass => vi ? "💧 Kính sáng" : "💧 Liquid Glass",
+            AppThemeMode.LiquidGlassDark => vi ? "🌌 Kính tối" : "🌌 Glass Dark",
             AppThemeMode.Light => vi ? "☀ Sáng" : "☀ Light",
             AppThemeMode.SystemAuto => ThemePalette.IsLightMode ? "☀ Auto" : "☾ Auto",
             _ => vi ? "☾ Tối" : "☾ Dark"
@@ -1121,7 +1121,7 @@ internal sealed class MainForm : Form
             return;
         }
         if (MessageBox.Show(this, vi
-                ? "SysPulse đã tích hợp bộ cài chính thức PawnIO 2.2.0 có chữ ký. Cài driver dùng chung để đọc cảm biến CPU/quạt? Không cần Internet. Windows sẽ hỏi quyền Admin. Tùy phần cứng, một số cảm biến vẫn có thể không đọc được."
+                ? "SysPulse đã tích hợp bộ cài chính thức PawnIO 2.2.0 có chữ ký. Cài trình điều khiển dùng chung để đọc cảm biến CPU/quạt? Không cần Internet. Windows sẽ hỏi quyền quản trị. Tùy phần cứng, một số cảm biến vẫn có thể không đọc được."
                 : "SysPulse includes the official signed PawnIO 2.2.0 installer. Install the shared sensor driver for CPU/fan readings? No Internet required. Windows will request Administrator permission. Some hardware may still not expose sensors.",
             title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
@@ -1148,7 +1148,7 @@ internal sealed class MainForm : Form
             ? "Đã có PawnIO dùng chung trên máy; SysPulse không cài đè. Bật quyền cảm biến ở thanh trạng thái. Nếu vẫn thiếu số liệu, hãy mở lại ứng dụng; phần cứng có thể không hỗ trợ."
             : "A shared PawnIO installation exists; SysPulse will not replace it. Enable sensor access in the status bar. Restart the app if readings remain unavailable; hardware support may vary.",
         PawnIoInstallStatus.UnknownPresence => vi
-            ? "Không xác minh được trạng thái driver trên máy. Đã bỏ qua cài đặt để không ảnh hưởng driver hiện có."
+            ? "Không xác minh được trạng thái trình điều khiển. Đã bỏ qua cài đặt để không ảnh hưởng trình điều khiển hiện có."
             : "Unable to verify existing driver state. Installation was skipped to protect any existing driver.",
         PawnIoInstallStatus.Installed => vi
             ? "Bộ cài trả thành công và đã phát hiện PawnIO. Bật quyền cảm biến ở thanh trạng thái, hoặc mở lại SysPulse để kiểm tra CPU/quạt. Không đảm bảo mọi cảm biến đều có dữ liệu."
@@ -1160,7 +1160,7 @@ internal sealed class MainForm : Form
             ? "Bộ cài tích hợp không khớp mã kiểm tra. Đã chặn chạy. Hãy dùng bản SysPulse chính thức mới."
             : "The embedded installer failed its integrity check. Nothing was launched. Use a verified SysPulse release.",
         PawnIoInstallStatus.Cancelled or PawnIoInstallStatus.Declined => vi
-            ? "Đã hủy, không cài driver." : "Cancelled; no driver installation was requested.",
+            ? "Đã hủy, không cài trình điều khiển." : "Cancelled; no driver installation was requested.",
         PawnIoInstallStatus.Busy => vi
             ? "Đang có yêu cầu cài PawnIO." : "A PawnIO installation request is already running.",
         PawnIoInstallStatus.Unverified => vi
@@ -1199,6 +1199,8 @@ internal sealed class MainForm : Form
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 30f));
 
         _dgvGpus = CreateGrid("GPU", "Temp", "Load", "Clock", "VRAM", "Power / Fan", "Driver");
+        _dgvGpus.ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.True;
+        _dgvGpus.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.AutoSize;
         _dgvDrives = CreateGrid("Drive", "Type", "Size", "Temp", "SMART", "R/W", "Status");
         _dgvPartitions = CreateGrid("Drive", "Label", "FS", "Total", "Free", "Used");
 
@@ -1229,7 +1231,7 @@ internal sealed class MainForm : Form
         _btnBatteryCare.Click += (_,_) =>
         {
             bool vi=_settings.IsVietnamese;
-            var msg=vi ? "Nếu dùng laptop cắm AC thường xuyên, hãy tìm Smart Charging hoặc chế độ giới hạn sạc trong ứng dụng/BIOS chính thức của hãng. SysPulse chỉ đọc trạng thái nguồn, không điều khiển mạch sạc. Khi pin không sạc, không thể kết luận giới hạn BIOS đã bật.\n\nMở hướng dẫn chính thức của Microsoft?"
+            var msg=vi ? "Nếu dùng máy tính xách tay cắm điện thường xuyên, hãy tìm chế độ sạc thông minh hoặc giới hạn sạc trong ứng dụng/BIOS chính thức của hãng. SysPulse chỉ đọc trạng thái nguồn, không điều khiển mạch sạc. Khi pin không sạc, không thể kết luận giới hạn BIOS đã bật.\n\nMở hướng dẫn chính thức của Microsoft?"
                 : "If often plugged in, look for Smart Charging or charge limits in the manufacturer's official app/BIOS. SysPulse only reads power status; not charging does not confirm a hardware limit.\n\nOpen Microsoft's official help?";
             if (MessageBox.Show(this,msg,"SysPulse",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://support.microsoft.com/en-au/windows/experience/power-battery/use-smart-charging-in-windows"){UseShellExecute=true}); }
@@ -1424,7 +1426,7 @@ internal sealed class MainForm : Form
             {
                 (vi ? "Tên bộ xử lý" : "Processor Name", snap.Cpu.Name),
                 (vi ? "Hãng sản xuất" : "Manufacturer", snap.Cpu.Manufacturer),
-                (vi ? "Kiến trúc / Socket" : "Architecture / Socket", $"{snap.Cpu.Architecture}  |  {snap.Cpu.Socket}"),
+                (vi ? "Kiến trúc / đế cắm" : "Architecture / Socket", $"{snap.Cpu.Architecture}  |  {snap.Cpu.Socket}"),
                 (vi ? "Số nhân / Số luồng" : "Cores / Threads", snap.Cpu.PhysicalCores > 0 && snap.Cpu.LogicalProcessors > 0 ? $"{snap.Cpu.PhysicalCores} / {snap.Cpu.LogicalProcessors}" : "--"),
                 (vi ? "Bộ nhớ đệm L2 / L3" : "Cache L2 / L3", $"L2: {snap.Cpu.L2Cache}  |  L3: {snap.Cpu.L3Cache}"),
                 (vi ? "Ảo hóa (VT-x / AMD-V)" : "Virtualization", snap.Cpu.VirtualizationEnabled ? (vi ? "Đã bật" : "Enabled") : (vi ? "Tắt / Không rõ" : "Disabled / Unknown")),
@@ -1432,15 +1434,15 @@ internal sealed class MainForm : Form
                 (vi ? "Nguồn và trạng thái cảm biến" : "Sensor source / status", CpuTemperatureHelp(snap, vi)),
                 (vi ? "Tốc độ quạt (RPM)" : "Fan / RPM", snap.DescribeFanTelemetry(vi)),
                 (vi ? "Vùng nhiệt ACPI (không phải CPU)" : "ACPI zone (not CPU)", FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)),
-                (vi ? "Xung nhịp hiện tại / Bus" : "Current Clock / Bus", $"{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}  (Bus: {(snap.Cpu.BusClockMhz.HasValue ? $"{snap.Cpu.BusClockMhz:0.#} MHz" : "--")})"),
-                (vi ? "Công suất tiêu thụ (Package)" : "Package Power", snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--"),
+                (vi ? "Xung nhịp / cơ sở" : "Current Clock / Bus", $"{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}  ({(vi?"Cơ sở":"Bus")}: {(snap.Cpu.BusClockMhz.HasValue ? $"{snap.Cpu.BusClockMhz:0.#} MHz" : "--")})"),
+                (vi ? "Công suất toàn CPU" : "Package Power", snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--"),
                 (vi ? "Điện áp lõi (Vcore)" : "Core Voltage", snap.Cpu.CoreVoltageV.HasValue ? $"{snap.Cpu.CoreVoltageV:0.000} V" : "--"),
                 (vi ? "Tổng tải CPU" : "Total CPU Load", FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent))
             });
 
             ReplaceRows(_dgvCpuCores, snap.Cpu.Cores.Select(c => new object[]
             {
-                c.Label,
+                FormattingHelper.SensorNameLabel(c.Label,vi),
                 FormattingHelper.FormatTemp(c.TempC, f),
                 FormattingHelper.FormatClock(c.ClockMhz),
                 FormattingHelper.FormatPercent(c.LoadPercent)
@@ -1590,7 +1592,7 @@ internal sealed class MainForm : Form
     private static string CpuTemperatureHelp(HardwareSnapshot snap, bool vi)
     {
         if (snap.Cpu.PackageTempC.HasValue)
-            return string.IsNullOrWhiteSpace(snap.Cpu.TemperatureSource) ? (vi ? "Cảm biến CPU" : "CPU sensor") : snap.Cpu.TemperatureSource;
+            return string.IsNullOrWhiteSpace(snap.Cpu.TemperatureSource) ? (vi ? "Cảm biến CPU" : "CPU sensor") : FormattingHelper.SensorNameLabel(snap.Cpu.TemperatureSource,vi);
         if (snap.Cpu.PawnIoInstalled == false)
             return vi ? "Chưa thấy PawnIO; vào CPU để cài" : "PawnIO not detected; install from CPU tab";
         if (!snap.SensorAccessElevated)
@@ -1645,7 +1647,8 @@ internal sealed class MainForm : Form
                         s.HardwareName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                         s.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                         s.SensorType.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                        FormattingHelper.SensorTypeLabel(s.SensorType, vi).Contains(filter, StringComparison.OrdinalIgnoreCase))
+                        FormattingHelper.SensorTypeLabel(s.SensorType, vi).Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        FormattingHelper.SensorNameLabel(s.Name,vi).Contains(filter,StringComparison.OrdinalIgnoreCase))
             .Select(s =>
             {
                 string FormatSensorVal(float? v)
@@ -1659,7 +1662,7 @@ internal sealed class MainForm : Form
                 {
                     s.HardwareName,
                     FormattingHelper.SensorTypeLabel(s.SensorType, vi),
-                    s.Name,
+                    FormattingHelper.SensorNameLabel(s.Name,vi),
                     FormatSensorVal(s.Value),
                     FormatSensorVal(s.Min),
                     FormatSensorVal(s.Max)

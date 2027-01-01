@@ -118,12 +118,12 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnModeManage = MakeButton(vi ? "Cập nhật, gỡ cài đặt & sao lưu" : "Updates, Uninstall & Backup", 178, _activeSubMode == 2);
         _btnModeManage.Click += (_, _) => SwitchSubMode(2);
 
-        _btnModeInventory = MakeButton(vi ? "Driver & kích hoạt" : "Drivers & Licensing", 145, _activeSubMode == 3);
+        _btnModeInventory = MakeButton(vi ? "Trình điều khiển & kích hoạt" : "Drivers & Licensing", 145, _activeSubMode == 3);
         _btnModeInventory.AccessibleName=vi?"Trình điều khiển và trạng thái kích hoạt":"Drivers and activation status";
         _btnModeInventory.Click += (_, _) => SwitchSubMode(3);
         modeFlow.Controls.AddRange(new Control[] { _btnModeCatalog, _btnModeSearch, _btnModeManage, _btnModeInventory });
 
-        _btnGetWinget = MakeButton(vi ? "Cài App Installer" : "Get App Installer", 126, accent: false);
+        _btnGetWinget = MakeButton(vi ? "Cài Trình cài đặt ứng dụng" : "Get App Installer", 126, accent: false);
         _btnGetWinget.Dock = DockStyle.Right;
         _btnGetWinget.Visible = false;
         _btnGetWinget.Click += (_, _) =>
@@ -188,6 +188,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         };
 
         logCard.Controls.Add(_txtLog);
+        logCard.Controls.Add(new Label{Text=vi?"Nhật ký kỹ thuật gốc (winget)":"Original technical log (winget)",Dock=DockStyle.Top,Height=20,ForeColor=ThemePalette.TextSecondary,Tag="secondary"});
         logCard.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
         logCard.Controls.Add(_pbInstall);
         logCard.Controls.Add(opBar);
@@ -489,7 +490,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         else
         {
             _lblWingetStatus.ForeColor = ThemePalette.AccentAmber;
-            _lblWingetStatus.Text = vi ? "Chưa có winget (App Installer)" : "winget not detected";
+            _lblWingetStatus.Text = vi ? "Chưa có winget (bộ cài ứng dụng)" : "winget not detected";
             _btnGetWinget.Visible = true;
         }
     }
@@ -544,7 +545,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             .ToList();
 
         if (MessageBox.Show(this,
-                vi ? $"Cài {list.Count} phần mềm đã chọn? Có thể yêu cầu quyền Administrator."
+                vi ? $"Cài {list.Count} phần mềm đã chọn? Có thể yêu cầu quyền quản trị."
                    : $"Install {list.Count} selected apps? Administrator approval may be needed.",
                 "SysPulse Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -745,8 +746,8 @@ internal sealed class SoftwareInstallerPanel : Panel
         {
             bool vi = _settings.IsVietnamese;
             MessageBox.Show(
-                vi ? "Máy chưa cài Windows Package Manager (winget / App Installer).\nHãy nhấn nút 'Cài App Installer' ở góc trên bên phải để cài từ Microsoft Store rồi thử lại."
-                   : "Windows Package Manager (winget / App Installer) is not installed.\nClick 'Get App Installer' at the top-right to install it from Microsoft Store and try again.",
+                vi ? "Máy chưa cài Trình quản lý gói Windows (winget).\nHãy nhấn nút 'Cài Trình cài đặt ứng dụng' ở góc trên bên phải để cài từ Microsoft Store rồi thử lại."
+                   : "Trình quản lý gói Windows (winget) is not installed.\nClick 'Get App Installer' at the top-right to install it from Microsoft Store and try again.",
                 "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }

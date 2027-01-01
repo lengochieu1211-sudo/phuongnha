@@ -404,7 +404,7 @@ internal sealed class JarvisFloatingOrbForm : Form
         menu.Items.Add(voiceItem);
 
         menu.Items.Add(
-            vi ? "Cài gói giọng Tiếng Việt (Windows Speech)..." : "Install Vietnamese Voice Pack (Windows)...",
+            vi ? "Cài gói giọng tiếng Việt (Windows)…" : "Install Vietnamese Voice Pack (Windows)...",
             null,
             (_, _) => JarvisVoiceService.OpenWindowsVietnameseVoiceSettings());
 

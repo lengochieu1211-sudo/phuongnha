@@ -487,7 +487,7 @@ internal sealed class JarvisHudForm : Form
             actions.Add(new("⬇ Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
         actions.Add(new(nextVi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
 
-        string voiceNoteVi = bundled ? (_voice.IsCompactVoiceUpdate ? (_voice.BundledVoiceFilesPresent ? "Giọng Việt R2 đã cài; xác minh khi phát." : "Bản cập nhật gọn chưa có R2; cần Setup đầy đủ cùng phiên bản hoặc mới hơn.") : "Giọng Việt AI R2 đã được tích hợp trong bộ cài; không cần mạng.") : local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cũ (VAIS1000/Piper)." : "Gói giọng cũ chưa có; chọn giọng Windows hoặc R2 đã cài trong Tùy chọn.") : _voice.HasVietnameseVoice
+        string voiceNoteVi = bundled ? (_voice.IsCompactVoiceUpdate ? (_voice.BundledVoiceFilesPresent ? "Giọng Việt R2 đã cài; xác minh khi phát." : "Bản cập nhật gọn chưa có R2; cần bộ cài đầy đủ cùng phiên bản hoặc mới hơn.") : "Giọng Việt AI R2 đã được tích hợp trong bộ cài; không cần mạng.") : local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cũ (VAIS1000/Piper)." : "Gói giọng cũ chưa có; chọn giọng Windows hoặc R2 đã cài trong Tùy chọn.") : _voice.HasVietnameseVoice
             ? $"Đang dùng giọng Tiếng Việt bản địa: {_voice.ActiveVietnameseVoiceDisplayName}."
             : "Máy chưa cài gói giọng Microsoft An (vi-VN) — bạn có thể bấm nút bên dưới để cài nhanh trong Windows Settings.";
 
@@ -560,7 +560,7 @@ internal sealed class JarvisHudForm : Form
                 ("Tổng quan", "Tình trạng máy"),
                 ("Nhiệt độ", "Nhiệt độ máy"),
                 ("Pin", "Kiểm tra pin"),
-                ("Máy chậm", "Sao máy lag"),
+                ("Máy chậm", "Vì sao máy chậm?"),
                 ("Âm lịch", "Âm lịch hôm nay"),
                 ("Kiểm tra", "Kiểm tra máy")
             }

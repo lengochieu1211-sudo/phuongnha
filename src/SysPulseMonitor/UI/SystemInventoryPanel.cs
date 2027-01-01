@@ -59,7 +59,7 @@ internal sealed class SystemInventoryPanel : Panel
         }catch(OperationCanceledException){
             if(!IsDisposed)_status.Text=_vi?"Đã dừng chờ. Yêu cầu hệ thống có thể còn chạy nền; chưa xác minh kết quả.":"Stopped waiting; OS request may still finish in background, result unverified.";
         }catch(Exception ex){
-            if(!IsDisposed)_status.Text=(_vi?"Chưa xác minh được: ":"Unable to verify: ")+(ex is TimeoutException?(_vi?"Hết thời gian, lần quét nền vẫn đang kết thúc.":"Timed out; background scan is finishing."):ex.Message);
+            if(!IsDisposed)_status.Text=(_vi?"Chưa xác minh được: ":"Unable to verify: ")+(ex is TimeoutException?(_vi?"Hết thời gian, lần quét nền vẫn đang kết thúc.":"Timed out; background scan is finishing."):FormattingHelper.OperationErrorLabel(ex,_vi));
         }finally { _waitCts=null; _busy=false; if(!IsDisposed){_cancel.Enabled=false;foreach(var b in _buttons)b.Enabled=true;} }
     }
     protected override void Dispose(bool disposing)

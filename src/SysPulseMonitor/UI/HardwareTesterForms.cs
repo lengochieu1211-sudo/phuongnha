@@ -100,7 +100,7 @@ internal sealed class DeadPixelTestForm : Form
         {
             string title = _vi ? mode.NameVi : mode.NameEn;
             string hint = _vi
-                ? $"[{_modeIndex + 1}/{Modes.Length}] {title}   •   Click / Space: Màu tiếp   •   H: Ẩn/Hiện chữ   •   ESC / Chuột phải: Thoát"
+                ? $"[{_modeIndex + 1}/{Modes.Length}] {title}   •   Nhấp / phím cách: Màu tiếp   •   H: Ẩn/Hiện chữ   •   ESC / Chuột phải: Thoát"
                 : $"[{_modeIndex + 1}/{Modes.Length}] {title}   •   Click / Space: Next   •   H: Toggle hint   •   ESC / Right-Click: Exit";
 
             using var f = new Font("Segoe UI", 10f, FontStyle.Bold);
@@ -281,7 +281,7 @@ internal sealed class KeyboardTestForm : Form
     private void UpdateStatus()
     {
         _lblStatus.Text = _vi
-            ? $"Phím vừa bấm: {_lastKeyInfo}   •   Đã test: {_testedKeys.Count} phím   •   Tổng lần bấm: {_totalPresses}   •   Cảnh báo lặp phím (<25ms): {_chatterWarnings}"
+            ? $"Phím vừa bấm: {_lastKeyInfo}   •   Đã kiểm tra: {_testedKeys.Count} phím   •   Tổng lần bấm: {_totalPresses}   •   Cảnh báo lặp phím (<25ms): {_chatterWarnings}"
             : $"Last key: {_lastKeyInfo}   •   Tested: {_testedKeys.Count} keys   •   Presses: {_totalPresses}   •   Chatter alerts (<25ms): {_chatterWarnings}";
     }
 
@@ -505,7 +505,7 @@ internal sealed class MouseTestForm : Form
         }
 
         string faultText = _vi
-            ? $"Cảnh báo lỗi double-click (<75ms): {_doubleClickFaults}"
+            ? $"Cảnh báo lỗi nhấp đúp (<75ms): {_doubleClickFaults}"
             : $"Double-click fault alerts (<75ms): {_doubleClickFaults}";
         g.DrawString(faultText, boldFont, rBrush, sx, ly + 10);
     }

@@ -542,7 +542,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (details.Count == 0)
             {
                 MessageBox.Show(
-                    vi ? "Không đọc được bộ đếm S.M.A.R.T. sâu (hãy chạy quyền Administrator để đọc đầy đủ)." : "No deep S.M.A.R.T. counters available (elevate to Administrator for full access).",
+                    vi ? "Không đọc được bộ đếm S.M.A.R.T. sâu (hãy chạy với quyền quản trị để đọc đầy đủ)." : "No deep S.M.A.R.T. counters available (elevate to Administrator for full access).",
                     "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -691,7 +691,7 @@ internal sealed class DiagnosticsPanel : Panel
             BackColor = Color.Transparent,
             Tag = "primary",
             Padding = new Padding(0, 6, 0, 0),
-            Text = vi ? "Đo Sequential Read/Write (MB/s), Random 4K (IOPS) và nhiệt độ đỉnh của SSD/HDD."
+            Text = vi ? "Đo đọc/ghi tuần tự (MB/s), truy cập ngẫu nhiên 4K (IOPS) và nhiệt độ đỉnh của SSD/HDD."
                       : "Measures Sequential Read/Write (MB/s), Random 4K (IOPS) & peak SSD/HDD temperature."
         };
 
@@ -706,7 +706,7 @@ internal sealed class DiagnosticsPanel : Panel
         _btnRunRam = MakeButton(vi ? "Kiểm tra RAM" : "Test RAM", 122, accent: true);
         _btnRunRam.Click += async (_, _) => await RunRamTestAsync();
 
-        rBar.Controls.Add(MakeCaption(vi ? "Khối test:" : "Block:"));
+        rBar.Controls.Add(MakeCaption(vi ? "Khối kiểm tra:" : "Block:"));
         rBar.Controls.Add(_cmbRamSize);
         rBar.Controls.Add(_btnRunRam);
         _btnStopRam=MakeButton(vi?"Dừng":"Stop",70,accent:false);_btnStopRam.Enabled=false;
@@ -722,7 +722,7 @@ internal sealed class DiagnosticsPanel : Panel
             BackColor = Color.Transparent,
             Tag = "primary",
             Padding = new Padding(0, 6, 0, 0),
-            Text = vi ? "Kiểm tra mẫu bit 0xAA / 0x55 / XOR & đo băng thông Đọc / Ghi / Copy RAM (GB/s)."
+            Text = vi ? "Kiểm tra mẫu bit 0xAA / 0x55 / XOR & đo băng thông Đọc / Ghi / Sao chép RAM (GB/s)."
                       : "Runs 0xAA / 0x55 / XOR bit-integrity check & measures Read / Write / Copy bandwidth (GB/s)."
         };
 
@@ -746,7 +746,7 @@ internal sealed class DiagnosticsPanel : Panel
         // Left: Network Ping
         var netPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0, 0, 10, 0) };
         var netHdr = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.Transparent };
-        _btnRunNet = MakeButton(vi ? "Đo ping và độ dao động" : "Run Ping & Jitter Test", 168, accent: true);
+        _btnRunNet = MakeButton(vi ? "Đo độ trễ và dao động" : "Run Ping & Jitter Test", 168, accent: true);
         _btnRunNet.Dock = DockStyle.Left;
         _btnRunNet.Click += async (_, _) => await RunNetworkTestAsync();
         netHdr.Controls.Add(_btnRunNet);
@@ -754,7 +754,7 @@ internal sealed class DiagnosticsPanel : Panel
         _dgvNet = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvNet);
         _dgvNet.Columns.Add("Host", vi ? "Máy chủ" : "Target");
-        _dgvNet.Columns.Add("Avg", vi?"Ping TB":"Mean ping");
+        _dgvNet.Columns.Add("Avg", vi?"Trễ TB":"Mean ping");
         _dgvNet.Columns.Add("Jitter", vi?"Dao động":"Jitter");
         _dgvNet.Columns.Add("Loss", vi?"Mất gói":"Loss");
         _dgvNet.Columns[0].FillWeight = 42;
@@ -812,7 +812,7 @@ internal sealed class DiagnosticsPanel : Panel
         catch (Exception ex)
         {
             if (!_disposed && !_lblHealthSummary.IsDisposed)
-                _lblHealthSummary.Text = (vi ? "Lỗi khi quét: " : "Scan error: ") + ex.Message;
+                _lblHealthSummary.Text = (vi ? "Lỗi khi quét: " : "Scan error: ") + FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese);
         }
         finally
         {
@@ -920,7 +920,7 @@ internal sealed class DiagnosticsPanel : Panel
         }
         catch(Exception ex)
         {
-            if(!_disposed && !_lblCpuResult.IsDisposed)_lblCpuResult.Text=(vi?"Lỗi kiểm tra CPU: ":"CPU test error: ")+ex.Message;
+            if(!_disposed && !_lblCpuResult.IsDisposed)_lblCpuResult.Text=(_settings.IsVietnamese?"Lỗi kiểm tra CPU: ":"CPU test error: ")+FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese);
         }
         finally
         {
@@ -947,7 +947,7 @@ internal sealed class DiagnosticsPanel : Panel
 
         _btnRunDisk.Enabled = false; _btnStopDisk.Enabled=true;
         _lblDiskResult.ForeColor = ThemePalette.AccentCyan;
-        var prog = new Progress<string>(msg => { if (!_disposed && !_lblDiskResult.IsDisposed) _lblDiskResult.Text = msg; });
+        var prog = new Progress<string>(msg => { if (!_disposed && !_lblDiskResult.IsDisposed) _lblDiskResult.Text = DiagnosticsService.LocalizeProgress(msg,_settings.IsVietnamese); });
 
         try
         {
@@ -978,7 +978,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!_disposed && !_lblDiskResult.IsDisposed)
             {
                 _lblDiskResult.ForeColor = ThemePalette.AccentRose;
-                _lblDiskResult.Text = ex.Message;
+                _lblDiskResult.Text = FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese);
             }
         }
         finally
@@ -1006,7 +1006,7 @@ internal sealed class DiagnosticsPanel : Panel
         int sizeMb = _cmbRamSize.SelectedIndex switch { 0 => 64, 1 => 128, _ => 256 };
         _btnRunRam.Enabled = false;_btnStopRam.Enabled=true;
         _lblRamResult.ForeColor = ThemePalette.AccentCyan;
-        var prog = new Progress<string>(msg => { if (!_disposed && !_lblRamResult.IsDisposed) _lblRamResult.Text = msg; });
+        var prog = new Progress<string>(msg => { if (!_disposed && !_lblRamResult.IsDisposed) _lblRamResult.Text = DiagnosticsService.LocalizeProgress(msg,_settings.IsVietnamese); });
 
         try
         {
@@ -1015,7 +1015,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!_disposed && !_lblRamResult.IsDisposed)
             {
                 _lblRamResult.ForeColor = res.Passed ? ThemePalette.AccentEmerald : ThemePalette.AccentRose;
-                string verdict = res.Passed ? (vi ? "✓ Không thấy lỗi trong khối đã thử" : "✓ No errors in tested block") : $"✕ {res.ErrorCount} errors!";
+                string verdict = res.Passed ? (vi ? "✓ Không thấy lỗi trong khối đã thử" : "✓ No errors in tested block") : (vi?$"✕ {res.ErrorCount} lỗi!":$"✕ {res.ErrorCount} errors!");
                 _lblRamResult.Text = vi
                     ? $"{verdict} ({res.TestedMb} MB)\r\nGhi: {res.WriteGbPerSec:0.0} GB/s  |  Đọc: {res.ReadGbPerSec:0.0} GB/s  |  Copy: {res.CopyGbPerSec:0.0} GB/s"
                     : $"{verdict} ({res.TestedMb} MB)\r\nWrite: {res.WriteGbPerSec:0.0} GB/s  |  Read: {res.ReadGbPerSec:0.0} GB/s  |  Copy: {res.CopyGbPerSec:0.0} GB/s";
@@ -1034,7 +1034,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!_disposed && !_lblRamResult.IsDisposed)
             {
                 _lblRamResult.ForeColor = ThemePalette.AccentRose;
-                _lblRamResult.Text = ex.Message;
+                _lblRamResult.Text = FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese);
             }
         }
         finally
@@ -1048,7 +1048,7 @@ internal sealed class DiagnosticsPanel : Panel
         bool vi = _settings.IsVietnamese;
         _btnRunNet.Enabled = false;
         _dgvNet.Rows.Clear();
-        _dgvNet.Rows.Add(vi ? "Đang đo Ping..." : "Pinging targets...", "...", "...", "...");
+        _dgvNet.Rows.Add(vi ? "Đang đo độ trễ..." : "Pinging targets...", "...", "...", "...");
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
@@ -1146,14 +1146,14 @@ internal sealed class DiagnosticsPanel : Panel
         bool vi = _settings.IsVietnamese;
         using var sfd = new SaveFileDialog
         {
-            Title = vi ? "Xuất báo cáo Kiểm tra PC/Laptop" : "Export PC/Laptop Diagnostics Report",
+            Title = vi ? "Xuất báo cáo kiểm tra máy tính" : "Export PC/Laptop Diagnostics Report",
             Filter = (vi ? "Báo cáo TXT (*.txt)|*.txt" : "Text report (*.txt)|*.txt"),
             FileName = $"SysPulse-Diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.txt"
         };
         if (sfd.ShowDialog() != DialogResult.OK) return;
 
         try{AtomicJsonFile.Write(sfd.FileName,BuildDiagnosticsReportText());}
-        catch(Exception ex){MessageBox.Show(this,(vi?"Không xuất được báo cáo: ":"Report export failed: ")+ex.Message,"SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+        catch(Exception ex){MessageBox.Show(this,(vi?"Không xuất được báo cáo: ":"Report export failed: ")+FormattingHelper.OperationErrorLabel(ex,vi),"SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
         MessageBox.Show(vi ? $"Đã xuất báo cáo chẩn đoán:\n{sfd.FileName}" : $"Diagnostics report exported:\n{sfd.FileName}",
             "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -1185,7 +1185,7 @@ internal sealed class DiagnosticsPanel : Panel
             sb.AppendLine($"[{L("Kiểm tra RAM","RAM test")} {_lastRamResult.TestedMb} MB] {L("Đạt","Passed")}: {Y(_lastRamResult.Passed)} ({L("Lỗi","Errors")}: {_lastRamResult.ErrorCount}) | {L("Ghi","Write")}: {_lastRamResult.WriteGbPerSec:0.0} GB/s | {L("Đọc","Read")}: {_lastRamResult.ReadGbPerSec:0.0} GB/s | {L("Sao chép","Copy")}: {_lastRamResult.CopyGbPerSec:0.0} GB/s");
         if (_lastNetResults.Count > 0)
         {
-            sb.AppendLine(L("[ĐO PING MẠNG]","[NETWORK PING]"));
+            sb.AppendLine(L("[ĐO ĐỘ TRỄ MẠNG]","[NETWORK PING]"));
             foreach (var n in _lastNetResults)
                 sb.AppendLine($"  - {DiagnosticsService.NetworkTargetLabel(n.Name,vi)} ({n.Host}): {L("Trung bình","Average")}={n.AvgMs?.ToString("0.#") ?? L("Hết thời gian","Timed out")} ms, {L("Độ dao động","Jitter")}={n.JitterMs?.ToString("0.#") ?? "--"} ms, {L("Mất gói","Loss")}={n.LossPercent:0}%");
         }

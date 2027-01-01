@@ -1585,7 +1585,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine();
         sb.AppendLine("[CPU]");
         sb.AppendLine($"  {L("Tên bộ xử lý","Processor")}: {snap.Cpu.Name}");
-        sb.AppendLine($"  {L("Số nhân / luồng","Cores / threads")}: {(snap.Cpu.PhysicalCores > 0 && snap.Cpu.LogicalProcessors > 0 ? $"{snap.Cpu.PhysicalCores} / {snap.Cpu.LogicalProcessors}" : "--")} | Socket: {snap.Cpu.Socket}");
+        sb.AppendLine($"  {L("Số nhân / luồng","Cores / threads")}: {(snap.Cpu.PhysicalCores > 0 && snap.Cpu.LogicalProcessors > 0 ? $"{snap.Cpu.PhysicalCores} / {snap.Cpu.LogicalProcessors}" : "--")} | {L("Đế cắm","Socket")}: {snap.Cpu.Socket}");
         sb.AppendLine($"  {L("Nhiệt độ / tải","Temperature / load")}: {Temp(snap.Cpu.PackageTempC)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
         sb.AppendLine($"  {L("Quạt","Fan telemetry")}: {snap.DescribeFanTelemetry(vi)}");
         sb.AppendLine($"  {L("Nguồn nhiệt độ CPU","CPU temperature source")}: {snap.Cpu.TemperatureSource} | {L("Đã cài PawnIO","PawnIO installed")}: {FormattingHelper.YesNo(snap.Cpu.PawnIoInstalled,vi)} | {L("Vùng nhiệt ACPI (không phải CPU)","ACPI zone (not CPU)")}: {Temp(snap.Cpu.AcpiThermalZoneTempC)}");
@@ -1599,7 +1599,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine(L("[BỘ NHỚ RAM]","[MEMORY]"));
         sb.AppendLine($"  {L("Đã dùng / tổng","Used / total")}: {(snap.Memory.TotalGb > 0 ? $"{NumD(snap.Memory.UsedGb,"0.00")} / {NumD(snap.Memory.TotalGb,"0.00")} GB ({FormattingHelper.FormatPercent(snap.Memory.LoadPercent)})" : "--")}");
         foreach (var m in snap.Memory.Modules)
-            sb.AppendLine($"  - {m.Slot}: {m.CapacityGb:0.#} GB {m.MemoryType} @ {m.SpeedMhz} MHz ({m.Manufacturer} {m.PartNumber})");
+            sb.AppendLine($"  - {m.Slot}: {m.CapacityGb:0.#} GB {FormattingHelper.HardwareTypeLabel(m.MemoryType,vi)} @ {(m.SpeedMhz>0?m.SpeedMhz.ToString()+" MHz":"--")} ({m.Manufacturer} {m.PartNumber})");
         sb.AppendLine();
         sb.AppendLine("[GPU]");
         foreach (var g in snap.Gpus)
@@ -1607,7 +1607,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine();
         sb.AppendLine(L("[Ổ CỨNG (HDD / SSD / NVMe)]","[STORAGE (HDD / SSD / NVMe)]"));
         foreach (var d in snap.Drives)
-            sb.AppendLine($"  - {d.Name} [{d.MediaType}] | {d.SizeGb:0.#} GB | {L("Nhiệt độ","Temperature")}: {Temp(d.TempC)} | {L("Tuổi thọ còn lại","Remaining life")}: {FormattingHelper.FormatPercent(d.RemainingLifePercent)} | {L("Tình trạng","Health")}: {FormattingHelper.DriveHealthLabel(d.HealthStatus,vi)}");
+            sb.AppendLine($"  - {d.Name} [{FormattingHelper.HardwareTypeLabel(d.MediaType,vi)}] | {d.SizeGb:0.#} GB | {L("Nhiệt độ","Temperature")}: {Temp(d.TempC)} | {L("Tuổi thọ còn lại","Remaining life")}: {FormattingHelper.FormatPercent(d.RemainingLifePercent)} | {L("Tình trạng","Health")}: {FormattingHelper.DriveHealthLabel(d.HealthStatus,vi)}");
         sb.AppendLine();
         sb.AppendLine(L("[PIN]","[BATTERY]"));
         if (snap.Battery.Present)
@@ -1623,7 +1623,7 @@ public sealed class HardwareMonitorService : IDisposable
         sb.AppendLine();
         sb.AppendLine(L("[TẤT CẢ CẢM BIẾN]","[ALL SENSORS]"));
         foreach (var sensor in snap.AllSensors)
-            sb.AppendLine($"  [{sensor.HardwareName}] {FormattingHelper.SensorTypeLabel(sensor.SensorType,vi),-12} {sensor.Name,-32} {L("Hiện tại","Current")}: {SensorValue(sensor.Value,sensor.Unit)} | {L("Nhỏ nhất","Min")}: {SensorValue(sensor.Min,sensor.Unit)} | {L("Lớn nhất","Max")}: {SensorValue(sensor.Max,sensor.Unit)}");
+            sb.AppendLine($"  [{sensor.HardwareName}] {FormattingHelper.SensorTypeLabel(sensor.SensorType,vi),-12} {FormattingHelper.SensorNameLabel(sensor.Name,vi),-32} {L("Hiện tại","Current")}: {SensorValue(sensor.Value,sensor.Unit)} | {L("Nhỏ nhất","Min")}: {SensorValue(sensor.Min,sensor.Unit)} | {L("Lớn nhất","Max")}: {SensorValue(sensor.Max,sensor.Unit)}");
         return sb.ToString();
     }
 

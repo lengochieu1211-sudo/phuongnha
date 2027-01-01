@@ -22,16 +22,16 @@ public static class SoftwareCatalogService
     public static IReadOnlyList<(string Key, string LabelVi, string LabelEn)> Categories { get; } = new[]
     {
         ("all", "Tất cả (85 phần mềm)", "All (85 Apps)"),
-        ("browser", "Trình duyệt Web", "Web Browsers"),
+        ("browser", "Trình duyệt mạng", "Web Browsers"),
         ("office", "Tiếng Việt & Văn phòng", "Vietnamese & Office"),
         ("chat", "Nhắn tin & Họp trực tuyến", "Messaging & Meetings"),
-        ("utility", "Nén file & Tiện ích Windows", "Compression & Utilities"),
+        ("utility", "Nén tệp & Tiện ích Windows", "Compression & Utilities"),
         ("media", "Đa phương tiện & Quay màn hình", "Media & Streaming"),
-        ("design", "Đồ họa, Ảnh & Dựng Video", "Graphics & Video Editing"),
-        ("remote", "Điều khiển từ xa & Cloud", "Remote Desktop & Cloud"),
-        ("gaming", "Game & Tối ưu GPU", "Gaming & GPU Tools"),
-        ("tech", "Thư viện hệ thống & Kỹ thuật PC", "Runtimes & PC Tech Tools"),
-        ("dev", "Lập trình & Công cụ Dev", "Developer Tools"),
+        ("design", "Đồ họa, Ảnh & Dựng phim", "Graphics & Video Editing"),
+        ("remote", "Điều khiển từ xa & Đám mây", "Remote Desktop & Cloud"),
+        ("gaming", "Trò chơi & Tối ưu GPU", "Gaming & GPU Tools"),
+        ("tech", "Thư viện hệ thống & Kỹ thuật máy tính", "Runtimes & PC Tech Tools"),
+        ("dev", "Lập trình & Công cụ lập trình", "Developer Tools"),
     };
 
     public static IReadOnlyList<SoftwarePackage> Catalog { get; } = new SoftwarePackage[]
@@ -41,16 +41,16 @@ public static class SoftwareCatalogService
         new("Mozilla.Firefox", "Mozilla Firefox", "browser", "Trình duyệt mã nguồn mở, bảo vệ quyền riêng tư", "Open-source privacy-focused browser"),
         new("Brave.Brave", "Brave Browser", "browser", "Trình duyệt chặn quảng cáo tích hợp sẵn", "Built-in ad-blocking Chromium browser"),
         new("CocCoc.CocCoc", "Cốc Cốc", "browser", "Trình duyệt Việt hỗ trợ tải nhanh & từ điển", "Vietnamese browser with fast downloads"),
-        new("Opera.Opera", "Opera Browser", "browser", "Trình duyệt tích hợp VPN miễn phí & sidebar", "Browser with built-in VPN & sidebar"),
+        new("Opera.Opera", "Opera Browser", "browser", "Trình duyệt tích hợp VPN miễn phí & thanh bên", "Browser with built-in VPN & sidebar"),
         new("Vivaldi.Vivaldi", "Vivaldi", "browser", "Trình duyệt tùy biến cao cho người dùng nâng cao", "Highly customizable power-user browser"),
 
         // 2. Vietnamese & Office (10)
         new("UniKey.UniKey", "UniKey", "office", "Bộ gõ tiếng Việt kinh điển, siêu nhẹ", "Classic lightweight Vietnamese IME", RecommendedOffice: true, RecommendedFreshWin: true),
         new("lamquangminh.EVKey", "EVKey", "office", "Bộ gõ tiếng Việt hiện đại, sửa lỗi gợi ý trình duyệt", "Modern Vietnamese IME fixing browser auto-suggest", RecommendedFreshWin: true),
         new("TheDocumentFoundation.LibreOffice", "LibreOffice", "office", "Bộ Word / Excel / PowerPoint miễn phí mã nguồn mở", "Free open-source Office suite"),
-        new("ONLYOFFICE.DesktopEditors", "ONLYOFFICE Desktop", "office", "Bộ văn phòng tương thích giao diện & file MS Office", "MS Office-compatible document editors"),
+        new("ONLYOFFICE.DesktopEditors", "ONLYOFFICE Desktop", "office", "Bộ văn phòng tương thích giao diện & tệp MS Office", "MS Office-compatible document editors"),
         new("Kingsoft.WPSOffice", "WPS Office", "office", "Bộ soạn thảo văn phòng & PDF phổ biến", "Popular lightweight Office & PDF suite"),
-        new("Foxit.FoxitReader", "Foxit PDF Reader", "office", "Đọc, ghi chú và ký file PDF chuyên nghiệp", "Full-featured PDF viewer & annotator", RecommendedOffice: true),
+        new("Foxit.FoxitReader", "Foxit PDF Reader", "office", "Đọc, ghi chú và ký tệp PDF chuyên nghiệp", "Full-featured PDF viewer & annotator", RecommendedOffice: true),
         new("SumatraPDF.SumatraPDF", "SumatraPDF", "office", "Đọc PDF / EPUB / CBZ mở tức thì, cực nhẹ", "Ultra-fast minimal PDF/eBook reader", RecommendedFreshWin: true),
         new("Notepad++.Notepad++", "Notepad++", "office", "Trình soạn thảo văn bản & mã nguồn siêu nhanh", "Fast text & source code editor", RecommendedFreshWin: true, RecommendedTech: true, RecommendedDev: true),
         new("Obsidian.Obsidian", "Obsidian", "office", "Ghi chú Markdown & quản lý tri thức cá nhân", "Local-first Markdown knowledge base"),
@@ -58,9 +58,9 @@ public static class SoftwareCatalogService
 
         // 3. Messaging & Meetings (8)
         new("VNGCorp.Zalo", "Zalo PC", "chat", "Ứng dụng nhắn tin & gọi điện phổ biến tại Việt Nam", "Popular Vietnamese messaging & calls", RecommendedOffice: true, RecommendedFreshWin: true),
-        new("Telegram.TelegramDesktop", "Telegram Desktop", "chat", "Nhắn tin tốc độ cao, gửi file lớn tới 2GB", "Fast cloud messaging & 2GB file sharing", RecommendedOffice: true),
-        new("Discord.Discord", "Discord", "chat", "Chat thoại, cộng đồng game & làm việc nhóm", "Voice, video & community chat"),
-        new("Zoom.Zoom", "Zoom Workplace", "chat", "Họp trực tuyến & học online ổn định", "Video conferencing & online meetings", RecommendedOffice: true),
+        new("Telegram.TelegramDesktop", "Telegram Desktop", "chat", "Nhắn tin tốc độ cao, gửi tệp lớn tới 2GB", "Fast cloud messaging & 2GB file sharing", RecommendedOffice: true),
+        new("Discord.Discord", "Discord", "chat", "Trò chuyện bằng giọng nói, cộng đồng trò chơi & làm việc nhóm", "Voice, video & community chat"),
+        new("Zoom.Zoom", "Zoom Workplace", "chat", "Họp trực tuyến & học trực tuyến ổn định", "Video conferencing & online meetings", RecommendedOffice: true),
         new("Microsoft.Teams", "Microsoft Teams", "chat", "Họp trực tuyến & cộng tác doanh nghiệp", "Enterprise chat & meetings"),
         new("SlackTechnologies.Slack", "Slack", "chat", "Kênh trao đổi công việc chuyên nghiệp", "Team workplace messaging"),
         new("Viber.Viber", "Rakuten Viber", "chat", "Nhắn tin & gọi thoại bảo mật đa nền tảng", "Cross-platform messaging & VoIP"),
@@ -69,40 +69,40 @@ public static class SoftwareCatalogService
         // 4. Compression & Windows Utilities (14)
         new("7zip.7zip", "7-Zip", "utility", "Giải nén ZIP/RAR/7z miễn phí, tốc độ cao", "Free high-ratio archive manager", RecommendedOffice: true, RecommendedFreshWin: true, RecommendedTech: true),
         new("RARLab.WinRAR", "WinRAR", "utility", "Phần mềm nén & giải nén RAR/ZIP quen thuộc", "Classic RAR/ZIP archiver"),
-        new("voidtools.Everything", "Everything Search", "utility", "Tìm kiếm mọi file trên ổ cứng trong 0.1 giây", "Instant NTFS file search utility", RecommendedFreshWin: true, RecommendedTech: true),
+        new("voidtools.Everything", "Everything Search", "utility", "Tìm kiếm mọi tệp trên ổ cứng trong 0.1 giây", "Instant NTFS file search utility", RecommendedFreshWin: true, RecommendedTech: true),
         new("Microsoft.PowerToys", "Microsoft PowerToys", "utility", "Bộ tiện ích Windows cao cấp (FancyZones, OCR, ColorPicker)", "Official Windows power-user utilities", RecommendedTech: true, RecommendedDev: true),
         new("ShareX.ShareX", "ShareX", "utility", "Chụp màn hình, quay GIF/MP4 & chú thích chuyên sâu", "Advanced screen capture & recorder"),
-        new("AntibodySoftware.WizTree", "WizTree", "utility", "Quét dung lượng ổ cứng siêu tốc tìm file rác nặng", "Ultra-fast disk space analyzer", RecommendedTech: true),
-        new("RevoUninstaller.RevoUninstaller", "Revo Uninstaller", "utility", "Gỡ cài đặt phần mềm sạch sẽ cả Registry & file thừa", "Deep uninstaller removing leftover files", RecommendedTech: true),
-        new("BleachBit.BleachBit", "BleachBit", "utility", "Dọn dẹp file rác & cache trình duyệt mã nguồn mở", "Open-source disk & cache cleaner"),
-        new("Tonec.InternetDownloadManager", "Internet Download Manager (IDM)", "utility", "Tăng tốc tải file & bắt link video trình duyệt", "Download accelerator & browser grabber"),
-        new("LocalSend.LocalSend", "LocalSend", "utility", "Gửi file nội bộ Wi-Fi siêu nhanh như AirDrop (PC/iOS/Android)", "Cross-platform AirDrop-like LAN file sharing", RecommendedFreshWin: true),
-        new("QL-Win.QuickLook", "QuickLook", "utility", "Nhấn Space xem trước ảnh/PDF/Word/Video như macOS", "Press Spacebar to preview files like macOS"),
+        new("AntibodySoftware.WizTree", "WizTree", "utility", "Quét dung lượng ổ cứng siêu tốc tìm tệp rác nặng", "Ultra-fast disk space analyzer", RecommendedTech: true),
+        new("RevoUninstaller.RevoUninstaller", "Revo Uninstaller", "utility", "Gỡ cài đặt phần mềm sạch sẽ cả sổ đăng ký & tệp thừa", "Deep uninstaller removing leftover files", RecommendedTech: true),
+        new("BleachBit.BleachBit", "BleachBit", "utility", "Dọn dẹp tệp rác & bộ nhớ đệm trình duyệt mã nguồn mở", "Open-source disk & cache cleaner"),
+        new("Tonec.InternetDownloadManager", "Internet Download Manager (IDM)", "utility", "Tăng tốc tải tệp & bắt đường dẫn đoạn phim trình duyệt", "Download accelerator & browser grabber"),
+        new("LocalSend.LocalSend", "LocalSend", "utility", "Gửi tệp nội bộ Wi-Fi siêu nhanh như AirDrop (PC/iOS/Android)", "Cross-platform AirDrop-like LAN file sharing", RecommendedFreshWin: true),
+        new("QL-Win.QuickLook", "QuickLook", "utility", "Nhấn phím cách xem trước ảnh/PDF/Word/đoạn phim như macOS", "Press Spacebar to preview files like macOS"),
         new("qBittorrent.qBittorrent", "qBittorrent", "utility", "Tải Torrent mã nguồn mở, sạch, không quảng cáo", "Clean open-source BitTorrent client"),
         new("Bitwarden.Bitwarden", "Bitwarden Password Manager", "utility", "Quản lý mật khẩu mã nguồn mở đồng bộ đa thiết bị", "Open-source cross-device password manager"),
         new("KeePassXCTeam.KeePassXC", "KeePassXC", "utility", "Két mật khẩu ngoại tuyến bảo mật cao (AES-256)", "Offline encrypted password vault"),
 
         // 5. Media & Streaming (7)
-        new("VideoLAN.VLC", "VLC Media Player", "media", "Trình phát mọi định dạng video & nhạc miễn phí", "Universal open-source media player", RecommendedOffice: true, RecommendedFreshWin: true),
-        new("Daum.PotPlayer", "PotPlayer", "media", "Phát video 4K/HDR siêu mượt, tối ưu phần cứng", "Hardware-accelerated 4K/HDR media player"),
-        new("CodecGuide.K-LiteCodecPack.Standard", "K-Lite Codec Pack Standard", "media", "Bộ giải mã video/audio đầy đủ kèm MPC-HC", "Complete media codecs + MPC-HC player"),
-        new("OBSProject.OBSStudio", "OBS Studio", "media", "Quay màn hình & livestream chuyên nghiệp miễn phí", "Professional screen recording & streaming"),
-        new("HandBrake.HandBrake", "HandBrake", "media", "Chuyển đổi định dạng & nén dung lượng video", "Open-source video transcoder"),
+        new("VideoLAN.VLC", "VLC Media Player", "media", "Trình phát mọi định dạng đoạn phim & nhạc miễn phí", "Universal open-source media player", RecommendedOffice: true, RecommendedFreshWin: true),
+        new("Daum.PotPlayer", "PotPlayer", "media", "Phát đoạn phim 4K/HDR siêu mượt, tối ưu phần cứng", "Hardware-accelerated 4K/HDR media player"),
+        new("CodecGuide.K-LiteCodecPack.Standard", "K-Lite Codec Pack Standard", "media", "Bộ giải mã hình ảnh/âm thanh đầy đủ kèm MPC-HC", "Complete media codecs + MPC-HC player"),
+        new("OBSProject.OBSStudio", "OBS Studio", "media", "Quay màn hình & phát trực tiếp chuyên nghiệp miễn phí", "Professional screen recording & streaming"),
+        new("HandBrake.HandBrake", "HandBrake", "media", "Chuyển đổi định dạng & nén dung lượng đoạn phim", "Open-source video transcoder"),
         new("Audacity.Audacity", "Audacity", "media", "Thu âm & chỉnh sửa âm thanh mã nguồn mở", "Multi-track audio editor & recorder"),
-        new("Spotify.Spotify", "Spotify", "media", "Nghe nhạc & podcast trực tuyến chất lượng cao", "Music & podcast streaming desktop app"),
+        new("Spotify.Spotify", "Spotify", "media", "Nghe nhạc & chương trình âm thanh trực tuyến chất lượng cao", "Music & podcast streaming desktop app"),
 
         // 6. Graphics, Photos & Video Editing (8)
         new("GIMP.GIMP", "GIMP", "design", "Chỉnh sửa ảnh chuyên sâu miễn phí thay Photoshop", "Free open-source image editor"),
-        new("dotPDN.PaintDotNet", "Paint.NET", "design", "Chỉnh sửa ảnh nhanh, gọn, hỗ trợ layer", "Fast layer-based image editor for Windows"),
-        new("Inkscape.Inkscape", "Inkscape", "design", "Thiết kế đồ họa vector SVG miễn phí", "Free professional vector graphics editor"),
-        new("BlenderFoundation.Blender", "Blender", "design", "Dựng hình 3D, hoạt hình & render chuyên nghiệp", "Open-source 3D creation & rendering suite"),
-        new("ByteDance.CapCut", "CapCut Desktop", "design", "Biên tập video nhanh, phụ đề tự động & hiệu ứng", "Fast video editor with auto-captions"),
+        new("dotPDN.PaintDotNet", "Paint.NET", "design", "Chỉnh sửa ảnh nhanh, gọn, hỗ trợ lớp", "Fast layer-based image editor for Windows"),
+        new("Inkscape.Inkscape", "Inkscape", "design", "Thiết kế đồ họa vectơ SVG miễn phí", "Free professional vector graphics editor"),
+        new("BlenderFoundation.Blender", "Blender", "design", "Dựng hình 3D, hoạt hình & kết xuất chuyên nghiệp", "Open-source 3D creation & rendering suite"),
+        new("ByteDance.CapCut", "CapCut Desktop", "design", "Biên tập đoạn phim nhanh, phụ đề tự động & hiệu ứng", "Fast video editor with auto-captions"),
         new("KDE.Krita", "Krita", "design", "Vẽ kỹ thuật số & minh họa chuyên nghiệp miễn phí", "Free digital painting & illustration app"),
         new("IrfanSkiljan.IrfanView", "IrfanView", "design", "Xem ảnh cực nhanh & chuyển đổi ảnh hàng loạt", "Ultra-fast image viewer & batch converter"),
         new("FastStone.Viewer", "FastStone Image Viewer", "design", "Xem ảnh, so sánh & chỉnh sửa ảnh hàng loạt nhẹ", "Fast image browser, converter & editor"),
 
         // 7. Remote Desktop & Cloud Storage (7)
-        new("DucFabulous.UltraViewer", "UltraViewer", "remote", "Điều khiển máy tính từ xa nhẹ & phổ biến ở VN", "Lightweight remote support popular in Vietnam", RecommendedOffice: true, RecommendedTech: true),
+        new("DucFabulous.UltraViewer", "UltraViewer", "remote", "Điều khiển máy tính từ xa nhẹ & phổ biến ở Việt Nam", "Lightweight remote support popular in Vietnam", RecommendedOffice: true, RecommendedTech: true),
         new("AnyDesk.AnyDesk", "AnyDesk", "remote", "Điều khiển máy tính từ xa độ trễ thấp", "Low-latency remote desktop access", RecommendedTech: true),
         new("TeamViewer.TeamViewer", "TeamViewer", "remote", "Hỗ trợ kỹ thuật & điều khiển máy từ xa", "Remote control & technical support"),
         new("RustDesk.RustDesk", "RustDesk", "remote", "Điều khiển từ xa mã nguồn mở, không giới hạn thời gian", "Open-source self-hostable remote desktop"),
@@ -111,35 +111,35 @@ public static class SoftwareCatalogService
         new("Tailscale.Tailscale", "Tailscale VPN", "remote", "Tạo mạng LAN ảo WireGuard an toàn giữa các thiết bị", "Zero-config WireGuard mesh VPN"),
 
         // 8. Gaming & GPU Tools (5)
-        new("Valve.Steam", "Steam", "gaming", "Nền tảng phát hành game PC lớn nhất thế giới", "Leading PC gaming storefront & library"),
-        new("EpicGames.EpicGamesLauncher", "Epic Games Launcher", "gaming", "Kho game Epic & nhận game miễn phí hàng tuần", "Epic Games store & weekly free titles"),
+        new("Valve.Steam", "Steam", "gaming", "Nền tảng phát hành trò chơi PC lớn nhất thế giới", "Leading PC gaming storefront & library"),
+        new("EpicGames.EpicGamesLauncher", "Epic Games Launcher", "gaming", "Kho trò chơi Epic & nhận trò chơi miễn phí hàng tuần", "Epic Games store & weekly free titles"),
         new("Guru3D.Afterburner", "MSI Afterburner", "gaming", "Ép xung GPU, điều khiển quạt & hiển thị FPS OSD", "GPU overclocking, fan curves & FPS OSD"),
-        new("Ubisoft.Connect", "Ubisoft Connect", "gaming", "Trình khởi chạy các tựa game Ubisoft", "Ubisoft game launcher & library"),
-        new("ElectronicArts.EADesktop", "EA App", "gaming", "Trình khởi chạy các tựa game EA / FIFA / Apex", "Electronic Arts PC gaming client"),
+        new("Ubisoft.Connect", "Ubisoft Connect", "gaming", "Trình khởi chạy các trò chơi Ubisoft", "Ubisoft game launcher & library"),
+        new("ElectronicArts.EADesktop", "EA App", "gaming", "Trình khởi chạy các trò chơi EA / FIFA / Apex", "Electronic Arts PC gaming client"),
 
         // 9. System Runtimes & PC Technician Tools (10)
-        new("Microsoft.VCRedist.2015+.x64", "Visual C++ 2015–2022 (x64)", "tech", "Thư viện C++ thiết yếu để chạy game & phần mềm 64-bit", "Essential x64 C++ runtime for games & apps", RecommendedFreshWin: true, RecommendedTech: true),
+        new("Microsoft.VCRedist.2015+.x64", "Visual C++ 2015–2022 (x64)", "tech", "Thư viện C++ thiết yếu để chạy trò chơi & phần mềm 64-bit", "Essential x64 C++ runtime for games & apps", RecommendedFreshWin: true, RecommendedTech: true),
         new("Microsoft.VCRedist.2015+.x86", "Visual C++ 2015–2022 (x86)", "tech", "Thư viện C++ thiết yếu cho phần mềm 32-bit", "Essential x86 C++ runtime for 32-bit apps", RecommendedFreshWin: true, RecommendedTech: true),
-        new("Microsoft.DotNet.DesktopRuntime.8", ".NET 8 Desktop Runtime", "tech", "Nền tảng chạy ứng dụng Windows .NET 8 (kể cả bản Lite)", "Runtime for modern .NET 8 Windows apps", RecommendedFreshWin: true, RecommendedTech: true),
-        new("Microsoft.DirectX", "DirectX End-User Runtime", "tech", "Bộ thư viện đồ họa DirectX cho game cũ & mới", "DirectX legacy & modern graphics libraries", RecommendedFreshWin: true),
-        new("Rufus.Rufus", "Rufus", "tech", "Tạo USB cài Windows 10/11 (hỗ trợ bỏ qua TPM/Account)", "Bootable USB creator for Windows 10/11", RecommendedTech: true),
-        new("Ventoy.Ventoy", "Ventoy", "tech", "Tạo USB multiboot chỉ cần copy file ISO vào USB", "Multiboot ISO USB creator", RecommendedTech: true),
-        new("CPUID.CPU-Z", "CPU-Z", "tech", "Công cụ soi thông số CPU/Mainboard/RAM kinh điển", "Classic CPU/Mainboard/RAM analyzer", RecommendedTech: true),
-        new("TechPowerUp.GPU-Z", "GPU-Z", "tech", "Công cụ kiểm tra chi tiết card đồ họa & BIOS GPU", "Detailed graphics card analyzer", RecommendedTech: true),
+        new("Microsoft.DotNet.DesktopRuntime.8", ".NET 8 Desktop Runtime", "tech", "Nền tảng chạy ứng dụng Windows .NET 8 (kể cả bản rút gọn)", "Runtime for modern .NET 8 Windows apps", RecommendedFreshWin: true, RecommendedTech: true),
+        new("Microsoft.DirectX", "DirectX End-User Runtime", "tech", "Bộ thư viện đồ họa DirectX cho trò chơi cũ & mới", "DirectX legacy & modern graphics libraries", RecommendedFreshWin: true),
+        new("Rufus.Rufus", "Rufus", "tech", "Tạo USB cài Windows 10/11 (hỗ trợ bỏ qua TPM/tài khoản)", "Bootable USB creator for Windows 10/11", RecommendedTech: true),
+        new("Ventoy.Ventoy", "Ventoy", "tech", "Tạo USB đa khởi động chỉ cần sao chép tệp ISO vào USB", "Multiboot ISO USB creator", RecommendedTech: true),
+        new("CPUID.CPU-Z", "CPU-Z", "tech", "Công cụ soi thông số CPU/bo mạch chủ/RAM kinh điển", "Classic CPU/Mainboard/RAM analyzer", RecommendedTech: true),
+        new("TechPowerUp.GPU-Z", "GPU-Z", "tech", "Công cụ kiểm tra chi tiết bộ xử lý đồ họa & BIOS GPU", "Detailed graphics card analyzer", RecommendedTech: true),
         new("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo", "tech", "Đọc chi tiết S.M.A.R.T. & sức khỏe ổ HDD/SSD/NVMe", "Detailed HDD/SSD/NVMe S.M.A.R.T. monitor", RecommendedTech: true),
         new("REALiX.HWiNFO", "HWiNFO64", "tech", "Chẩn đoán cảm biến phần cứng chuyên sâu", "Comprehensive hardware telemetry suite"),
 
         // 10. Developer Tools (10)
-        new("Microsoft.VisualStudioCode", "Visual Studio Code", "dev", "Trình soạn thảo code phổ biến nhất của Microsoft", "Lightweight extensible code editor", RecommendedDev: true),
+        new("Microsoft.VisualStudioCode", "Visual Studio Code", "dev", "Trình soạn thảo mã nguồn phổ biến nhất của Microsoft", "Lightweight extensible code editor", RecommendedDev: true),
         new("Git.Git", "Git for Windows", "dev", "Hệ thống quản lý mã nguồn Git & Git Bash", "Distributed version control & Git Bash", RecommendedDev: true),
         new("Python.Python.3.12", "Python 3.12", "dev", "Ngôn ngữ lập trình Python bản ổn định 3.12", "Python 3.12 runtime & pip", RecommendedDev: true),
         new("OpenJS.NodeJS.LTS", "Node.js LTS", "dev", "Môi trường chạy JavaScript / npm bản ổn định dài hạn", "Long-term support Node.js & npm", RecommendedDev: true),
-        new("Microsoft.WindowsTerminal", "Windows Terminal", "dev", "Cửa sổ dòng lệnh đa tab hiện đại của Microsoft", "Modern multi-tab terminal for Windows", RecommendedDev: true, RecommendedTech: true),
+        new("Microsoft.WindowsTerminal", "Windows Terminal", "dev", "Cửa sổ dòng lệnh nhiều thẻ hiện đại của Microsoft", "Modern multi-tab terminal for Windows", RecommendedDev: true, RecommendedTech: true),
         new("Docker.DockerDesktop", "Docker Desktop", "dev", "Chạy container Docker trên Windows WSL2", "Container platform for Windows WSL2"),
         new("Postman.Postman", "Postman", "dev", "Công cụ kiểm thử REST / GraphQL API", "API development & testing client", RecommendedDev: true),
-        new("dbeaver.dbeaver", "DBeaver Community", "dev", "Quản lý cơ sở dữ liệu SQL (MySQL, Postgres, SQLite...)", "Universal open-source database client"),
-        new("WinSCP.WinSCP", "WinSCP", "dev", "Truyền file SFTP / FTP / SCP bảo mật tới server", "Popular SFTP, FTP & SCP client for Windows", RecommendedTech: true),
-        new("PuTTY.PuTTY", "PuTTY", "dev", "Kết nối SSH / Telnet / Serial gọn nhẹ cho quản trị mạng", "Lightweight SSH, Telnet & Serial console"),
+        new("dbeaver.dbeaver", "DBeaver Community", "dev", "Quản lý cơ sở dữ liệu SQL (MySQL, Postgres, SQrút gọn...)", "Universal open-source database client"),
+        new("WinSCP.WinSCP", "WinSCP", "dev", "Truyền tệp SFTP / FTP / SCP bảo mật tới máy chủ", "Popular SFTP, FTP & SCP client for Windows", RecommendedTech: true),
+        new("PuTTY.PuTTY", "PuTTY", "dev", "Kết nối SSH / Telnet / cổng nối tiếp gọn nhẹ cho quản trị mạng", "Lightweight SSH, Telnet & Serial console"),
     };
 
     public static IEnumerable<SoftwarePackage> Filter(string categoryKey, string? searchText)
@@ -229,7 +229,7 @@ public static class SoftwareCatalogService
         {
             "exit" => vi?$"winget kết thúc với mã {ExitCode}. Chưa xác minh kết quả.":$"winget exited with code {ExitCode}. Results unverified.",
             "format" => vi?"Không xác minh được định dạng kết quả hoặc nguồn winget.":"winget output format or source could not be verified.",
-            _ => vi?"Không chạy được winget. Kiểm tra App Installer và nguồn dữ liệu.":"Unable to run winget. Check App Installer and its sources."
+            _ => vi?"Không chạy được winget. Kiểm tra bộ cài ứng dụng và nguồn dữ liệu.":"Unable to run winget. Check App Installer and its sources."
         };
     }
     public static List<WingetSearchItem> ParseVerifiedScan(ReadKind kind,int exitCode,string output,string error,CancellationToken ct=default)

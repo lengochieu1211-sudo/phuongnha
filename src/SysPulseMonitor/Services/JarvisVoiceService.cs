@@ -510,7 +510,7 @@ public sealed class JarvisVoiceService : IDisposable
                 var info = installed.FirstOrDefault(r => r.Culture.Name.StartsWith(vi ? "vi" : "en", StringComparison.OrdinalIgnoreCase));
                 if (info == null)
                     return (false, vi
-                        ? "Chưa có bộ nhận dạng tiếng Việt offline trên Windows. Hãy nhập chữ; giọng đọc Việt cục bộ không phải bộ nhận dạng."
+                        ? "Chưa có bộ nhận dạng tiếng Việt ngoại tuyến trên Windows. Hãy nhập chữ; giọng đọc Việt cục bộ không phải bộ nhận dạng."
                         : "No English offline Windows speech recognizer is installed. Use the text input.");
 
                 _recognizer?.Dispose();
@@ -558,7 +558,7 @@ public sealed class JarvisVoiceService : IDisposable
                 ListeningStateChanged?.Invoke(true);
 
                 return (true, vi
-                    ? "🎙 Đang nghe tiếng Việt offline; hãy kiểm tra chữ trước khi gửi."
+                    ? "🎙 Đang nghe tiếng Việt ngoại tuyến; hãy kiểm tra chữ trước khi gửi."
                     : "🎙 Listening offline in English; review recognized text before sending.");
             }
             catch (Exception ex)

@@ -178,9 +178,9 @@ internal sealed class SystemToolsForm : Form
                 var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"shutdown.exe")){UseShellExecute=false,CreateNoWindow=true};
                 foreach(var arg in PowerScheduleState.GracefulShutdownArgs(action))psi.ArgumentList.Add(arg);
                 using var proc=Process.Start(psi);
-                if(proc!=null){using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10));await proc.WaitForExitAsync(cts.Token);ok=proc.ExitCode==0;error=proc.ExitCode.ToString();}
+                if(proc!=null){using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10));await proc.WaitForExitAsync(cts.Token);ok=proc.ExitCode==0;error=(Vi?"Mã thoát: ":"Exit code: ")+proc.ExitCode.ToString();}
             }
-        }catch(Exception ex){error=ex.GetType().Name;}
+        }catch(Exception ex){error=FormattingHelper.OperationErrorLabel(ex,Vi);}
         _powerRequestInProgress=false;
         if(!IsDisposed)UpdatePlanText();
         if(!IsDisposed)_notify("SysPulse",ok?(Vi?"Đã gửi yêu cầu nguồn điện cho Windows; có thể bị ứng dụng chưa lưu chặn.":"Windows power request sent; unsaved apps may block it."):(Vi?"Windows chưa xác nhận yêu cầu. ":"Windows did not confirm request. ")+error,!ok);
@@ -190,14 +190,14 @@ internal sealed class SystemToolsForm : Form
     {
         var page=Page(T("Ứng dụng & tác vụ","Apps & tasks"));
         var actions=Flow();actions.Controls.Add(Btn(T("Làm mới","Refresh"),RefreshProcesses,true));
-        actions.Controls.Add(Btn(T("Task Manager","Task Manager"),()=>OpenWindowsTool(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"))));
+        actions.Controls.Add(Btn(T("Trình quản lý tác vụ","Task Manager"),()=>OpenWindowsTool(Path.Combine(Environment.SystemDirectory,"Taskmgr.exe"))));
         actions.Controls.Add(Btn(T("Ứng dụng khởi động","Startup apps"),()=>OpenWindowsTool("ms-settings:startupapps")));
         var closeActions=Flow();closeActions.Controls.Add(Btn(T("Yêu cầu đóng ứng dụng","Request app close"),()=>CloseSelected(false)));
         closeActions.Controls.Add(Btn(T("Buộc dừng ứng dụng treo","Force close hung app"),()=>CloseSelected(true)));
         foreach(string col in (Vi?new[]{"Ứng dụng / PID","CPU","RAM","Loại"}:new[]{"App / PID","CPU","RAM","Type"})) _processGrid.Columns.Add(col,col);
         ThemePalette.StyleDataGridView(_processGrid);
         ActionRowLayout.Apply(actions,30);ActionRowLayout.Apply(closeActions,30);page.Controls.Add(_processGrid);page.Controls.Add(closeActions);page.Controls.Add(actions);
-        page.Controls.Add(new Label{Text=T("Không tự dừng tiến trình hệ thống. Yêu cầu đóng chỉ dùng với cửa sổ ứng dụng đã xác minh. Tác vụ nền hoặc treo cứng: xem Task Manager.","No automatic system-process termination. Close request only for a verified app window. Use Task Manager for background or unresponsive processes."),Height=57,Dock=DockStyle.Bottom});
+        page.Controls.Add(new Label{Text=T("Không tự dừng tiến trình hệ thống. Yêu cầu đóng chỉ dùng với cửa sổ ứng dụng đã xác minh. Tác vụ nền hoặc treo cứng: xem Trình quản lý tác vụ.","No automatic system-process termination. Close request only for a verified app window. Use Task Manager for background or unresponsive processes."),Height=57,Dock=DockStyle.Bottom});
     }
     private void RefreshProcesses()
     {
@@ -213,7 +213,7 @@ internal sealed class SystemToolsForm : Form
     {
         if(_processActionInProgress||_processGrid.SelectedRows.Count!=1||_processGrid.SelectedRows[0].Tag is not TopProcessInfo selected)return;
         if(!selected.HasWindow||selected.StartUtc==null||selected.Pid<=4||selected.Pid==Environment.ProcessId)
-        {MessageBox.Show(this,Vi?"Chưa đủ dữ liệu xác minh cửa sổ. Dùng Task Manager.":"Cannot verify app window. Use Task Manager.");return;}
+        {MessageBox.Show(this,Vi?"Chưa đủ dữ liệu xác minh cửa sổ. Dùng Trình quản lý tác vụ.":"Cannot verify app window. Use Task Manager.");return;}
         string prompt=force?(Vi?$"Buộc dừng ứng dụng treo {selected.Name} (PID {selected.Pid})? Có thể mất dữ liệu chưa lưu. Chỉ thực hiện nếu cửa sổ thực sự không phản hồi.":$"Force close hung {selected.Name} (PID {selected.Pid})? Unsaved data may be lost. Only if the window is truly unresponsive.")
             :(Vi?$"Gửi yêu cầu đóng {selected.Name} (PID {selected.Pid})? Hãy lưu công việc trước; ứng dụng có thể hỏi lưu.":$"Request close of {selected.Name} (PID {selected.Pid})? Save work first; app may prompt.");
         if(!Confirm(prompt))return;
@@ -233,7 +233,7 @@ internal sealed class SystemToolsForm : Form
             }catch{return false;}
         });
         _processActionInProgress=false;
-        if(!IsDisposed)MessageBox.Show(this,ok?(force?(Vi?"Ứng dụng đã thoát.":"Selected app exited."):(Vi?"Đã gửi yêu cầu đóng, chưa xác nhận ứng dụng đã thoát.":"Close requested; exit not confirmed.")):(Vi?"Không xác minh được điều kiện an toàn hoặc ứng dụng vẫn phản hồi. Dùng Task Manager.":"Safe conditions unverified or app still responding. Use Task Manager."));
+        if(!IsDisposed)MessageBox.Show(this,ok?(force?(Vi?"Ứng dụng đã thoát.":"Selected app exited."):(Vi?"Đã gửi yêu cầu đóng, chưa xác nhận ứng dụng đã thoát.":"Close requested; exit not confirmed.")):(Vi?"Không xác minh được điều kiện an toàn hoặc ứng dụng vẫn phản hồi. Dùng Trình quản lý tác vụ.":"Safe conditions unverified or app still responding. Use Task Manager."));
     }
     private void OpenWindowsTool(string target)
     {try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});}catch{MessageBox.Show(this,Vi?"Không mở được công cụ Windows.":"Unable to open Windows tool.");}}

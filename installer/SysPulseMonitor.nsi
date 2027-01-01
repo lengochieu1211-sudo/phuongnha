@@ -3,7 +3,7 @@
 !include "WordFunc.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.44"
+!define APP_VERSION "1.4.45"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
@@ -11,7 +11,7 @@
 !ifdef FULL_SETUP
 Name "${APP_NAME} ${APP_VERSION}"
 !else
-Name "${APP_NAME} ${APP_VERSION} - Compact Update"
+Name "${APP_NAME} ${APP_VERSION}"
 !endif
 !ifndef OUTPUT_FILE
 !ifdef FULL_SETUP
@@ -50,16 +50,42 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 !ifdef FULL_SETUP
-LangString DriverFinishText ${LANG_VIETNAMESE} "Cài đặt SysPulse hoàn tất. Bộ cài PawnIO chính thức đã được tích hợp. Mở SysPulse bình thường, vào CPU > Driver PawnIO để tùy chọn cài driver ngoại tuyến (không tự cài)."
+LangString DriverFinishText ${LANG_VIETNAMESE} "Cài đặt SysPulse hoàn tất. Bộ cài PawnIO chính thức đã được tích hợp. Mở SysPulse bình thường, vào CPU để tùy chọn cài trình điều khiển PawnIO ngoại tuyến (không tự cài)."
 LangString DriverFinishText ${LANG_ENGLISH} "SysPulse installation is complete. The official PawnIO installer is embedded. Open SysPulse normally, choose CPU > PawnIO driver to optionally install offline (not installed automatically)."
 !else
 LangString DriverFinishText ${LANG_VIETNAMESE} "Cập nhật gọn hoàn tất. Giữ nguyên giọng đã cài, dữ liệu và lựa chọn. Không tải mạng; nếu thiếu R2, cần bộ cài đầy đủ cùng phiên bản hoặc mới hơn."
 LangString DriverFinishText ${LANG_ENGLISH} "Compact update complete. Existing voice packs, data and choices are preserved. No runtime downloads; missing R2 requires full same-or-newer Setup."
 !endif
 
+LangString WrongPlatform ${LANG_VIETNAMESE} "SysPulse Monitor yêu cầu Windows 10 hoặc Windows 11 (64-bit)."
+LangString WrongPlatform ${LANG_ENGLISH} "SysPulse Monitor requires 64-bit Windows 10 or Windows 11."
+LangString NewerInstalled ${LANG_VIETNAMESE} "Phiên bản đang cài mới hơn. Không hạ cấp."
+LangString NewerInstalled ${LANG_ENGLISH} "A newer version is installed. No downgrade."
+LangString ExistingRequired ${LANG_VIETNAMESE} "Bản cập nhật gọn cần SysPulse TEST đã cài đặt."
+LangString ExistingRequired ${LANG_ENGLISH} "Compact update requires an installed SysPulse TEST."
+LangString ExistingMissing ${LANG_VIETNAMESE} "Không tìm thấy chương trình đã cài."
+LangString ExistingMissing ${LANG_ENGLISH} "Existing application not found."
+LangString VersionRequired ${LANG_VIETNAMESE} "Cần SysPulse TEST 1.4.x trở lên."
+LangString VersionRequired ${LANG_ENGLISH} "SysPulse TEST 1.4.x or later is required."
+LangString CloseBeforeInstall ${LANG_VIETNAMESE} "Vui lòng thoát SysPulse Monitor trước khi cài đặt."
+LangString CloseBeforeInstall ${LANG_ENGLISH} "Exit SysPulse Monitor before installing."
+LangString un.CloseBeforeUninstall ${LANG_VIETNAMESE} "Vui lòng thoát SysPulse Monitor trước khi gỡ cài đặt."
+LangString un.CloseBeforeUninstall ${LANG_ENGLISH} "Exit SysPulse Monitor before uninstalling."
+LangString CoreSectionText ${LANG_VIETNAMESE} "SysPulse Monitor (thành phần chính)"
+LangString CoreSectionText ${LANG_ENGLISH} "SysPulse Monitor (Core)"
+LangString DesktopSectionText ${LANG_VIETNAMESE} "Tạo biểu tượng trên màn hình"
+LangString DesktopSectionText ${LANG_ENGLISH} "Create desktop shortcut"
+LangString StartupSectionText ${LANG_VIETNAMESE} "Khởi động cùng Windows"
+LangString StartupSectionText ${LANG_ENGLISH} "Start with Windows"
+LangString UninstallShortcutText ${LANG_VIETNAMESE} "Gỡ cài đặt"
+LangString UninstallShortcutText ${LANG_ENGLISH} "Uninstall"
+
 Function .onInit
+  ${IfNot} ${Silent}
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndIf}
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK|MB_ICONSTOP "SysPulse Monitor yêu cầu Windows 10 hoặc Windows 11 (64-bit).$\r$\nSysPulse Monitor requires 64-bit Windows 10 or Windows 11."
+    MessageBox MB_OK|MB_ICONSTOP "$(WrongPlatform)"
     Abort
   ${EndIf}
   SetRegView 64
@@ -69,7 +95,7 @@ Function .onInit
   ${If} $1 != ""
     ${VersionCompare} "$1" "${APP_VERSION}" $2
     ${If} $2 == 1
-      MessageBox MB_OK|MB_ICONSTOP "Phiên bản đang cài mới hơn. Không hạ cấp. / A newer version is installed. No downgrade." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(NewerInstalled)" /SD IDOK
       SetErrorLevel 6
       Abort
     ${EndIf}
@@ -79,23 +105,23 @@ Function .onInit
   ReadRegStr $1 HKLM "${UNINSTALL_REG}" "DisplayVersion"
   ${If} $0 == ""
   ${OrIf} $1 == ""
-    MessageBox MB_OK|MB_ICONSTOP "Bản cập nhật gọn cần SysPulse TEST đã cài đặt. / Compact update requires an installed SysPulse TEST." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(ExistingRequired)" /SD IDOK
     SetErrorLevel 5
     Abort
   ${EndIf}
   IfFileExists "$0\${APP_EXE}" +4 0
-    MessageBox MB_OK|MB_ICONSTOP "Không tìm thấy chương trình đã cài. / Existing application not found." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(ExistingMissing)" /SD IDOK
     SetErrorLevel 5
     Abort
   ${VersionCompare} "$1" "${APP_VERSION}" $2
   ${If} $2 == 1
-    MessageBox MB_OK|MB_ICONSTOP "Phiên bản đang cài mới hơn. Không hạ cấp. / A newer version is installed. No downgrade." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(NewerInstalled)" /SD IDOK
     SetErrorLevel 6
     Abort
   ${EndIf}
   ${VersionCompare} "$1" "1.4.0" $2
   ${If} $2 == 2
-    MessageBox MB_OK|MB_ICONSTOP "Cần SysPulse TEST 1.4.x trở lên. / SysPulse TEST 1.4.x or later is required." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(VersionRequired)" /SD IDOK
     SetErrorLevel 5
     Abort
   ${EndIf}
@@ -109,9 +135,18 @@ Function CheckRunning
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SysPulseMonitor_SingleInstance_v2") p .r0'
   ${If} $0 != 0
     System::Call 'kernel32::CloseHandle(p r0)'
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Vui lòng thoát SysPulse Monitor trước khi cài đặt. / Exit SysPulse Monitor before installing."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(CloseBeforeInstall)"
     SetErrorLevel 2
     Abort
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+  ReadRegStr $0 HKLM "${UNINSTALL_REG}" "InstallerLanguage"
+  ${If} $0 == ${LANG_VIETNAMESE}
+  ${OrIf} $0 == ${LANG_ENGLISH}
+    StrCpy $LANGUAGE "$0"
   ${EndIf}
 FunctionEnd
 
@@ -119,14 +154,14 @@ Function un.CheckRunning
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SysPulseMonitor_SingleInstance_v2") p .r0'
   ${If} $0 != 0
     System::Call 'kernel32::CloseHandle(p r0)'
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Vui lòng thoát SysPulse Monitor trước khi gỡ cài đặt. / Exit SysPulse Monitor before uninstalling."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(un.CloseBeforeUninstall)"
     SetErrorLevel 2
     Abort
   ${EndIf}
 FunctionEnd
 
 
-Section "SysPulse Monitor (Core)" SecCore
+Section "$(CoreSectionText)" SecCore
   SectionIn RO
   SetShellVarContext all
 
@@ -141,13 +176,16 @@ Section "SysPulse Monitor (Core)" SecCore
   ; Start Menu shortcuts (All Users, Start In = $INSTDIR)
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\Gỡ cài đặt ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
+  Delete "$SMPROGRAMS\${APP_NAME}\Gỡ cài đặt ${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\$(UninstallShortcutText) ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
 
   ; Write Uninstaller & Add/Remove Programs entries
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   SetRegView 64
   WriteRegStr HKLM "${UNINSTALL_REG}" "DisplayName" "${APP_NAME} ${APP_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_REG}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKLM "${UNINSTALL_REG}" "InstallerLanguage" "$LANGUAGE"
   WriteRegStr HKLM "${UNINSTALL_REG}" "Publisher" "${APP_PUBLISHER}"
   WriteRegStr HKLM "${UNINSTALL_REG}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
   WriteRegStr HKLM "${UNINSTALL_REG}" "InstallLocation" "$INSTDIR"
@@ -171,14 +209,14 @@ Section "SysPulse Monitor (Core)" SecCore
   ${EndIf}
 SectionEnd
 
-Section "Tạo biểu tượng Desktop / Desktop Shortcut" SecDesktop
+Section "$(DesktopSectionText)" SecDesktop
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL
 SectionEnd
 
 !ifdef FULL_SETUP
-Section /o "Khởi động cùng Windows / Start with Windows" SecStartup
+Section /o "$(StartupSectionText)" SecStartup
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SysPulseMonitorTEST" '"$INSTDIR\${APP_EXE}" --minimized'
 SectionEnd
 !endif

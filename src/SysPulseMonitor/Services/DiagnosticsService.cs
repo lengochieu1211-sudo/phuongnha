@@ -100,6 +100,24 @@ public sealed class SystemHealthReport
 
 public static class DiagnosticsService
 {
+    public static string LocalizeProgress(string message,bool vi)
+    {
+        if(!vi)return message;
+        return message.Replace("Testing ","Kiểm tra ")
+            .Replace(" — Write pattern "," — Ghi mẫu ")
+            .Replace(" — Verify pattern "," — Xác minh mẫu ")
+            .Replace(" & Read speed"," và tốc độ đọc")
+            .Replace(" — Pattern "," — Mẫu ")
+            .Replace(" + Rolling XOR integrity"," và kiểm tra tính toàn vẹn XOR")
+            .Replace(" — Memory Copy bandwidth"," — Đo băng thông sao chép RAM")
+            .Replace("Sequential Write","Ghi tuần tự")
+            .Replace("Sequential Read","Đọc tuần tự")
+            .Replace("Random 4K Read","Đọc ngẫu nhiên 4K")
+            .Replace("Random 4K Write","Ghi ngẫu nhiên 4K")
+            .Replace(" ops)"," thao tác)")
+            .Replace(" on "," trên ")
+            .Replace("Ping ","Đo độ trễ ");
+    }
     public static string NetworkTargetLabel(string name,bool vi)=>name switch
     {
         "Router / Gateway"=>vi?"Bộ định tuyến / Cổng mạng":"Router / Gateway",

@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.44 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.45 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -476,6 +476,7 @@ internal static class Program
                 settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{7});
                 typeof(SoftwareInstallerPanel).GetMethod("SwitchSubMode",flags)!.Invoke(software,new object[]{2});
                 var inventoryNav=(Button)typeof(SoftwareInstallerPanel).GetField("_btnModeInventory",flags)!.GetValue(software)!;
+                if(inventoryNav.Text!=(lang=="vi"?"Trình điều khiển & kích hoạt":"Drivers & Licensing"))throw new Exception("Driver navigation language mismatch: "+inventoryNav.Text);
                 if(TextRenderer.MeasureText(inventoryNav.Text,inventoryNav.Font).Width>inventoryNav.ClientSize.Width-12)throw new Exception("Driver/activation navigation text clipped");
                 long gen=read.Begin(SoftwareCatalogService.ReadKind.Upgrades);read.Complete(gen,Array.Empty<WingetSearchItem>());
                 typeof(SoftwareInstallerPanel).GetMethod("RenderManageRead",flags)!.Invoke(software,null);Application.DoEvents();
@@ -920,8 +921,8 @@ internal static class Program
                 using var dialog=new AssistanceForm(vi,dest=>{launches.Add(dest);return succeed;});
                 dialog.Show();Application.DoEvents();CheckRoundedControls(dialog);
                 if(launches.Count!=0)throw new Exception("Assistance launched on open");
-                var lan=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở Remote Assistance":"Open Remote Assistance"));
-                var quick=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở Quick Assist":"Open Quick Assist"));
+                var lan=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở hỗ trợ từ xa":"Open Remote Assistance"));
+                var quick=Descendants(dialog).OfType<Button>().Single(b=>b.Text==(vi?"Mở hỗ trợ nhanh":"Open Quick Assist"));
                 dialog.Size=dialog.MinimumSize;dialog.PerformLayout();Application.DoEvents();CheckDialogGeometry(dialog);
                 foreach(var button in new[]{lan,quick})
                     if(!button.Visible||!button.Enabled||button.Right>button.Parent!.ClientSize.Width+1||button.Bottom>button.Parent.ClientSize.Height+1)

@@ -387,6 +387,6 @@ public class HardwareSnapshot
             return vi ? "HP: nguồn hiện tại chưa công bố RPM" : "HP: current sensor provider exposes no fan RPM";
         string brand=OperationalFanReading.Vendor(Motherboard.SystemManufacturer,Motherboard.Manufacturer,Motherboard.SystemModel);
         return brand.Length==0 ? (vi ? "Nguồn hiện tại chưa công bố RPM; tùy thiết bị" : "Current sensor provider exposes no fan RPM")
-            : (vi ? $"{brand}: nguồn hiện tại chưa công bố RPM; tùy model" : $"{brand}: current provider exposes no RPM; model dependent");
+            : (vi ? $"{brand}: nguồn hiện tại chưa công bố RPM; tùy mẫu máy" : $"{brand}: current provider exposes no RPM; model dependent");
     }
 }

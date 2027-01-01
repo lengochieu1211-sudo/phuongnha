@@ -11,6 +11,20 @@ internal static class Program
     private const string MutexName = "Local\\SysPulseMonitor_SingleInstance_v2";
     private const string WakeEventName = "Local\\SysPulseMonitor_ShowWindow_v2";
 
+    private static bool ReadDialogLanguage()
+    {
+        try
+        {
+            string path=SettingsService.SettingsPath;
+            if(!File.Exists(path)||new FileInfo(path).Length>1024*1024)return true;
+            using var doc=System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            foreach(var property in doc.RootElement.EnumerateObject())
+                if(property.Name.Equals("Language",StringComparison.OrdinalIgnoreCase)&&property.Value.ValueKind==System.Text.Json.JsonValueKind.String)
+                    return !string.Equals(property.Value.GetString(),"en",StringComparison.OrdinalIgnoreCase);
+        }
+        catch{}
+        return true;
+    }
     private static string LogDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SysPulseMonitor-TEST");
 
@@ -81,7 +95,7 @@ internal static class Program
             catch
             {
                 MessageBox.Show(
-                    "SysPulse Monitor đang chạy (kiểm tra Khay hệ thống / Taskbar).\nSysPulse Monitor is already running (check System Tray / Taskbar).",
+                    ReadDialogLanguage()?"SysPulse Monitor đang chạy. Kiểm tra khay hệ thống hoặc thanh tác vụ.":"SysPulse Monitor is already running. Check the system tray or taskbar.",
                     "SysPulse Monitor",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -143,9 +157,10 @@ internal static class Program
 
         try
         {
+            bool vi=ReadDialogLanguage();
             MessageBox.Show(
-                $"SysPulse Monitor gặp lỗi khi khởi chạy ({context}):\n\n{ex.Message}\n\nChi tiết đã lưu tại:\n{logPath}",
-                "SysPulse Monitor — Lỗi / Error",
+                (vi?"SysPulse Monitor gặp lỗi. ":"SysPulse Monitor encountered an error. ")+FormattingHelper.OperationErrorLabel(ex,vi)+(vi?$"\nNhật ký kỹ thuật: {logPath}":$"\nTechnical log: {logPath}"),
+                vi?"SysPulse Monitor — Lỗi":"SysPulse Monitor — Error",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -312,9 +327,9 @@ internal sealed class SysPulseAppContext : ApplicationContext
 
 
         if(!string.IsNullOrWhiteSpace(SettingsService.LoadWarning))
-            _trayManager.ShowBalloon("SysPulse",SettingsService.LoadWarning,true);
+            {Program.WriteStartupLog(SettingsService.LoadWarning);_trayManager.ShowBalloon("SysPulse",SettingsService.LoadWarningText(_settings.IsVietnamese),true);}
         if(!string.IsNullOrWhiteSpace(_reminders.LoadWarning))
-            _trayManager.ShowBalloon("SysPulse",_reminders.LoadWarning,true);
+            {Program.WriteStartupLog(_reminders.LoadWarning);_trayManager.ShowBalloon("SysPulse",_reminders.LoadWarningText(_settings.IsVietnamese),true);}
 
         _pollTimer = new System.Windows.Forms.Timer
         {
@@ -655,7 +670,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 ShowReminderNotification(trig);
             var saveError=_reminders.LastPersistenceError??SettingsService.LastPersistenceError;
             if(saveError!=null && saveError!=_lastPersistenceNotice)
-                _trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được cấu hình/nhắc nhở":"Settings/reminders not saved",saveError,true);
+            {Program.WriteStartupLog("Persistence: "+saveError);_trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được cấu hình/nhắc nhở":"Settings/reminders not saved",_settings.IsVietnamese?"Kiểm tra quyền ghi và dung lượng ổ đĩa. Xem nhật ký kỹ thuật.":"Check write permissions and free space. See the technical log.",true);}
             _lastPersistenceNotice=saveError;
         }
         catch (Exception ex) { Program.WriteStartupLog("Scheduled reminders: "+ex.GetType().Name); }
@@ -677,7 +692,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 (id, mins) =>
                 {
                     try{_reminders.Snooze(id,mins);}
-                    catch(Exception ex){_trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được tạm hoãn":"Snooze not saved",ex.Message,true);}
+                    catch(Exception ex){_trayManager.ShowBalloon(_settings.IsVietnamese?"Không lưu được tạm hoãn":"Snooze not saved",FormattingHelper.OperationErrorLabel(ex,_settings.IsVietnamese),true);}
                 });
             toast.Show();
         }

@@ -288,11 +288,11 @@ internal sealed class SettingsPanel : Panel
         var cmbTheme = CreateComboBox(
             vi ? new[]
                {
-                   "Giao diện Tối (Dark)",
-                   "Giao diện Sáng (Light)",
-                   "Tự động theo Windows (Auto)",
-                   "Liquid Glass (Kính lỏng iPhone — Sáng)",
-                   "Liquid Glass Tối (Kính lỏng iPhone — Đêm)"
+                   "Giao diện tối",
+                   "Giao diện sáng",
+                   "Tự động theo Windows",
+                   "Kính lỏng sáng",
+                   "Kính lỏng tối"
                }
                : new[]
                {
@@ -437,7 +437,7 @@ internal sealed class SettingsPanel : Panel
         ThemePalette.StyleNeutralButton(btnTools);
         btnTools.Click+=(_,_)=>SystemToolsRequested?.Invoke();
         AddRow(grid,vi?"Nguồn điện & kiểm tra máy":"Power & PC review",btnTools);
-        var btnConnect=new Button{Text=vi?"Mở Connect":"Open Connect",AutoSize=true,Height=30};ThemePalette.StyleNeutralButton(btnConnect);
+        var btnConnect=new Button{Text=vi?"Mở kết nối":"Open Connect",AutoSize=true,Height=30};ThemePalette.StyleNeutralButton(btnConnect);
         btnConnect.Click+=(_,_)=>{using var connect=new LanTransferForm(vi);connect.ShowDialog(FindForm());};
         AddRow(grid,vi?"SysPulse Connect · LAN":"SysPulse Connect · LAN",btnConnect);
 
@@ -454,14 +454,14 @@ internal sealed class SettingsPanel : Panel
         var cmbJarvisLang = CreateComboBox(
             vi ? new[]
                {
-                   "Tiếng Việt (Mặc định — Đọc & Trò chuyện Tiếng Việt)",
-                   "English (Pulse English Voice & Console)",
-                   "Tự động theo ngôn ngữ giao diện ứng dụng"
+                   "Tiếng Việt",
+                   "English",
+                   "Theo ngôn ngữ giao diện"
                }
                : new[]
                {
-                   "Tiếng Việt (Vietnamese — Default)",
-                   "English (Pulse English Voice & Console)",
+                   "Tiếng Việt",
+                   "English",
                    "Follow App Interface Language (Auto)"
                },
             GetJarvisLangIndex(_settings.JarvisVoiceLanguage));
@@ -567,7 +567,7 @@ internal sealed class SettingsPanel : Panel
         {
             JarvisVoiceService.OpenWindowsVietnameseVoiceSettings();
             MessageBox.Show(this,
-                vi ? "Đã mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Manage voices' → bấm 'Add voices'\n2. Tìm 'Vietnamese' → tích chọn → bấm 'Add'\n3. Đợi Windows tải xong rồi bấm lại '🔊 Nghe thử giọng tiếng Việt' tại đây!"
+                vi ? "Đã mở Cài đặt Giọng nói Windows (Cài đặt → Thời gian & ngôn ngữ → Giọng nói).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Quản lý giọng nói' → bấm 'Thêm giọng nói'\n2. Tìm 'Tiếng Việt' → tích chọn → bấm 'Thêm'\n3. Đợi Windows tải xong rồi bấm lại '🔊 Nghe thử giọng tiếng Việt' tại đây!"
                    : "Opened Windows Speech Settings (Settings → Time & language → Speech).\n\nTo install native Vietnamese voice (Microsoft An):\n1. Scroll to 'Manage voices' → click 'Add voices'\n2. Search 'Vietnamese' → check it → click 'Add'\n3. Once installed, click '🔊 Test Pulse Voice' here!",
                 "Pulse — Tiếng Việt",
                 MessageBoxButtons.OK,
@@ -995,7 +995,7 @@ internal sealed class SettingsPanel : Panel
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, ex.Message, vi ? "Lỗi sao lưu" : "Backup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, FormattingHelper.OperationErrorLabel(ex,vi), vi ? "Lỗi sao lưu" : "Backup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         };
@@ -1043,7 +1043,7 @@ internal sealed class SettingsPanel : Panel
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, ex.Message, vi ? "Lỗi khôi phục" : "Restore error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, FormattingHelper.OperationErrorLabel(ex,vi), vi ? "Lỗi khôi phục" : "Restore error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         };

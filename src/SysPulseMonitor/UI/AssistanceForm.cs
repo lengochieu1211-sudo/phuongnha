@@ -21,13 +21,13 @@ internal sealed class AssistanceForm : Form
         Size=new Size(600,492);MinimumSize=new Size(540,492);MinimizeBox=false;MaximizeBox=false;Tag="window";
         var grid=ConnectDialogLayout.Root(2);
         grid.Controls.Add(ConnectDialogLayout.Header(L("Chọn cách hỗ trợ từ xa","Choose remote assistance")),0,0);
-        var lan=ConnectDialogLayout.Action(L("Mở Remote Assistance","Open Remote Assistance"),true);
+        var lan=ConnectDialogLayout.Action(L("Mở hỗ trợ từ xa","Open Remote Assistance"),true);
         lan.Click+=(_,_)=>Open(AssistanceDestination.LanInvitation);
         grid.Controls.Add(ConnectDialogLayout.Section(
             L("Mạng nội bộ · Windows Remote Assistance","Local network · Windows Remote Assistance"),
-            L("Cùng Wi-Fi/LAN tin cậy. Gửi file lời mời qua SysPulse LAN, mật khẩu gửi riêng. Chỉ duyệt người hỗ trợ đã xác minh. Chưa nghiệm thu LAN không Internet.",
+            L("Cùng Wi-Fi/LAN tin cậy. Gửi tệp lời mời qua SysPulse LAN, mật khẩu gửi riêng. Chỉ duyệt người hỗ trợ đã xác minh. Chưa nghiệm thu LAN không Internet.",
               "Use a trusted LAN. Send the invitation via SysPulse LAN and password separately. Approve only a verified helper. Offline LAN not yet verified."),lan),0,1);
-        var quick=ConnectDialogLayout.Action(L("Mở Quick Assist","Open Quick Assist"),false);
+        var quick=ConnectDialogLayout.Action(L("Mở hỗ trợ nhanh","Open Quick Assist"),false);
         quick.Click+=(_,_)=>Open(AssistanceDestination.QuickAssist);
         grid.Controls.Add(ConnectDialogLayout.Section(
             L("Internet · Microsoft Quick Assist","Internet · Microsoft Quick Assist"),
@@ -46,7 +46,7 @@ internal sealed class AssistanceForm : Form
           ?L("Đã yêu cầu mở công cụ Windows; chưa xác nhận có phiên.","Requested Windows tool; no session confirmed.")
           :destination==AssistanceDestination.QuickAssist
             ?L("Không mở được. Nhấn Ctrl + Win + Q hoặc tìm Quick Assist.","Unable to open. Press Ctrl + Win + Q or search Quick Assist.")
-            :L("Không mở được. Tìm Remote Assistance trong Start.","Unable to open. Search Remote Assistance in Start.");
+            :L("Không mở được. Tìm công cụ Hỗ trợ từ xa trong menu Bắt đầu.","Unable to open. Search Remote Assistance in Start.");
     }
     internal static bool TryLaunch(AssistanceDestination destination,Func<AssistanceDestination,bool>? launch=null)
     {

@@ -58,10 +58,56 @@ public static class FormattingHelper
         "voice:cancel" => vi ? "Đã dừng chuẩn bị giọng AI." : "Voice preparation cancelled.",
         _ => code
     };
+    // Translate known generic labels only. Preserve vendor and unknown sensor identifiers.
+    public static string SensorNameLabel(string value,bool vi)
+    {
+        if(!vi||string.IsNullOrWhiteSpace(value))return value;
+        string key=value.Trim();
+        string localized=key.ToUpperInvariant() switch
+        {
+            "CPU PACKAGE" or "PACKAGE" => "Toàn bộ CPU",
+            "CPU TEMPERATURE" => "Nhiệt độ CPU",
+            "CPU TOTAL" => "Tổng CPU",
+            "CPU CORE" or "CORE" => "Nhân CPU",
+            "CORE MAX" or "CPU CORE MAX" => "Nhân nóng nhất",
+            "CORE AVERAGE" or "CPU CORE AVERAGE" => "Trung bình các nhân",
+            "GPU CORE" => "Nhân đồ họa",
+            "GPU MEMORY" => "Bộ nhớ đồ họa",
+            "GPU HOT SPOT" or "GPU HOTSPOT" => "Điểm nóng GPU",
+            "GPU TOTAL" => "Tổng GPU",
+            "MEMORY USED" or "USED MEMORY" => "RAM đã dùng",
+            "MEMORY AVAILABLE" or "AVAILABLE MEMORY" => "RAM khả dụng",
+            "MEMORY LOAD" => "Mức sử dụng RAM",
+            "TOTAL ACTIVITY" => "Mức hoạt động",
+            "READ RATE" => "Tốc độ đọc",
+            "WRITE RATE" => "Tốc độ ghi",
+            "TOTAL LOAD" => "Tổng mức tải",
+            "BUS SPEED" or "BUS CLOCK" => "Xung cơ sở",
+            "FAN" => "Quạt",
+            "SYSTEM FAN" => "Quạt hệ thống",
+            "CPU FAN" => "Quạt CPU",
+            "GPU FAN" => "Quạt GPU",
+            "ACPI THERMAL ZONE" => "Vùng nhiệt ACPI",
+            "CPU DIE" => "Lõi bán dẫn CPU",
+            _ => ""
+        };
+        if(localized.Length>0)return localized;
+        var numbered=System.Text.RegularExpressions.Regex.Match(key,@"^(CPU Core|Core|Fan)\s*#?\s*(\d+)$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if(numbered.Success)return (numbered.Groups[1].Value.Equals("Fan",StringComparison.OrdinalIgnoreCase)?"Quạt ":"Nhân CPU ")+numbered.Groups[2].Value;
+        return value;
+    }
     public static string HardwareTypeLabel(string value,bool vi) => value.Trim().ToUpperInvariant() switch
     {
         "" or "UNKNOWN" => vi?"Chưa xác minh":"Unverified",
-        "DISK" => vi?"Ổ đĩa":"Drive",
+        "DISK" or "STORAGE" => vi?"Ổ lưu trữ":"Storage",
+        "MEMORY" => vi?"Bộ nhớ":"Memory",
+        "MOTHERBOARD" => vi?"Bo mạch chủ":"Motherboard",
+        "NETWORK" => vi?"Mạng":"Network",
+        "BATTERY" => vi?"Pin":"Battery",
+        "GPUINTEL" => "GPU Intel",
+        "GPUNVIDIA" => "GPU NVIDIA",
+        "GPUAMD" => "GPU AMD",
+        "CPU" => "CPU",
         _ => value
     };
     public static string DriveMetricLabel(string? media,bool vi) =>

@@ -26,7 +26,7 @@ internal static class SystemInventoryService
     private static string V(Dictionary<string,string> row,string key) => row.GetValueOrDefault(key,"");
     internal static string DriverStatus(string code,bool known,bool vi) => code switch
     {
-        "28" => vi ? "Thiếu driver (28)" : "Missing driver (28)",
+        "28" => vi ? "Thiếu trình điều khiển (28)" : "Missing driver (28)",
         "22" => vi ? "Thiết bị đã tắt (22)" : "Device disabled (22)",
         "45" => vi ? "Thiết bị chưa kết nối (45)" : "Device disconnected (45)",
         "14" => vi ? "Cần khởi động lại (14)" : "Restart required (14)",
@@ -43,10 +43,10 @@ internal static class SystemInventoryService
         try { drivers=Query("SELECT DeviceID,DriverVersion,DriverProviderName,DriverDate,IsSigned,InfName FROM Win32_PnPSignedDriver").ToList(); }
         catch { drivers=new(); driverQueryOk=false; }
         var byId=drivers.Where(d=>!string.IsNullOrWhiteSpace(V(d,"DeviceID"))).GroupBy(d=>V(d,"DeviceID"),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.First(),StringComparer.OrdinalIgnoreCase);
-        string machine=vi?"Model chưa xác định":"Unknown model";
+        string machine=vi?"Mẫu máy chưa xác định":"Unknown model";
         try {
             var m=Query("SELECT Manufacturer,Model,PCSystemType FROM Win32_ComputerSystem").FirstOrDefault();
-            if(m!=null) machine=V(m,"Manufacturer")+" "+V(m,"Model")+" • "+(V(m,"PCSystemType") switch { "2" => "Laptop", "1" => "Desktop PC", _ => vi?"Loại máy chưa xác định":"Unknown form factor" });
+            if(m!=null) machine=V(m,"Manufacturer")+" "+V(m,"Model")+" • "+(V(m,"PCSystemType") switch { "2" => vi?"Máy tính xách tay":"Laptop", "1" => vi?"Máy tính để bàn":"Desktop PC", _ => vi?"Loại máy chưa xác định":"Unknown form factor" });
         } catch {}
         var rows=devices.OrderBy(d=>V(d,"ConfigManagerErrorCode")=="28"?0:V(d,"ConfigManagerErrorCode")!="0"?1:2).ThenBy(d=>V(d,"Name")).Select(d=>{
             byId.TryGetValue(V(d,"PNPDeviceID"),out var drv);
@@ -59,7 +59,7 @@ internal static class SystemInventoryService
                 drv==null?"":(V(drv,"IsSigned").Equals("True",StringComparison.OrdinalIgnoreCase) ? (vi?"Đã ký":"Signed") :
                     V(drv,"IsSigned").Equals("False",StringComparison.OrdinalIgnoreCase) ? (vi?"Chưa ký":"Unsigned") : (vi?"Chưa xác minh chữ ký":"Signature unverified")));
         }).ToList();
-        return new(machine+" • "+(vi?"Thiết bị: ":"Devices: ")+rows.Count+(driverQueryOk?"":vi?" • Không đọc được phiên bản driver":" • Driver versions unavailable"),rows);
+        return new(machine+" • "+(vi?"Thiết bị: ":"Devices: ")+rows.Count+(driverQueryOk?"":vi?" • Không đọc được phiên bản trình điều khiển":" • Driver versions unavailable"),rows);
     }
     internal static InventoryResult DriverUpdates(bool vi)
     {
@@ -111,7 +111,7 @@ internal static class SystemInventoryService
                 }
                 finally { Release(update); }
             }
-            return new(vi?$"Windows Update: {rows.Count} gói được cung cấp tại {DateTime.Now:HH:mm dd/MM}. Không khẳng định driver mới nhất; không tự cài."
+            return new(vi?$"Windows Update: {rows.Count} gói được cung cấp tại {DateTime.Now:HH:mm dd/MM}. Không khẳng định trình điều khiển mới nhất; không tự cài."
                 :$"Windows Update: {rows.Count} offers at {DateTime.Now:yyyy-MM-dd HH:mm}. Latest driver not guaranteed; no installation.",rows);
         }
         finally { Release(updates); Release(result); Release(searcher); Release(session); }
@@ -142,7 +142,7 @@ internal static class SystemInventoryService
                 rows.Add(new(V(d,"Name"),V(d,"Description"),"—",LicenseStatus(V(d,"LicenseStatus"),vi)));
         } catch { notes.Add(vi?"Office: dịch vụ bản quyền riêng không khả dụng":"Office licensing provider unavailable"); }
         if(!rows.Any(x=>x.Name.Contains("Office",StringComparison.OrdinalIgnoreCase))) notes.Add(vi?"Office/Microsoft 365: chưa xác minh, kiểm tra Tài khoản trong Office":"Office/Microsoft 365: unverified; check Office Account");
-        notes.Add(vi?"KMS có thể hợp lệ; trạng thái kích hoạt không chứng minh bản quyền hợp pháp hoặc crack.":"KMS may be legitimate; activation alone cannot establish legal licensing or cracking.");
+        notes.Add(vi?"KMS có thể hợp lệ; trạng thái kích hoạt không chứng minh bản quyền hợp pháp hoặc dùng bản bẻ khóa.":"KMS may be legitimate; activation alone cannot establish legal licensing or cracking.");
         return new(string.Join(" • ",notes),rows);
     }
 }
