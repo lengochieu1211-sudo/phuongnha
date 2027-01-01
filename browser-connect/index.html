@@ -5,18 +5,18 @@
 <title>SysPulse Connect | Web TEST</title><link rel="stylesheet" href="style.css"><script src="connect.js" defer></script>
 </head>
 <body><main>
-<header><div class="brand"><img class="logo" src="logo.png" alt="Logo SysPulse" width="42" height="42"><div><h1>SysPulse Connect</h1><p class="sub">Kết nối LAN · Web TEST 0.1</p></div></div><button id="stop" class="danger" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Dừng phiên</button></header>
+<header><div class="brand"><img class="logo" src="logo.png" alt="Logo SysPulse" width="42" height="42"><div><h1>SysPulse Connect</h1><p class="sub">Kết nối LAN · Web TEST 0.1</p></div></div><button id="stop" class="danger" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Dừng</button></header>
 <p id="notice" role="status">Mở trang TEST tin cậy trên cả hai thiết bị cùng mạng. Không qua máy chủ trung chuyển.</p>
-<section><h2>1. Ghép thiết bị</h2><div class="row"><button id="offer" class="primary"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></svg>Tạo mã kết nối</button><button id="answer"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 21 3l-7 18-4-7-7-3Zm7 3L21 3"/></svg>Nhập mã từ máy kia</button></div>
+<section><details id="pairDetails" open><summary>1. Ghép thiết bị</summary><div class="row"><button id="offer" class="primary"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></svg>Tạo mã kết nối</button><button id="answer"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 21 3l-7 18-4-7-7-3Zm7 3L21 3"/></svg>Nhập mã từ máy kia</button></div>
 <label for="incoming">Mã nhận được</label><textarea id="incoming" rows="3" spellcheck="false" autocomplete="off" placeholder="Dán mã từ thiết bị bên kia"></textarea>
 <button id="apply" disabled>Xác nhận mã nhận được</button>
 <label for="outgoing">Mã của thiết bị này</label><textarea id="outgoing" rows="3" readonly placeholder="Mã xuất hiện sau khi tạo hoặc nhận mã"></textarea>
-<button id="copy" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H4v13h4"/></svg>Sao chép mã</button></section>
-<section><h2>2. Xác thực hai thiết bị</h2><p>So sánh mã xác minh trực tiếp với máy bên kia. Chỉ tiếp tục khi <strong>toàn bộ 16 ký tự</strong> trùng khớp.</p><output id="fingerprint">Chưa ghép</output>
+<button id="copy" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H4v13h4"/></svg>Sao chép mã</button></details></section>
+<section><details id="verifyDetails" open><summary>2. Xác thực hai thiết bị</summary><p>So sánh mã xác minh trực tiếp với máy bên kia. Chỉ tiếp tục khi <strong>toàn bộ 16 ký tự</strong> trùng khớp.</p><output id="fingerprint">Chưa ghép</output>
 <label class="check"><input type="checkbox" id="match" disabled> Tôi đã đối chiếu mã trên cả hai máy</label>
-<button id="confirm" class="primary" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 20 5v7c0 5-4 8-8 10-4-2-8-5-8-10V5l8-3Zm-4 10 3 3 5-6"/></svg>Xác nhận thiết bị</button></section>
+<button id="confirm" class="primary" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 20 5v7c0 5-4 8-8 10-4-2-8-5-8-10V5l8-3Zm-4 10 3 3 5-6"/></svg>Xác nhận thiết bị</button></details></section>
 <section><h2>3. Gửi / nhận file</h2><p>Giới hạn TEST: 32 MiB, một file mỗi phiên. File chỉ truyền khi hai bên xác nhận.</p>
-<input id="file" type="file" disabled><button id="send" class="primary" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 21 3l-7 18-4-7-7-3Zm7 3L21 3"/></svg>Gửi file</button>
+<label class="file-picker"><input id="file" type="file" aria-label="Chọn ảnh hoặc file" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V5h7l3 3h8v12H3Z"/></svg><span id="fileName">Chọn ảnh / file</span></label><button id="send" class="primary" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 21 3l-7 18-4-7-7-3Zm7 3L21 3"/></svg>Gửi file</button>
 <div id="receive-panel" hidden><p id="receive-label"></p><div class="row"><button id="accept" class="primary">Nhận file</button><button id="decline">Từ chối</button></div></div>
 <progress id="progress" value="0" max="100"></progress><button id="download" disabled><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></svg>Tải file đã xác minh</button>
 <p id="file-status" aria-live="polite"></p></section>

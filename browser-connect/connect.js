@@ -52,7 +52,7 @@ async function candidatePair(s){
 function reset(t){
  const s=session;session=null;
  if(s){s.dead=true;clearTimeout(s.timer);clearTimeout(s.transferTimer);if(s.url)URL.revokeObjectURL(s.url);try{s.dc?.close();}catch{}try{s.pc.close();}catch{}}
- ui.stop.disabled=true;ui.offer.disabled=false;ui.answer.disabled=false;ui.apply.disabled=true;ui.incoming.value='';ui.incoming.readOnly=false;ui.outgoing.value='';ui.copy.disabled=true;ui.fingerprint.textContent='Chưa ghép';ui.match.checked=false;ui.match.disabled=true;ui.confirm.disabled=true;ui.file.disabled=true;ui.file.value='';ui.send.disabled=true;ui['receive-panel'].hidden=true;ui.progress.value=0;ui.download.disabled=true;status('');notice(t);
+ $('pairDetails').open=true;$('verifyDetails').open=true;$('fileName').textContent='Chọn ảnh / file';ui.stop.disabled=true;ui.offer.disabled=false;ui.answer.disabled=false;ui.apply.disabled=true;ui.incoming.value='';ui.incoming.readOnly=false;ui.outgoing.value='';ui.copy.disabled=true;ui.fingerprint.textContent='Chưa ghép';ui.match.checked=false;ui.match.disabled=true;ui.confirm.disabled=true;ui.file.disabled=true;ui.file.value='';ui.send.disabled=true;ui['receive-panel'].hidden=true;ui.progress.value=0;ui.download.disabled=true;status('');notice(t);
 }
 function fail(s,e){if(current(s))reset('Dừng phiên: '+(e instanceof Error?e.message:String(e)));}
 function setup(role){
@@ -120,7 +120,7 @@ async function activate(s){
  if(!(await candidatePair(s)))throw Error('Không xác minh được đường truyền trực tiếp LAN');
  if(!current(s))return;
  if(!s.readySent){s.readySent=true;sendMsg(s,{t:'ready',hash:s.fullHash});}
- if(s.peerReady&&!s.done&&s.stage==='pair'){s.stage='idle';ui.file.disabled=false;ui.send.disabled=false;notice('Đã xác thực hai thiết bị · kết nối trực tiếp.');}
+ if(s.peerReady&&!s.done&&s.stage==='pair'){s.stage='idle';ui.incoming.value='';ui.outgoing.value='';ui.copy.disabled=true;$('pairDetails').open=false;$('verifyDetails').open=false;ui.file.disabled=false;ui.send.disabled=false;notice('Đã xác thực hai thiết bị · kết nối trực tiếp.');}
 }
 async function ensureReady(s){if(!s.localReady||!s.peerReady||!s.readySent||s.stage==='pair'||!await candidatePair(s)||!current(s))throw Error('Phiên chưa xác thực hoặc mất kết nối LAN');}
 function transferTimeout(s){clearTimeout(s.transferTimer);s.transferTimer=setTimeout(()=>fail(s,'Không có phản hồi truyền file'),60000);}
@@ -185,7 +185,7 @@ ui.offer.onclick=()=>makeOffer().catch(e=>notice(e.message));ui.answer.onclick=b
 ui.copy.onclick=async()=>{try{await navigator.clipboard.writeText(ui.outgoing.value);notice('Đã sao chép mã; chia sẻ qua kênh tin cậy.');}catch{ui.outgoing.select();notice('Chọn mã rồi sao chép thủ công.');}};
 ui.match.onchange=()=>{ui.confirm.disabled=!ui.match.checked||!session||session.localReady;};
 ui.confirm.onclick=async()=>{const s=session;if(!current(s)||!s.fullHash||!ui.match.checked||s.localReady)return;s.localReady=true;ui.match.disabled=true;ui.confirm.disabled=true;notice('Chờ xác nhận trên máy bên kia và kiểm tra đường truyền.');try{await activate(s);}catch(e){fail(s,e);}};
-ui.send.onclick=()=>{const s=session;offerFile(s).catch(e=>fail(s,e));};
+ui.file.onchange=()=>{$('fileName').textContent=ui.file.files[0]?.name||'Chọn ảnh / file';};ui.send.onclick=()=>{const s=session;offerFile(s).catch(e=>fail(s,e));};
 ui.accept.onclick=()=>{const s=session;if(!current(s)||s.stage!=='incoming')return;ui['receive-panel'].hidden=true;s.stage='receiving';try{sendMsg(s,{t:'accept',id:s.incoming.id});transferTimeout(s);}catch(e){fail(s,e);}};
 ui.decline.onclick=()=>{const s=session;if(!current(s)||s.stage!=='incoming')return;try{sendMsg(s,{t:'decline',id:s.incoming.id});ui['receive-panel'].hidden=true;s.stage='declined';status('Đã từ chối nhận.');clearTimeout(s.transferTimer);}catch(e){fail(s,e);}};
 ui.download.onclick=()=>{const s=session;if(!current(s)||!s.done||!s.url||!s.incoming)return;const a=document.createElement('a');a.href=s.url;a.download=s.incoming.name;a.click();status('Đã yêu cầu trình duyệt tải file đã xác minh.');};
