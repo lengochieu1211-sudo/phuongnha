@@ -3,71 +3,47 @@ using SysPulseMonitor.Models;
 
 namespace SysPulseMonitor.Services;
 
-/// <summary>
-/// Lightweight process telemetry sampler computing delta CPU% and working-set RAM (MB)
-/// for Top N active processes without blocking UI or throwing on protected system processes.
-/// </summary>
+/// <summary>Independent CPU and RAM rankings. PID reuse and first samples are not fabricated as zero CPU.</summary>
 public sealed class ProcessMonitorService
 {
-    private Dictionary<int, (TimeSpan CpuTime, DateTime SampleUtc)> _prevSamples = new();
-    private readonly int _cpuCount = Math.Max(1, Environment.ProcessorCount);
-
-    public List<TopProcessInfo> SampleTop(int count = 5)
+    private Dictionary<int,(TimeSpan CpuTime,DateTime SampleUtc,DateTime StartUtc)> _prevSamples=new();
+    private readonly int _cpuCount=Math.Max(1,Environment.ProcessorCount);
+    public List<TopProcessInfo> SampleTop(int count=5)=>SampleGroups(count).Cpu;
+    public (List<TopProcessInfo> Cpu,List<TopProcessInfo> Memory,TopProcessInfo? Own) SampleGroups(int count=5)
     {
-        var now = DateTime.UtcNow;
-        var nextSamples = new Dictionary<int, (TimeSpan, DateTime)>();
-        var results = new List<TopProcessInfo>();
-
+        var now=DateTime.UtcNow;
+        var next=new Dictionary<int,(TimeSpan,DateTime,DateTime)>();
+        var results=new List<TopProcessInfo>();
         Process[] procs;
-        try { procs = Process.GetProcesses(); }
-        catch { return results; }
-
-        foreach (var p in procs)
+        try {procs=Process.GetProcesses();} catch{return(new(),new(),null);}
+        foreach(var p in procs)
         {
-            try
+            using(p)
             {
-                int pid = p.Id;
-                if (pid <= 4) continue; // Skip System Idle / System kernel pseudo-processes
-
-                TimeSpan totalCpu = p.TotalProcessorTime;
-                double memMb = p.WorkingSet64 / (1024.0 * 1024.0);
-                float cpuPct = 0f;
-
-                if (_prevSamples.TryGetValue(pid, out var prev))
-                {
-                    double elapsedMs = (now - prev.SampleUtc).TotalMilliseconds;
-                    if (elapsedMs > 100)
+                try{
+                    int pid=p.Id;if(pid<=4)continue;
+                    TimeSpan total=p.TotalProcessorTime;
+                    double mem=p.WorkingSet64/(1024.0*1024.0);
+                    DateTime? start=null;
+                    try{start=p.StartTime.ToUniversalTime();}catch{}
+                    float cpu=0;bool known=false;
+                    if(start.HasValue&&_prevSamples.TryGetValue(pid,out var prev)&&prev.StartUtc==start.Value)
                     {
-                        double cpuDeltaMs = (totalCpu - prev.CpuTime).TotalMilliseconds;
-                        cpuPct = (float)Math.Clamp((cpuDeltaMs / (elapsedMs * _cpuCount)) * 100.0, 0.0, 100.0);
+                        double elapsed=(now-prev.SampleUtc).TotalMilliseconds,delta=(total-prev.CpuTime).TotalMilliseconds;
+                        if(elapsed>100&&elapsed<=30000&&delta>=0)
+                        { cpu=(float)Math.Clamp(delta/(elapsed*_cpuCount)*100.0,0,100);known=true; }
                     }
-                }
-
-                nextSamples[pid] = (totalCpu, now);
-                results.Add(new TopProcessInfo
-                {
-                    Pid = pid,
-                    Name = p.ProcessName,
-                    CpuPercent = cpuPct,
-                    MemoryMb = memMb
-                });
-            }
-            catch
-            {
-                // Protected / exited process — safely ignore
-            }
-            finally
-            {
-                try { p.Dispose(); } catch { }
+                    if(start.HasValue)next[pid]=(total,now,start.Value);
+                    results.Add(new TopProcessInfo{Pid=pid,Name=p.ProcessName,CpuPercent=cpu,MemoryMb=mem,CpuSampleKnown=known,StartUtc=start});
+                }catch{}
             }
         }
-
-        _prevSamples = nextSamples;
-
-        return results
-            .OrderByDescending(x => x.CpuPercent >= 0.5f ? x.CpuPercent : 0f)
-            .ThenByDescending(x => x.MemoryMb)
-            .Take(count)
-            .ToList();
+        _prevSamples=next;
+        var cpuRank=results.OrderByDescending(x=>x.CpuSampleKnown).ThenByDescending(x=>x.CpuPercent).ThenByDescending(x=>x.MemoryMb).Take(count).ToList();
+        var memoryRank=results.OrderByDescending(x=>x.MemoryMb).Take(count).ToList();
+        // Window lookup can enumerate desktop windows; do this only for the at-most 10 displayed processes.
+        foreach(var info in cpuRank.Concat(memoryRank).DistinctBy(x=>x.Pid))
+        {try{using var p=Process.GetProcessById(info.Pid);info.HasWindow=info.StartUtc.HasValue&&p.StartTime.ToUniversalTime()==info.StartUtc.Value&&p.MainWindowHandle!=IntPtr.Zero;}catch{}}
+        return (cpuRank,memoryRank,results.FirstOrDefault(x=>x.Pid==Environment.ProcessId));
     }
 }

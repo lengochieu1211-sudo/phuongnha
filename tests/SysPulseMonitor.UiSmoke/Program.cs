@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.17 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.18 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -52,6 +52,18 @@ internal static class Program
         for (int i = 0; i < 500; i++) snap.AllSensors.Add(new SensorEntry { HardwareName = "Synthetic", Name = "Sensor " + i,
             HardwareType = "Cpu", SensorType = "Temperature", Unit = "°C", Value = 58, Min = 45, Max = 64 });
         form.UpdateSnapshot(snap);
+        using(var tools=new SystemToolsForm(settings,()=>snap,(_,_,_)=>{}))
+        {
+            tools.OpenTools(0,30);Application.DoEvents();
+            if(!tools.Visible||!Descendants(tools).OfType<Button>().Any(b=>b.Text.Contains("Đặt hẹn giờ")))throw new Exception("Power timer unavailable");
+            using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-power-timer.png"));}
+            tools.OpenTools(1);Application.DoEvents();
+            using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-process-review.png"));}
+            tools.OpenTools(2);Application.DoEvents();
+            using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-workload-advice.png"));}
+            tools.Hide();
+        }
+        Console.WriteLine("System tools timer/process/advice actual WinForms: PASS (no power or process action executed)");
         var durations = new List<double>();
         foreach (var mode in new[] { AppThemeMode.Dark, AppThemeMode.Light, AppThemeMode.LiquidGlass, AppThemeMode.LiquidGlassDark, AppThemeMode.Light })
         {

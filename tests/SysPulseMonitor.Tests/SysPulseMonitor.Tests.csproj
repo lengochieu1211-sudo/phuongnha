@@ -12,6 +12,8 @@
     <Compile Include="..\..\src\SysPulseMonitor\Models\HardwareSnapshot.cs" Link="Models\HardwareSnapshot.cs" />
     <Compile Include="../../src/SysPulseMonitor/Models/OperationalFanReading.cs" Link="Models/OperationalFanReading.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/ThermalTrendTracker.cs" Link="Services/ThermalTrendTracker.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/PowerScheduleState.cs" Link="Services/PowerScheduleState.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/WorkloadAdviceService.cs" Link="Services/WorkloadAdviceService.cs" />
     <Compile Include="..\..\src\SysPulseMonitor\Models\ReminderItem.cs" Link="Models\ReminderItem.cs" />
     <Compile Include="..\..\src\SysPulseMonitor\Services\VietnameseLunarCalendar.cs" Link="Services\VietnameseLunarCalendar.cs" />
     <Compile Include="..\..\src\SysPulseMonitor\Services\ProcessMonitorService.cs" Link="Services\ProcessMonitorService.cs" />

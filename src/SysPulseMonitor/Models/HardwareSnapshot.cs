@@ -233,6 +233,9 @@ public class TopProcessInfo
     public string Name { get; set; } = "";
     public float CpuPercent { get; set; }
     public double MemoryMb { get; set; }
+    public bool CpuSampleKnown { get; set; } = true;
+    public DateTime? StartUtc { get; set; }
+    public bool HasWindow { get; set; }
 }
 
 public sealed class ThermalObservation
@@ -270,6 +273,9 @@ public class HardwareSnapshot
     public int? WindowsFanDeviceCount { get; set; }
     public List<SensorEntry> AllSensors { get; set; } = new();
     public List<TopProcessInfo> TopProcesses { get; set; } = new();
+    public List<TopProcessInfo> TopMemoryProcesses { get; set; } = new();
+    public float? MonitorCpuPercent { get; set; }
+    public double? MonitorMemoryMb { get; set; }
 
     // Thread-safe immutable chart history snapshots
     public float[] CpuTempHistory { get; set; } = Array.Empty<float>();

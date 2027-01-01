@@ -19,6 +19,7 @@ internal sealed class TrayIconManager : IDisposable
     private readonly Action _onToggleFloating;
     private readonly Action _onToggleTaskbar;
     private readonly Action _onExit;
+    private readonly Action? _onSystemTools;
 
     private readonly NotifyIcon _mainTray;
     private readonly NotifyIcon _gpuTray;
@@ -44,7 +45,7 @@ internal sealed class TrayIconManager : IDisposable
         Action onToggleJarvisOrb,
         Action onToggleFloating,
         Action onToggleTaskbar,
-        Action onExit)
+        Action onExit, Action? onSystemTools=null)
     {
         _settings = settings;
         _onOpenMain = onOpenMain;
@@ -54,6 +55,7 @@ internal sealed class TrayIconManager : IDisposable
         _onToggleFloating = onToggleFloating;
         _onToggleTaskbar = onToggleTaskbar;
         _onExit = onExit;
+        _onSystemTools=onSystemTools;
 
         _mainTray = CreateNotifyIcon(visible: true);
         _gpuTray = CreateNotifyIcon(visible: false);
@@ -81,6 +83,7 @@ internal sealed class TrayIconManager : IDisposable
         var menu = new ContextMenuStrip();
         menu.Items.Add(vi ? "Mở SysPulse Monitor" : "Open SysPulse Monitor", null, (_, _) => _onOpenMain());
         menu.Items.Add(vi ? "⚡ Trợ lý ảo Pulse (Ctrl+Alt+J)" : "⚡ Pulse Assistant (Ctrl+Alt+J)", null, (_, _) => _onToggleJarvisHud());
+        if(_onSystemTools!=null)menu.Items.Add(vi?"Nguồn điện & hẹn giờ":"Power & timer",null,(_,_)=>_onSystemTools());
         menu.Items.Add(vi ? "Xem nhanh Lịch Âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
         menu.Items.Add(new ToolStripSeparator());
 

@@ -285,6 +285,8 @@ internal sealed class MainForm : Form
         Activate();
     }
 
+    public Action? SystemToolsRequested { get; set; }
+    internal bool PerformanceTestRunning=>_diagnosticsPanel?.PerformanceTestRunning==true;
     public void TriggerToggleCsv() => ToggleCsvLogging();
     public void TriggerExportTxt() { RestoreAndFocus(); ExportReport(asJson: false); }
 
@@ -877,6 +879,7 @@ internal sealed class MainForm : Form
                 SyncGlobalHotkeys();
                 _lunarPanel.RefreshCalendarAndList();
             });
+        _settingsPanel.SystemToolsRequested = ()=>SystemToolsRequested?.Invoke();
         _pages[9] = _settingsPanel;
 
         foreach (var p in _pages)
@@ -1282,7 +1285,7 @@ internal sealed class MainForm : Form
 
             _cardRam.SetData(
                 "RAM",
-                $"{snap.Memory.LoadPercent:0.#}%",
+                snap.Memory.TotalGb>0?$"{snap.Memory.LoadPercent:0.#}%":"--",
                 $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB",
                 snap.Memory.Modules.Count > 0
                     ? $"{snap.Memory.Modules.Count}× {snap.Memory.Modules[0].MemoryType} @ {snap.Memory.Modules[0].SpeedMhz} MHz"
@@ -1319,7 +1322,7 @@ internal sealed class MainForm : Form
                 _cardBat.SetData(
                     vi ? "PIN & ĐỘ CHAI PIN" : "BATTERY & WEAR",
                     "AC / PC",
-                    vi ? "Máy bàn (Không có pin)" : "Desktop PC (No Battery)",
+                    vi ? "Chưa phát hiện pin" : "Battery not detected",
                     "",
                     null,
                     ThemePalette.TextMuted);
@@ -1356,7 +1359,7 @@ internal sealed class MainForm : Form
             ReplaceRows(_dgvTopProcs, snap.TopProcesses.Select(p => new object[]
             {
                 p.Name,
-                $"{p.CpuPercent:0.0}%",
+                p.CpuSampleKnown ? $"{p.CpuPercent:0.0}%" : "--",
                 p.MemoryMb >= 1024 ? $"{p.MemoryMb / 1024.0:0.00} GB" : $"{p.MemoryMb:0} MB"
             }));
         }
@@ -1393,6 +1396,7 @@ internal sealed class MainForm : Form
             PopulateKeyValueGrid(_dgvBoardSpecs, new (string, string)[]
             {
                 (vi ? "Hãng Bo mạch chủ" : "Motherboard Vendor", snap.Motherboard.Manufacturer),
+                (vi ? "Model máy" : "PC model", $"{snap.Motherboard.SystemManufacturer} {snap.Motherboard.SystemModel}".Trim()),
                 (vi ? "Model Bo mạch chủ" : "Motherboard Model", $"{snap.Motherboard.Product} {snap.Motherboard.Version}".Trim()),
                 ("BIOS", $"{snap.Motherboard.BiosVendor} {snap.Motherboard.BiosVersion} ({snap.Motherboard.BiosDate})"),
                 (vi ? "Hệ điều hành" : "Operating System", snap.Motherboard.OsName),

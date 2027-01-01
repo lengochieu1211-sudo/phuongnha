@@ -442,7 +442,8 @@ var jSnapHot = new HardwareSnapshot
     Drives = new List<StorageDriveInfo> { new() { Name = "Samsung 990 Pro", MediaType = "NVMe SSD", TempC = 64f, RemainingLifePercent = 96f, HealthStatus = "Healthy" } },
     Partitions = new List<DiskPartitionInfo> { new() { DriveLetter = "C:\\", FileSystem = "NTFS", TotalGb = 500, FreeGb = 5.2 } },
     Battery = new BatteryInfo { Present = true, AcStateKnown = true, ChargeStateKnown = true, IsPluggedIn = true, IsCharging = true, ChargePercent = 84f, ChargeDischargeRateW = 28f, DesignCapacityMwh = 60000, FullChargeCapacityMwh = 36000 },
-    TopProcesses = new List<TopProcessInfo> { new() { Pid = 4242, Name = "blender.exe", CpuPercent = 68.5f, MemoryMb = 6400 } }
+    TopProcesses = new List<TopProcessInfo> { new() { Pid = 4242, Name = "blender.exe", CpuPercent = 68.5f, MemoryMb = 6400 } },
+    TopMemoryProcesses = new List<TopProcessInfo> { new() { Pid = 4242, Name = "blender.exe", CpuPercent = 68.5f, MemoryMb = 6400 } }
 };
 
 var jRespTemp = jarvis.ProcessQuery("nhiet do may nong qua", jSnapHot, jSettingsVi, Array.Empty<ReminderItem>());
@@ -961,5 +962,24 @@ var gateTrend=new ThermalTrendTracker(); ThermalObservation At(int sec,float tem
 Assert(At(0,96).NewCritical && !At(0,96).NewCritical && !At(1,96).NewCritical,"Thermal notification is once per state, even duplicated or prolonged samples");
 for(int i=2;i<=33;i++) At(i,55);
 Assert(At(34,96).NewCritical,"New critical event after sustained recovery re-arms notification");
+var powerSchedule=new PowerScheduleState();var powerNow=DateTimeOffset.UtcNow;
+Assert(!powerSchedule.TrySchedule(LocalPowerAction.Shutdown,0,powerNow)&&!powerSchedule.TrySchedule(LocalPowerAction.Sleep,30,powerNow)&&powerSchedule.TrySchedule(LocalPowerAction.Shutdown,2,powerNow)&&!powerSchedule.TrySchedule(LocalPowerAction.Restart,3,powerNow),"Power schedule validates action/range and does not overwrite active plan");
+PowerTick powTick=new(PowerTickKind.Idle,null,TimeSpan.Zero);int warns=0;
+for(int second=1;second<=120;second++){powTick=powerSchedule.Tick(powerNow.AddSeconds(second));if(powTick.Kind==PowerTickKind.Warning)warns++;}
+Assert(powTick.Kind==PowerTickKind.Due&&warns==1&&powerSchedule.Tick(powerNow.AddSeconds(121)).Kind==PowerTickKind.Idle,"Power countdown warns once and consumes once (fake time, no OS action)");
+Assert(powerSchedule.TrySchedule(LocalPowerAction.Restart,1,powerNow)&&powerSchedule.Tick(powerNow.AddSeconds(40)).Kind==PowerTickKind.Interrupted&&powerSchedule.Action==null,"Sleep/stall clock gap cancels schedule");
+Assert(powerSchedule.TrySchedule(LocalPowerAction.Shutdown,5,powerNow)&&powerSchedule.Cancel()&&powerSchedule.Tick(powerNow.AddMinutes(5)).Kind==PowerTickKind.Idle,"Cancellation disarms power schedule entirely");
+Assert(PowerScheduleState.GracefulShutdownArgs(LocalPowerAction.Shutdown).SequenceEqual(new[]{"/s","/t","0"})&&PowerScheduleState.GracefulShutdownArgs(LocalPowerAction.Restart).SequenceEqual(new[]{"/r","/t","0"}),"No forced Windows timed shutdown argument");
+Assert(powerSchedule.TryScheduleAt(LocalPowerAction.Shutdown,powerNow.AddHours(3),powerNow)&&powerSchedule.Cancel()&&!powerSchedule.TryScheduleAt(LocalPowerAction.Shutdown,powerNow.AddSeconds(20),powerNow),"Exact-time schedule supports only future confirmed 1-minute to 24-hour window");
+var powerQuery=jarvis.ProcessQuery("hẹn giờ tắt máy 30 phút",coolSnap,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(powerQuery.DirectAction==JarvisActionType.None&&powerQuery.Actions.Any(a=>a.Action==JarvisActionType.OpenPowerTools&&a.TabIndex==30),"Pulse power request only pre-fills a user-confirmed dialog");
+var stopQuery=jarvis.ProcessQuery("buộc dừng ứng dụng bị treo",coolSnap,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(stopQuery.DirectAction==JarvisActionType.None&&stopQuery.Actions.Any(a=>a.Action==JarvisActionType.OpenProcessTools),"Pulse process request is a preview only");
+var profileSnap=new HardwareSnapshot{Cpu=new CpuInfo{Name="11th Gen Intel Core i5",PhysicalCores=4,LogicalProcessors=8},Motherboard=new MotherboardInfo{SystemManufacturer="HP",SystemModel="15s",BiosDate="2023-10-04",Uptime=TimeSpan.FromDays(5)},Memory=new MemoryInfo{TotalGb=8,LoadPercent=45}};
+string reportAdvice=WorkloadAdviceService.Describe(profileSnap,true,"cad");
+Assert(reportAdvice.Contains("Gen 11")&&reportAdvice.Contains("Chưa xác minh ngày sản xuất")&&reportAdvice.Contains("chưa cần tắt máy")&&reportAdvice.Contains("TPM 2.0"),"Workload advice distinguishes firmware date, unverified compatibility and healthy long uptime");
+profileSnap.CpuThermal=new ThermalObservation{Valid=true,Level=2};
+Assert(WorkloadAdviceService.DescribeUptime(profileSnap,true).Contains("cân nhắc khởi động lại"),"Long uptime with measured heat advises save/review, not auto shutdown");
+Assert(WorkloadAdviceService.PollInterval(500,true,false,false)==5000&&WorkloadAdviceService.PollInterval(1000,true,false,true)==2000&&WorkloadAdviceService.PollInterval(500,true,true,false)==500&&WorkloadAdviceService.PollInterval(500,false,false,false)==500,"Eco polling retains responsive foreground and user off switch");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

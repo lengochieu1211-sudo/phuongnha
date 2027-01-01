@@ -50,6 +50,7 @@ public class AppSettings
     public AppThemeMode ThemeMode { get; set; } = AppThemeMode.Dark;
     public bool UseFahrenheit { get; set; } = false;
     public int RefreshIntervalMs { get; set; } = 1000;
+    public bool EnableEcoBackground { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool RememberSensorAccess { get; set; } = false;
     public bool LegacyStartupMigrationHandled { get; set; } = false;

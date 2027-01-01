@@ -17,7 +17,11 @@ public sealed class HardwareMonitorService : IDisposable
     private readonly object _syncLock = new();
     private readonly Dictionary<string, (float Min, float Max)> _minMax = new(StringComparer.OrdinalIgnoreCase);
     private List<TopProcessInfo> _lastTopProcesses = new();
-    private int _pollCounter;
+    private List<TopProcessInfo> _lastTopMemoryProcesses = new();
+    private TopProcessInfo? _monitorProcess;
+    private DateTime _lastProcessSampleUtc = DateTime.MinValue;
+    private DateTime _lastPartitionSampleUtc = DateTime.MinValue;
+    private List<DiskPartitionInfo> _cachedPartitions = new();
     private ulong _prevSysIdle;
     private ulong _prevSysKernel;
     private ulong _prevSysUser;
@@ -246,7 +250,12 @@ public sealed class HardwareMonitorService : IDisposable
             // Finalize Storage drives (merge LHM SMART sensors with WMI static specs & MSFT_StorageReliabilityCounter fallback)
             snap.Drives = MergeDrives(lhmDrives, _staticDrives);
             SupplementDrivesFromWmiSmart(snap.Drives);
-            snap.Partitions = ReadLogicalPartitions();
+            if (DateTime.UtcNow-_lastPartitionSampleUtc>=TimeSpan.FromSeconds(15))
+            {
+                _cachedPartitions=ReadLogicalPartitions();
+                _lastPartitionSampleUtc=DateTime.UtcNow;
+            }
+            snap.Partitions=_cachedPartitions.ToList();
 
             // Finalize Battery (combine IOCTL + LHM + WMI + GetSystemPowerStatus)
             snap.Battery = BuildBatteryInfo(lhmBattery);
@@ -264,13 +273,17 @@ public sealed class HardwareMonitorService : IDisposable
             // Uptime
             snap.Motherboard.Uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
 
-            // Top 5 CPU / RAM processes (sampled every 2nd tick to keep CPU overhead minimal)
-            if (_pollCounter % 2 == 0 || _lastTopProcesses.Count == 0)
+            // Enumerating all processes is comparatively expensive; use a wall-clock cadence, not every second tick.
+            if (DateTime.UtcNow-_lastProcessSampleUtc>=TimeSpan.FromSeconds(3))
             {
-                _lastTopProcesses = _processMonitor.SampleTop(5);
+                var groups=_processMonitor.SampleGroups(5);
+                _lastTopProcesses=groups.Cpu;_lastTopMemoryProcesses=groups.Memory;_monitorProcess=groups.Own;
+                _lastProcessSampleUtc=DateTime.UtcNow;
             }
-            _pollCounter++;
             snap.TopProcesses = _lastTopProcesses.ToList();
+            snap.TopMemoryProcesses = _lastTopMemoryProcesses.ToList();
+            snap.MonitorCpuPercent = _monitorProcess is {CpuSampleKnown:true}?_monitorProcess.CpuPercent:null;
+            snap.MonitorMemoryMb = _monitorProcess?.MemoryMb;
 
             // Update rolling history (only push valid positive sensor readings so charts never dip to 0 on transient nulls)
             if (snap.Cpu.PackageTempC.HasValue) PushHistory(_cpuTempHistory, snap.Cpu.PackageTempC.Value);
@@ -1477,7 +1490,7 @@ public sealed class HardwareMonitorService : IDisposable
         {
             foreach (var d in DriveInfo.GetDrives())
             {
-                if (!d.IsReady || d.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+                if (d.DriveType is not (DriveType.Fixed or DriveType.Removable) || !d.IsReady) continue;
                 const double gb = 1024.0 * 1024.0 * 1024.0;
                 list.Add(new DiskPartitionInfo
                 {

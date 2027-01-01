@@ -1,4 +1,6 @@
-# SysPulse Monitor 1.4.17 TEST — Compact update only
+# SysPulse Monitor 1.4.18 TEST — Compact update only
+
+System tools stage: session-only power timer (relative or local time), warning before due, user cancel, normal Windows shutdown/restart only after explicit confirmation, no forced shutdown or persistent privileged task. App review ranks CPU and RAM independently; close/hung app actions require selection, confirmation, same owner/session, exact process start time and noncritical non-Windows executable; never a process tree/background or system process. Offline workload advice distinguishes BIOS release from manufacture, preliminary Windows requirements from verified compatibility. Eco background UI interval, 3s process/15s partition scans, minimized UI paint suppression, long uptime only with symptoms, sensor-process self-load advisory. Cloud AI provider/chat/control extensions are not yet implemented.
 
 2027-01-01 candidate: HP CMI and Dell Command Monitor read-only RPM fallbacks (only documented numeric sensors; no EC/firmware writes); generic Windows fan presence inventory and model-aware vendor guidance for all PC/laptop families; GPU-vs-system fan distinction; unified first-stage temperature observation with one alert per episode and rearm after sustained recovery; critical health and conservative SMART matching; driver offers mapped only by unique hardware/compatible ID. Physical HP 87FE RPM is not yet verified. Sources: https://h20331.www2.hp.com/hpsub/downloads/cmi_whitepaper.pdf ; https://github.com/LibreHardwareMonitor/LibreHardwareMonitor ; https://github.com/Rem0o/FanControl.Releases ; https://www.almico.com/speedfan.php .
 
@@ -31,7 +33,7 @@ Phần mềm giám sát phần cứng & cảm biến hệ thống thuần Native
   - Bật/tắt từng chỉ số riêng biệt cho Cửa sổ nổi và Taskbar: Nhiệt độ CPU, Tải CPU, Xung nhịp, Công suất, Nhiệt độ GPU, Tải GPU, RAM, Nhiệt độ HDD/SSD (hoặc liệt kê từng ổ), Pin %, Độ chai pin %, Tốc độ mạng (↓/↑), Quạt RPM.
   - Chuyển đổi °C / °F, Tiếng Việt / English, ngưỡng cảnh báo nhiệt độ, khởi động cùng Windows tùy chọn; UI mở ở quyền thường, đọc cảm biến nâng quyền riêng khi người dùng chọn.
 
-## TEST 1.4.17
+## TEST 1.4.18
 - Pulse audit: only exact explicit commands trigger actions; question/negation never auto-executes. Fixed on/off, target theme, CSV start/stop. Driver status, missing and stale telemetry are honest; fan status distinguishes no exposed fan, exposed-but-no-RPM, and measured RPM (including zero). Recheck newly available PawnIO even if CPU temperature already reads but fan RPM is absent. Mic requires matching offline Windows recognizer; recognized text is placed in the composer for review, never automatically sent. Voice R2 included in the full build; compact update reuses existing packs; existing voice selections/caches remain unchanged.
 - Pulse: Unicode multiline, IME composition guard, copy menu, aligned input/mic/send, exact language commands; responsive conversation and diagnostics.
 - Recursively enumerate nested hardware sensors, preserve owner; legitimate zero RPM distinct from unavailable. Physical CPU/fan depends on driver and hardware.
@@ -51,8 +53,8 @@ Nhánh thử nghiệm; thư mục cấu hình/nhắc nhở và log riêng SysPul
 ## File cài đặt & chạy trên Windows 10 / 11
 
 Trong thư mục `dist/`:
-1. **`SysPulseMonitor-Setup-1.4.17-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
-2. **`SysPulseMonitor-Portable-1.4.17-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
+1. **`SysPulseMonitor-Setup-1.4.18-win-x64.exe`** — Bộ cài đặt chuẩn cho Windows 10 / 11 (tự chứa toàn bộ runtime, không cần cài thêm .NET, có tùy chọn tạo shortcut Desktop, khởi động cùng Windows và trình gỡ cài đặt chuẩn).
+2. **`SysPulseMonitor-Portable-1.4.18-win-x64.exe`** — Bản chạy ngay không cần cài đặt (1 file `.exe` duy nhất).
 
 ## Tự biên dịch lại
 

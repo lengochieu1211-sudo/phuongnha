@@ -200,6 +200,9 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private readonly bool _rememberSensorAtLaunch;
     private readonly bool _protectedInstallAtLaunch;
     private bool _exiting;
+    private SystemToolsForm? _systemTools;
+    private DateTime? _ownHighSince, _lastOwnSample;
+    private bool _ownLoadAdvised;
     private string? _lastPersistenceNotice;
 
     public SysPulseAppContext(AppSettings settings, bool startMinimized, EventWaitHandle wakeEvent)
@@ -226,6 +229,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
             ToggleJarvisHud,
             BeginElevatedSensorAccess,
             ExitApplication);
+        _mainForm.SystemToolsRequested=()=>OpenSystemTools(0);
 
         _miniLunarForm = new MiniLunarPopupForm(
             _settings,
@@ -292,7 +296,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 SettingsService.Save(_settings);
                 OnSettingsChanged();
             },
-            onExit: ExitApplication);
+            onExit: ExitApplication, onSystemTools:()=>OpenSystemTools(0));
 
         if(!string.IsNullOrWhiteSpace(SettingsService.LoadWarning))
             _trayManager.ShowBalloon("SysPulse",SettingsService.LoadWarning,true);
@@ -372,11 +376,22 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _jarvisHud.ToggleAnchoredNear(_jarvisOrb.Location, _jarvisOrb.Size);
     }
 
+    private void OpenSystemTools(int tab,int minutes=0)
+    {
+        if(_exiting)return;
+        if(_systemTools==null || _systemTools.IsDisposed)
+            _systemTools=new SystemToolsForm(_settings,()=>_monitor.LatestSnapshot,(title,message,warning)=>_trayManager.ShowBalloon(title,message,warning));
+        _systemTools.OpenTools(tab,minutes);
+    }
+
     private void ExecuteJarvisAction(JarvisActionType action, int tabIndex)
     {
         if (_exiting) return;
         switch (action)
         {
+            case JarvisActionType.OpenPowerTools: OpenSystemTools(0,tabIndex);break;
+            case JarvisActionType.OpenProcessTools: OpenSystemTools(1);break;
+            case JarvisActionType.OpenWorkloadTools: OpenSystemTools(2);break;
             case JarvisActionType.OpenTab when tabIndex >= 0:
                 _mainForm.OpenTab(tabIndex);
                 break;
@@ -511,6 +526,8 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private async Task PollOnceAsync()
     {
         if (_isPolling || _exiting) return;
+        int desired=EffectivePollInterval();
+        if(_pollTimer.Interval!=desired)_pollTimer.Interval=desired;
         _isPolling = true;
         try
         {
@@ -544,11 +561,12 @@ internal sealed class SysPulseAppContext : ApplicationContext
                 var sampledUtc=snap.Timestamp.ToUniversalTime();
                 snap.CpuThermal=_cpuThermalTrend.Observe(sampledUtc,nowUtc,
                     snap.Cpu.Name+"|"+snap.Cpu.TemperatureSource+"|"+snap.SensorWorkerActive,
-                    snap.Cpu.PackageTempC,snap.Cpu.TotalLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,_settings.RefreshIntervalMs);
+                    snap.Cpu.PackageTempC,snap.Cpu.TotalLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,desired);
                 var gpu=snap.PrimaryGpu;
                 snap.GpuThermal=_gpuThermalTrend.Observe(sampledUtc,nowUtc,(gpu?.Name??"")+"|"+snap.SensorWorkerActive,
-                    gpu?.CoreTempC,gpu?.CoreLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,_settings.RefreshIntervalMs);
+                    gpu?.CoreTempC,gpu?.CoreLoadPercent,_settings.TempWarningC,_settings.TempCriticalC,desired);
                 ApplySnapshotToUi(snap);
+                EvaluateOwnLoad(snap,nowUtc);
                 TryRememberedSensorAccess();
 
                 var due = _reminders.EvaluateDue(DateTime.Now, snap, _settings);
@@ -605,9 +623,32 @@ internal sealed class SysPulseAppContext : ApplicationContext
         }
     }
 
+    private int EffectivePollInterval()=>WorkloadAdviceService.PollInterval(_settings.RefreshIntervalMs,_settings.EnableEcoBackground,
+        (_mainForm.Visible&&_mainForm.WindowState!=FormWindowState.Minimized)||_jarvisHud.Visible||_systemTools?.Visible==true||_mainForm.PerformanceTestRunning,
+        _settings.ShowFloatingOverlay||_settings.ShowTaskbarOverlay||_settings.ShowTrayCpuTemp||_settings.ShowTrayGpuTemp||_settings.ShowTrayDiskTemp||_settings.ShowTrayBatteryWear);
+
+    private void EvaluateOwnLoad(HardwareSnapshot snap,DateTime now)
+    {
+        if(!_settings.JarvisProactiveAlerts)return;
+        var sampled=snap.Timestamp.ToUniversalTime();
+        if(sampled>now.AddSeconds(2)||now-sampled>TimeSpan.FromSeconds(30)||(_lastOwnSample.HasValue&&(sampled<_lastOwnSample.Value||sampled-_lastOwnSample.Value>TimeSpan.FromSeconds(30))))_ownHighSince=null;
+        if(_lastOwnSample==sampled)return;
+        _lastOwnSample=sampled;
+        if(snap.MonitorCpuPercent is >=5 && sampled<=now.AddSeconds(2)&&now-sampled<=TimeSpan.FromSeconds(30))
+        {
+            _ownHighSince??=sampled;
+            if(!_ownLoadAdvised && sampled-_ownHighSince.Value>=TimeSpan.FromMinutes(2))
+            {
+                _ownLoadAdvised=true;
+                _trayManager.ShowBalloon("SysPulse",_settings.IsVietnamese?"Tiến trình đọc cảm biến SysPulse sử dụng CPU kéo dài. Có thể tăng chu kỳ lấy mẫu hoặc tắt phần hiển thị không cần.":"SysPulse sensor process has sustained CPU use. Consider slower polling or unused overlays.",false);
+            }
+        }
+        else {_ownHighSince=null;if(snap.MonitorCpuPercent is <2)_ownLoadAdvised=false;}
+    }
+
     private void ApplySnapshotToUi(HardwareSnapshot snap)
     {
-        if (_mainForm.Visible)
+        if (_mainForm.Visible && _mainForm.WindowState!=FormWindowState.Minimized)
             _mainForm.UpdateSnapshot(snap);
         _floatingForm.UpdateSnapshot(snap, _mainForm.Visible && _mainForm.IsHandleCreated && Win32Api.GetForegroundWindow() == _mainForm.Handle);
         _taskbarForm.UpdateSnapshot(snap);
@@ -630,7 +671,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private void OnSettingsChanged()
     {
         TryPrepareVoiceAfterUiOpened();
-        _pollTimer.Interval = Math.Clamp(_settings.RefreshIntervalMs, 500, 10000);
+        _pollTimer.Interval = EffectivePollInterval();
         _mainForm.SyncGlobalHotkeys();
         _floatingForm.ApplySettings();
         _taskbarForm.ApplySettings();
@@ -658,6 +699,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         // Flush the latest UI settings before the process exits.
         SettingsService.Save(_settings);
         _pollTimer.Dispose();
+        _systemTools?.Dispose(); // session-only power timer is cancelled on actual exit
         _csvLogger.Dispose();
         _jarvisVoice.Dispose();
         _trayManager.Dispose();

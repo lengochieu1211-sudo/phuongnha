@@ -20,6 +20,7 @@ internal sealed class SettingsPanel : Panel
     private string? _localVoiceStatus;
     private Label? _lblJarvisVoiceStatus;
     private bool _loading;
+    public Action? SystemToolsRequested { get; set; }
     private readonly ToolTip _tips = new();
     private sealed class SettingsSection
     {
@@ -319,6 +320,9 @@ internal sealed class SettingsPanel : Panel
             SaveAndNotify();
         };
         AddRow(grid, vi ? "Tốc độ cập nhật cảm biến" : "Sensor Polling Interval", cmbRefresh);
+        var eco=new CheckBox{Checked=_settings.EnableEcoBackground,Text=vi?"Giãn cập nhật giao diện khi chạy nền":"Reduce UI polling when backgrounded",AutoSize=true};
+        eco.CheckedChanged+=(_,_)=>{if(!_loading){_settings.EnableEcoBackground=eco.Checked;SaveAndNotify();}};
+        AddRow(grid,vi?"Tiết kiệm tài nguyên":"Resource saving",eco);
 
         // Thresholds
         var threshFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
@@ -403,6 +407,10 @@ internal sealed class SettingsPanel : Panel
 
         chkWrap.Controls.AddRange(new Control[] { chkStartup, chkStartMin, chkSensorAuto, chkMinClose, chkHotkeys });
         AddRow(grid, vi ? "Khởi động & Phím tắt" : "Startup & Hotkeys", chkWrap);
+        var btnTools=new Button{Text=vi?"Mở hẹn giờ và tư vấn máy":"Open power timer and PC review",AutoSize=true,Height=30};
+        ThemePalette.StyleNeutralButton(btnTools);
+        btnTools.Click+=(_,_)=>SystemToolsRequested?.Invoke();
+        AddRow(grid,vi?"Nguồn điện & kiểm tra máy":"Power & PC review",btnTools);
 
         card.Controls.Add(grid);
         return card;

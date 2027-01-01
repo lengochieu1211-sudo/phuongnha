@@ -42,7 +42,10 @@ public enum JarvisActionType
     SetThemeDark = 25,
     SetThemeLight = 26,
     StartCsvLogging = 27,
-    StopCsvLogging = 28
+    StopCsvLogging = 28,
+    OpenPowerTools = 29,
+    OpenProcessTools = 30,
+    OpenWorkloadTools = 31
 }
 
 public sealed record JarvisQuickAction(
@@ -78,7 +81,8 @@ public sealed class JarvisAssistantService
 {
     private readonly object _lock = new();
     private readonly Dictionary<string, DateTime> _alertCooldowns = new(StringComparer.OrdinalIgnoreCase);
-    private bool _batteryWearAdvised;
+    private bool _batteryWearAdvised, _uptimeAdvised;
+    private DateTime? _ramHighSince, _lastRamSample;
 
     public JarvisResponse BuildStartupGreeting(HardwareSnapshot snap, AppSettings settings)
     {
@@ -269,7 +273,7 @@ public sealed class JarvisAssistantService
             // 4. High RAM Pressure Sentinel (>= 92%)
             if (snap.Memory.TotalGb > 0 && snap.Memory.LoadPercent >= 92f && CanFire("ram-high", 8.0))
             {
-                var topRam = snap.TopProcesses.OrderByDescending(p => p.MemoryMb).FirstOrDefault();
+                var topRam = snap.TopMemoryProcesses.FirstOrDefault();
                 string topAppVi = topRam != null ? $" Đang dùng nhiều RAM nhất: {topRam.Name} ({topRam.MemoryMb:0} MB)." : "";
                 string topAppEn = topRam != null ? $" Highest RAM consumer: {topRam.Name} ({topRam.MemoryMb:0} MB)." : "";
                 alerts.Add(new JarvisSentinelAlert(
@@ -346,6 +350,25 @@ public sealed class JarvisAssistantService
                     }));
             }
 
+            // Long uptime alone is not a fault. Require a measured symptom and sufficient duration.
+            var sampleUtc=snap.Timestamp.ToUniversalTime();
+            if(sampleUtc>nowUtc.AddSeconds(2)||nowUtc-sampleUtc>TimeSpan.FromSeconds(30)||
+                (_lastRamSample.HasValue&&(sampleUtc<_lastRamSample.Value||sampleUtc-_lastRamSample.Value>TimeSpan.FromSeconds(30))))
+                _ramHighSince=null;
+            if(snap.Memory.TotalGb>0&&snap.Memory.LoadPercent>=90&&sampleUtc<=nowUtc.AddSeconds(2)&&nowUtc-sampleUtc<=TimeSpan.FromSeconds(30))
+                _ramHighSince??=sampleUtc;
+            else _ramHighSince=null;
+            _lastRamSample=sampleUtc;
+            if(!_uptimeAdvised && snap.Motherboard.Uptime>=TimeSpan.FromDays(3) &&
+                (snap.CpuThermal is {Valid:true,Level:>=2} || (_ramHighSince.HasValue && sampleUtc-_ramHighSince.Value>=TimeSpan.FromMinutes(10))))
+            {
+                _uptimeAdvised=true;
+                string detail=vi?"Máy đã chạy nhiều ngày và có triệu chứng nhiệt/RAM kéo dài. Hãy lưu công việc, xem tác vụ rồi cân nhắc khởi động lại nếu vẫn chậm. Không tự tắt máy."
+                    :"Long uptime with sustained thermal/memory symptoms. Save work, review apps and consider restart if symptoms persist. No automatic shutdown.";
+                alerts.Add(new JarvisSentinelAlert("uptime-advice",vi?"Theo dõi máy chạy lâu":"Long uptime advisory",detail,vi?detail:"",vi?"":detail,
+                    JarvisSeverity.Info,new(){new(vi?"Kiểm tra ứng dụng":"Review apps",JarvisActionType.OpenProcessTools)}));
+            }
+
             // 8. High Battery Wear One-Time Advisory (>= 35%)
             if (!_batteryWearAdvised && snap.Battery.Present && snap.Battery.WearLevelPercent is double wear && wear >= 35.0)
             {
@@ -396,6 +419,27 @@ public sealed class JarvisAssistantService
         if (string.IsNullOrWhiteSpace(q))
             return BuildHelpResponse(settings);
 
+        // These assistant routes can only open a preview dialog. They never directly invoke a power or process action.
+        if (ContainsAny(q,"hen gio tat may","hen gio khoi dong lai","tat may tinh","tat may","khoi dong lai may","shutdown","restart pc","power timer"))
+        {
+            int minutes=0;
+            var match=System.Text.RegularExpressions.Regex.Match(q,@"^(hen gio tat may|hen gio tat may tinh|shutdown in)\s+(\d+)\s*(phut|minutes)$");
+            if(match.Success && int.TryParse(match.Groups[2].Value,out int amount)&&amount is >=1 and <=1440)minutes=amount;
+            return Reply("Có thể mở Nguồn điện để chọn và xác nhận. Chưa gửi lệnh tắt máy.","Open Power to choose and confirm. No shutdown request sent.",
+                actions:new(){new(vi?"Mở hẹn giờ":"Open timer",JarvisActionType.OpenPowerTools,minutes)});
+        }
+        if(ContainsAny(q,"tac vu chay nen","ung dung bi treo","dong ung dung","buoc dung","background apps","unresponsive app"))
+            return Reply("Xem danh sách CPU và RAM độc lập. Chọn ứng dụng để gửi yêu cầu đóng; chưa có tác vụ nào bị dừng.",
+                "Review independent CPU and RAM rankings. Select an app to request closure; nothing was stopped.",
+                actions:new(){new(vi?"Xem ứng dụng":"Review apps",JarvisActionType.OpenProcessTools)});
+        if(ContainsAny(q,"tu van cau hinh","nang cap","tuong thich","tinh nang phan cung","cau hinh cad","cau hinh excel","ai offline","compatibility","upgrade advice"))
+        {
+            string profile=ContainsAny(q,"cad","autocad")?"cad":ContainsAny(q,"excel")?"excel":ContainsAny(q,"ai offline","local ai")?"ai":"general";
+            return new JarvisResponse(WorkloadAdviceService.Describe(snap,vi,profile),"","",JarvisSeverity.Info,
+                new(){new(vi?"Mở tư vấn cấu hình":"Open workload advice",JarvisActionType.OpenWorkloadTools)});
+        }
+        if(ContainsAny(q,"hoat dong qua lau","may bat lau","may chay lau","uptime","chay bao lau"))
+            return new JarvisResponse(WorkloadAdviceService.DescribeUptime(snap,vi),"","",JarvisSeverity.Info,new(){new(vi?"Nguồn điện & hẹn giờ":"Power & timer",JarvisActionType.OpenPowerTools)});
         // Explicit on/off commands are idempotent, never toggles.
         if (Exact("tat tieng", "im lang", "mute", "tat giong", "tat loa", "silent"))
             return Reply("Tắt giọng nói Pulse; văn bản vẫn hoạt động.", "Mute Pulse voice; text remains active.",
@@ -753,6 +797,11 @@ public sealed class JarvisAssistantService
             }
         }
 
+        if(snap.TopMemoryProcesses.Count>0)
+            sb.AppendLine(vi?$"• RAM cao nhất trong mẫu: {snap.TopMemoryProcesses[0].Name} ({snap.TopMemoryProcesses[0].MemoryMb:0} MB).":$"• Highest RAM in sample: {snap.TopMemoryProcesses[0].Name} ({snap.TopMemoryProcesses[0].MemoryMb:0} MB).");
+        if(snap.MonitorCpuPercent.HasValue||snap.MonitorMemoryMb.HasValue)
+            sb.AppendLine(vi?$"• Tiến trình đọc cảm biến SysPulse: CPU {FormattingHelper.FormatPercent(snap.MonitorCpuPercent)}, RAM {(snap.MonitorMemoryMb.HasValue?$"{snap.MonitorMemoryMb:0} MB":"—")}.":$"• SysPulse sensor process: CPU {FormattingHelper.FormatPercent(snap.MonitorCpuPercent)}, RAM {(snap.MonitorMemoryMb.HasValue?$"{snap.MonitorMemoryMb:0} MB":"—")}.");
+        sb.AppendLine(WorkloadAdviceService.DescribeUptime(snap,vi));
         if (sev >= JarvisSeverity.Warning)
             sb.AppendLine(vi ? "\n🛠 Khuyến nghị: Đóng các ứng dụng/tab trình duyệt chiếm RAM/CPU cao ở danh sách trên, hoặc kiểm tra RAM tại mục Kiểm tra máy." : "\n🛠 Guidance: Close top memory/CPU consumers above or run a RAM integrity check in PC Diagnostics.");
 
@@ -772,6 +821,7 @@ public sealed class JarvisAssistantService
             new List<JarvisQuickAction>
             {
                 new(vi ? "📊 Tab Tổng quan" : "📊 Overview", JarvisActionType.OpenTab, 0),
+                new(vi ? "Xem & xử lý ứng dụng" : "Review apps", JarvisActionType.OpenProcessTools),
                 new(vi ? "🧪 Test RAM" : "🧪 RAM Test", JarvisActionType.OpenTab, 6)
             });
     }
@@ -865,6 +915,7 @@ public sealed class JarvisAssistantService
             sb.AppendLine($"• GPU: {g.Name}" + (g.VramTotalMb.HasValue ? $" ({g.VramTotalMb / 1024f:0.#} GB VRAM)" : ""));
         sb.AppendLine($"• Mainboard: {snap.Motherboard.Manufacturer} {snap.Motherboard.Product} (BIOS {snap.Motherboard.BiosVersion})");
         sb.AppendLine($"• OS: {snap.Motherboard.OsName}");
+        sb.AppendLine(vi?"Ngày BIOS không phải ngày sản xuất. Chưa xác minh tương thích Windows hoặc giới hạn nâng cấp.":"BIOS date is not manufacture date. Windows compatibility and upgrade limits are unverified.");
 
         string spokenVi = $"Vi xử lý {snap.Cpu.Name}. " + (snap.Memory.TotalGb>0 ? $"RAM {Math.Round(snap.Memory.TotalGb)} gigabyte" : "Chưa đọc được dung lượng RAM") +
                           (snap.PrimaryGpu != null ? $" và đồ họa {snap.PrimaryGpu.Name}." : ".");
@@ -880,6 +931,7 @@ public sealed class JarvisAssistantService
             {
                 new("CPU-Z", JarvisActionType.OpenTab, 1),
                 new("Main & RAM", JarvisActionType.OpenTab, 2),
+                new(vi?"Tư vấn cấu hình":"Workload advice", JarvisActionType.OpenWorkloadTools),
                 new(vi ? "📄 Xuất báo cáo" : "📄 Export Report", JarvisActionType.ExportReport)
             });
     }

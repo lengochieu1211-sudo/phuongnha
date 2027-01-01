@@ -606,6 +606,7 @@ internal sealed class DiagnosticsPanel : Panel
         if(!_performanceBusy)
             foreach(var b in new[]{_btnCpuStop,_btnStopDisk,_btnStopRam})if(b!=null&&!b.IsDisposed)b.Enabled=false;
     }
+    internal bool PerformanceTestRunning=>_performanceBusy;
     private bool BeginPerformance()
     {
         if(_performanceBusy||_disposed)return false;
