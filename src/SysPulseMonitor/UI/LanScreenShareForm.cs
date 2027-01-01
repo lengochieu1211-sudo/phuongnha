@@ -108,6 +108,7 @@ internal sealed class LanScreenShareForm : Form
     {
         var completion=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if(IsDisposed||ct.IsCancellationRequested)return Task.FromCanceled(ct.IsCancellationRequested?ct:new CancellationToken(true));
+        if(!InvokeRequired){try{action();return Task.CompletedTask;}catch(Exception ex){return Task.FromException(ex);}}
         try{BeginInvoke(new Action(()=>{try{ct.ThrowIfCancellationRequested();if(IsDisposed)throw new OperationCanceledException();action();completion.TrySetResult(true);}catch(Exception ex){completion.TrySetException(ex);}}));}
         catch(InvalidOperationException ex){completion.TrySetException(ex);}
         return completion.Task.WaitAsync(ct);

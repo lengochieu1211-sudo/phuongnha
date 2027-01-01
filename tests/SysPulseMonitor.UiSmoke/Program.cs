@@ -947,6 +947,7 @@ internal static class Program
         // Original reported failure was the button launch, not a form constructor.
         // Click the real Settings → Connect → both native dialogs with a timer
         // observing the modal message loop. No session buttons are clicked.
+        var languageBeforeConnectRoutes=settings.Language;
         foreach(var lang in new[]{"vi","en"})
         {
             settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{9});
@@ -989,6 +990,7 @@ internal static class Program
             routeTimer.Start();openConnect.PerformClick();routeTimer.Stop();
             if(routeError!=null||reached!=2)throw routeError??new Exception("Settings Connect route did not open");
         }
+        settings.Language=languageBeforeConnectRoutes;form.RefreshLanguage();switchTab.Invoke(form,new object[]{0});Application.DoEvents();
         Console.WriteLine("Settings → Connect → both actual native modal routes VI/EN: PASS (no active session).");
 
         // New independent screen sharing form: no desktop capture, real pairing or network calls
