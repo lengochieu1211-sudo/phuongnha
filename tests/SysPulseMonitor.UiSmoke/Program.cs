@@ -1021,7 +1021,7 @@ internal static class Program
         using(var image=new Bitmap(1280,720))
         using(var bytes=new MemoryStream())
         {
-            using(var g=Graphics.FromImage(image))g.Clear(Color.RoyalBlue);
+            using(var fixtureGraphics=Graphics.FromImage(image))fixtureGraphics.Clear(Color.RoyalBlue);
             image.Save(bytes,System.Drawing.Imaging.ImageFormat.Jpeg);
             if(!LanScreenShare.ValidJpeg(bytes.ToArray()))throw new Exception("Actual bounded native JPEG encoding rejected");
         }
