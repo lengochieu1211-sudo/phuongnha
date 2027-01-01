@@ -29,6 +29,7 @@
     <Compile Include="../../src/SysPulseMonitor/Services/SensorBridgeProtocol.cs" Link="Services/SensorBridgeProtocol.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/CloudAiClient.cs" Link="Services/CloudAiClient.cs" />
     <Compile Include="../../src/SysPulseMonitor/Services/LocalAiActionPlan.cs" Link="Services/LocalAiActionPlan.cs" />
+    <Compile Include="../../src/SysPulseMonitor/Services/LanFileTransfer.cs" Link="Services/LanFileTransfer.cs" />
   </ItemGroup>
 
 </Project>

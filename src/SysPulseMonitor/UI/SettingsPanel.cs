@@ -411,6 +411,9 @@ internal sealed class SettingsPanel : Panel
         ThemePalette.StyleNeutralButton(btnTools);
         btnTools.Click+=(_,_)=>SystemToolsRequested?.Invoke();
         AddRow(grid,vi?"Nguồn điện & kiểm tra máy":"Power & PC review",btnTools);
+        var btnConnect=new Button{Text=vi?"Mở Connect":"Open Connect",AutoSize=true,Height=30};ThemePalette.StyleNeutralButton(btnConnect);
+        btnConnect.Click+=(_,_)=>{using var connect=new LanTransferForm(vi);connect.ShowDialog(FindForm());};
+        AddRow(grid,vi?"SysPulse Connect · LAN":"SysPulse Connect · LAN",btnConnect);
 
         card.Controls.Add(grid);
         return card;

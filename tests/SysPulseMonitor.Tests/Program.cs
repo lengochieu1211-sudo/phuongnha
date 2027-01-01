@@ -1064,6 +1064,88 @@ Assert(LocalAiSnapshotPreview.Build(new HardwareSnapshot{Timestamp=previewNow},p
 privacyFixture.Cpu.PackageTempC=float.PositiveInfinity;privacyFixture.Cpu.TotalLoadPercent=-1;privacyFixture.Memory.LoadPercent=101;
 preview=LocalAiSnapshotPreview.Build(privacyFixture,previewNow,false)!;
 Assert(preview.Contains("unavailable")&&!preview.Contains("Infinity")&&!preview.Contains("101%")&&!preview.Contains("-1%"),"Invalid readings shown unavailable rather than fabricated");
+
+// SysPulse Connect: actual encrypted loopback sockets only, never user data or LAN.
+Assert(LanFileTransfer.IsPrivate(System.Net.IPAddress.Parse("192.168.1.20"))&&LanFileTransfer.IsPrivate(System.Net.IPAddress.Parse("10.0.0.2"))&&!LanFileTransfer.IsPrivate(System.Net.IPAddress.Parse("8.8.8.8"))&&!LanFileTransfer.IsPrivate(System.Net.IPAddress.Loopback),"LAN endpoint scope; loopback fixture opt-in only");
+Assert(LanFileTransfer.ValidName("Ảnh thử.jpg")&&!LanFileTransfer.ValidName("../secret")&&!LanFileTransfer.ValidName(@"..\secret")&&!LanFileTransfer.ValidName("CON.txt")&&!LanFileTransfer.ValidName("bad:stream"),"Filename traversal, ADS and device names rejected");
+bool invalidPair=false;
+try{LanFileTransfer.DecodeTicket("SP1:not-base64");}catch(InvalidDataException){invalidPair=true;}
+Assert(invalidPair,"Malformed pairing rejected");
+string lanRoot=Path.Combine(Path.GetTempPath(),"syspulse-lan-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(lanRoot);
+try
+{
+    string inputPath=Path.Combine(lanRoot,"fixture.bin"),outputPath=Path.Combine(lanRoot,"received.bin");
+    byte[] payload=System.Security.Cryptography.RandomNumberGenerator.GetBytes(256*1024);
+    File.WriteAllBytes(inputPath,payload);
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        string code=LanFileTransfer.EncodeTicket(session.Ticket);
+        Assert(LanFileTransfer.DecodeTicket(code,true)==session.Ticket,"One-time code roundtrip and cryptographic identity");
+        bool offered=false;
+        var receive=session.ReceiveAsync((offer,_)=>{offered=offer.Name=="fixture.bin"&&offer.Size==payload.Length&&offer.Token=="";return Task.FromResult<string?>(outputPath);},null,cts.Token);
+        await LanFileTransfer.SendAsync(code,inputPath,null,cts.Token,true);
+        Assert(await receive==outputPath&&offered&&File.ReadAllBytes(outputPath).SequenceEqual(payload),"Actual TLS loopback transfer, explicit receiver approval and exact file content");
+        bool oneTime=false;try{await session.ReceiveAsync((_,_)=>Task.FromResult<string?>(null),null,cts.Token);}catch(InvalidOperationException){oneTime=true;}
+        Assert(oneTime,"Pairing enforces one connection/session");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        var recv=session.ReceiveAsync((_,_)=>Task.FromResult<string?>(outputPath),null,cts.Token);
+        bool refused=false;try{await LanFileTransfer.SendAsync(LanFileTransfer.EncodeTicket(session.Ticket),inputPath,null,cts.Token,true);}catch(IOException){refused=true;}
+        Assert(refused&&await recv==null&&File.ReadAllBytes(outputPath).SequenceEqual(payload),"Existing destination never overwritten");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        var recv=session.ReceiveAsync((_,_)=>Task.FromResult<string?>(null),null,cts.Token);
+        bool refused=false;try{await LanFileTransfer.SendAsync(LanFileTransfer.EncodeTicket(session.Ticket),inputPath,null,cts.Token,true);}catch(IOException){refused=true;}
+        Assert(refused&&await recv==null,"Receiver decline halts transfer");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        bool offered=false;
+        var bad=session.Ticket with{Token=new string('0',32)};
+        var recv=session.ReceiveAsync((_,_)=>{offered=true;return Task.FromResult<string?>(null);},null,cts.Token);
+        bool refused=false;try{await LanFileTransfer.SendAsync(LanFileTransfer.EncodeTicket(bad),inputPath,null,cts.Token,true);}catch{refused=true;}
+        bool rejected=false;try{await recv;}catch{rejected=true;}
+        Assert(refused&&rejected&&!offered,"Wrong token rejected before receiver consent");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        bool offered=false;var wrong=session.Ticket with{CertificateSha256=new string('0',64)};
+        var recv=session.ReceiveAsync((_,_)=>{offered=true;return Task.FromResult<string?>(null);},null,cts.Token);
+        bool refused=false;try{await LanFileTransfer.SendAsync(LanFileTransfer.EncodeTicket(wrong),inputPath,null,cts.Token,true);}catch{refused=true;}
+        bool rejected=false;try{await recv;}catch{rejected=true;}
+        Assert(refused&&rejected&&!offered,"Certificate fingerprint mismatch rejects connection and metadata");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+    {
+        var badPath=Path.Combine(lanRoot,"bad-integrity.bin");
+        var recv=session.ReceiveAsync((_,_)=>Task.FromResult<string?>(badPath),null,cts.Token);
+        using var tcp=new System.Net.Sockets.TcpClient();await tcp.ConnectAsync(System.Net.IPAddress.Loopback,session.Ticket.Port,cts.Token);
+        using var ssl=new System.Net.Security.SslStream(tcp.GetStream(),false,(_,cert,_,_)=>cert!=null&&Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(cert.GetRawCertData()))==session.Ticket.CertificateSha256);
+        await ssl.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions{TargetHost="SysPulseConnect"},cts.Token);
+        await LanFileTransfer.WriteFrame(ssl,new LanOffer(session.Ticket.Token,"fake.bin",3,new string('0',64)),cts.Token);
+        var accept=await LanFileTransfer.ReadFrame<LanReply>(ssl,cts.Token);
+        if(accept.Accepted){await ssl.WriteAsync(new byte[]{1,2,3},cts.Token);await ssl.FlushAsync(cts.Token);}
+        bool rejected=false;try{await recv;}catch(IOException){rejected=true;}
+        Assert(rejected&&!File.Exists(badPath)&&!Directory.EnumerateFiles(lanRoot,"*.part").Any(),"Hash mismatch discards incomplete temp and never commits file");
+    }
+    using(var session=new LanReceiveSession(System.Net.IPAddress.Loopback,true))
+    using(var cts=new CancellationTokenSource())
+    {
+        var recv=session.ReceiveAsync((_,_)=>Task.FromResult<string?>(null),null,cts.Token);
+        cts.Cancel();bool cancelled=false;try{await recv;}catch(OperationCanceledException){cancelled=true;}
+        Assert(cancelled,"Cancellation closes waiting listener");
+    }
+}
+finally{Directory.Delete(lanRoot,true);}
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

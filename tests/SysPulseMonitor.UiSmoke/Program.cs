@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.20 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.21 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -340,6 +340,29 @@ internal static class Program
             cloud.Close();
         }
         Console.WriteLine("Pulse Cloud AI native four theme smoke and DPAPI key roundtrip: PASS (no network)");
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            ThemePalette.ApplyTheme(skin);
+            using var connect=new LanTransferForm(true);connect.Show();Application.DoEvents();
+            CheckRoundedControls(connect);
+            var controls=Descendants(connect).ToArray();
+            if(!controls.OfType<Button>().Any(b=>b.Text=="Bắt đầu nhận"&&b.Visible)||
+                !controls.OfType<Button>().Any(b=>b.Text=="Gửi file"&&b.Visible)||
+                !controls.OfType<Button>().Any(b=>b.Text=="Dừng"&&!b.Enabled)||
+                !controls.OfType<Button>().Any(b=>b.Text=="Sao chép mã"&&!b.Enabled))
+                throw new Exception("Connect fresh UI not safe/visible");
+            foreach(var width in new[]{660,560})
+            {
+                connect.Width=width;connect.PerformLayout();Application.DoEvents();
+                foreach(var b in controls.OfType<Button>().Where(b=>b.Visible))
+                    if(b.Right>b.Parent!.ClientSize.Width+1||b.Bottom>b.Parent.ClientSize.Height+1)throw new Exception("Connect clipped control: "+b.Text);
+                using var shot=new Bitmap(connect.Width,connect.Height);
+                connect.DrawToBitmap(shot,new Rectangle(Point.Empty,connect.Size));
+                shot.Save(Path.Combine("ui-evidence",$"connect-{skin}-{width}.png"));
+            }
+            connect.Close();
+        }
+        Console.WriteLine("SysPulse Connect native four theme UI, no network session on open: PASS");
         var remoteFixture = new HardwareSnapshot { IsAdministrator=false, SensorWorkerActive=true,
             Cpu=new CpuInfo { Name="Read-only elevated sensor fixture", PackageTempC=58, PawnIoInstalled=true } };
         form.UpdateSnapshot(remoteFixture);

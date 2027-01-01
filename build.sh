@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$ROOT_DIR/src/SysPulseMonitor/SysPulseMonitor.csproj"
-VERSION="1.4.20"
+VERSION="1.4.21"
 
 echo "==> Verifying embedded official PawnIO package..."
 python3 "$ROOT_DIR/scripts/fetch-pawnio.py"
