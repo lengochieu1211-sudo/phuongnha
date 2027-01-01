@@ -1,5 +1,5 @@
 from playwright.sync_api import sync_playwright,expect,TimeoutError as PlaywrightTimeoutError
-import pathlib,threading,functools,http.server,socketserver,json,base64,os
+import pathlib,threading,functools,http.server,socketserver,json,base64,os,time
 root=pathlib.Path(__file__).parent;out=root/'screen-evidence';out.mkdir(exist_ok=True)
 class Handler(http.server.SimpleHTTPRequestHandler):
  def log_message(self,*a):pass
@@ -7,6 +7,13 @@ srv=socketserver.TCPServer(('127.0.0.1',0),functools.partial(Handler,directory=s
 threading.Thread(target=srv.serve_forever,daemon=True).start()
 url=f'http://127.0.0.1:{srv.server_address[1]}/'
 results=[];errors=[];external=[]
+# CDP evaluates function declarations without relaxing application CSP (no unsafe-eval).
+def wait_js(page, fn, timeout=15000):
+ deadline=time.monotonic()+timeout/1000
+ while time.monotonic()<deadline:
+  if page.evaluate(fn):return
+  page.wait_for_timeout(100)
+ raise AssertionError('Timed out waiting for browser state: '+fn)
 def check(name,fn):
  try: fn()
  except Exception:
@@ -56,11 +63,11 @@ with sync_playwright() as p:
   expect(c.locator('#share')).to_be_hidden()
   a.locator('#share').click();expect(a.locator('#sessionState')).to_contain_text('ĐANG CHIA SẺ')
   expect(c.locator('#preview')).to_be_visible(timeout=15000)
-  c.wait_for_function("document.querySelector('#remoteVideo').readyState>=2 && document.querySelector('#remoteVideo').videoWidth>0",timeout=15000)
+  wait_js(c,"()=>document.querySelector('#remoteVideo').readyState>=2 && document.querySelector('#remoteVideo').videoWidth>0",timeout=15000)
   assert a.evaluate('window.testCaptureCalls')==before+1
   assert c.evaluate("document.querySelector('#remoteVideo').srcObject.getAudioTracks().length")==0
   # Verify actual received frame pixel is the synthetic blue background, not just a connected state.
-  c.wait_for_function("""()=>{const v=document.querySelector('#remoteVideo');if(v.readyState<2)return false;const k=document.createElement('canvas');k.width=v.videoWidth;k.height=v.videoHeight;const x=k.getContext('2d');x.drawImage(v,0,0);const d=x.getImageData(10,10,1,1).data;return d[2]>d[0]+40 && d[1]>d[0]+20}""",timeout=10000)
+  wait_js(c,"""()=>{const v=document.querySelector('#remoteVideo');if(v.readyState<2)return false;const k=document.createElement('canvas');k.width=v.videoWidth;k.height=v.videoHeight;const x=k.getContext('2d');x.drawImage(v,0,0);const d=x.getImageData(10,10,1,1).data;return d[2]>d[0]+40 && d[1]>d[0]+20}""",timeout=10000)
   a.screenshot(path=str(out/'screen-sender-active.png'),full_page=True);c.screenshot(path=str(out/'screen-viewer-active.png'),full_page=True)
  check('No capture before bilateral consent; actual video over host-only WebRTC, no audio',stream)
  def end():
@@ -76,7 +83,7 @@ with sync_playwright() as p:
   c.locator('#stop').click();expect(a.locator('#offer')).to_be_enabled(timeout=10000);assert a.evaluate('window.testTrack.readyState')=='ended'
  check('Viewer revoke stops sender track',viewer_stop);stop()
  def pending():
-  a.evaluate("window.testCaptureMode='pending'");pair();a.locator('#share').click();expect(a.locator('#sessionState')).to_contain_text('Đang chọn');a.locator('#stop').click();a.evaluate('()=>{window.testPending()}');a.wait_for_function("window.testTrack?.readyState==='ended'");expect(c.locator('#preview')).to_be_hidden()
+  a.evaluate("window.testCaptureMode='pending'");pair();a.locator('#share').click();expect(a.locator('#sessionState')).to_contain_text('Đang chọn');a.locator('#stop').click();a.evaluate('()=>{window.testPending()}');wait_js(a,"()=>window.testTrack?.readyState==='ended'");expect(c.locator('#preview')).to_be_hidden()
  check('Stop while picker pending; late stream stopped before use',pending);stop()
  def ended():
   a.evaluate("window.testCaptureMode='normal'");pair();a.locator('#share').click();expect(c.locator('#preview')).to_be_visible(timeout=15000);a.evaluate('()=>window.testEnd()');expect(c.locator('#preview')).to_be_hidden(timeout=10000);assert a.evaluate('window.testTrack.readyState')=='ended'
