@@ -107,6 +107,20 @@ public sealed class CloudAiClient : IDisposable
         throw new CloudAiException("Model catalog exceeds page limit; no partial list saved.");
     }
 
+    // Prepare a request without mutating visible history or committed context.
+    // A different model is an explicit new context; old turns never cross the boundary.
+    public static List<CloudAiTurn> PrepareTurns(IReadOnlyList<CloudAiTurn> prior,string committedModel,string requestedModel,string question)
+    {
+        var turns=(string.Equals(committedModel,requestedModel,StringComparison.Ordinal)?prior:Array.Empty<CloudAiTurn>())
+            .Append(new CloudAiTurn("user",question)).ToList();
+        while(turns.Count>21||turns.Sum(x=>(long)x.Text.Length)>32000)
+        {
+            if(turns.Count<=1)break;
+            turns.RemoveRange(0,Math.Min(2,turns.Count-1));
+        }
+        return turns;
+    }
+
     public async Task<string> AskAsync(CloudAiProvider provider,string key,string model,IReadOnlyList<CloudAiTurn> turns,CancellationToken token)
     {
         if(!ValidModel(model)||provider==CloudAiProvider.Gemini&&model.Contains('/'))throw new CloudAiException("Select a valid model ID.");

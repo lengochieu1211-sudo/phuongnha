@@ -15,7 +15,7 @@ internal sealed class CloudAiForm : Form
     private readonly TextBox _key=new(){UseSystemPasswordChar=true,MaxLength=4096,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill};
     private readonly ComboBox _model=new(){DropDownStyle=ComboBoxStyle.DropDown,FlatStyle=FlatStyle.Flat,Dock=DockStyle.Fill,MaxLength=256};
     private readonly CheckBox _showKey=new(){AutoSize=true};
-    private readonly Label _status=new(){AutoEllipsis=true,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
+    private readonly Label _status=new(){AutoEllipsis=false,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
     private readonly TextBox _history=new(){Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,WordWrap=true};
     private readonly TextBox _question=new(){Multiline=true,BorderStyle=BorderStyle.FixedSingle,Dock=DockStyle.Fill,MaxLength=8000,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
     private readonly Button _load=new(),_save=new(),_forget=new(),_send=new(),_stop=new(),_newChat=new(),_context=new(),_localAction=new();
@@ -29,19 +29,20 @@ internal sealed class CloudAiForm : Form
     {
         _vi=vi;_snapshot=snapshot;Text=L("Pulse · AI nâng cao","Pulse · Advanced AI");
         Icon=ThemePalette.LoadAppIcon();Font=new Font("Segoe UI",9.5f);StartPosition=FormStartPosition.CenterParent;
-        Size=new Size(690,650);MinimumSize=new Size(580,550);Tag="window";
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=10,Padding=new Padding(14),Tag="window"};
+        Size=new Size(690,660);MinimumSize=new Size(580,590);Tag="window";
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=11,Padding=new Padding(14),Tag="window"};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,116));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int h in new[]{32,36,36,36,36})grid.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute,36));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute,25));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute,84));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute,46));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
         Controls.Add(grid);
         var intro=new Label{Dock=DockStyle.Fill,Text=L("Chat AI đám mây · Chỉ gửi nội dung bạn nhập, không tự gửi dữ liệu máy.","Cloud AI · Sends only your typed conversation, never automatic device data."),TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
         Span(grid,intro,0);
-        StyleCombo(_provider);StyleCombo(_model);
+        ThemePalette.StyleComboBox(_provider);ThemePalette.StyleComboBox(_model);
         _provider.Items.AddRange(new object[]{"OpenAI","Google Gemini","Anthropic Claude","Groq"});
         grid.Controls.Add(Caption(L("Nhà cung cấp","Provider")),0,1);grid.Controls.Add(_provider,1,1);
         grid.Controls.Add(Caption("API key"),0,2);grid.Controls.Add(_key,1,2);
@@ -60,13 +61,14 @@ internal sealed class CloudAiForm : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int w in new[]{100,82,82})footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,w));
         ButtonStyle(_newChat,L("Chat mới","New chat"));ButtonStyle(_stop,L("Dừng","Stop"));ButtonStyle(_send,L("Gửi AI","Send AI"),true);
-        footer.Controls.Add(_status,0,0);footer.Controls.Add(_newChat,1,0);footer.Controls.Add(_stop,2,0);footer.Controls.Add(_send,3,0);
-        Span(grid,footer,9);
+        Span(grid,ConnectDialogLayout.Footer(_status),9);
+        footer.Controls.Add(_newChat,1,0);footer.Controls.Add(_stop,2,0);footer.Controls.Add(_send,3,0);
+        Span(grid,footer,10);
         _question.PlaceholderText=L("Nhập câu hỏi hoặc mô tả triệu chứng máy…","Type a question or describe a PC symptom…");
         _history.Text=L("Pulse AI nâng cao — trả lời tư vấn, không thực thi lệnh.\r\n","Pulse Advanced AI — advisory only; no command execution.\r\n");
         _provider.SelectedIndexChanged+=(_,_)=>LoadProvider();
         _showKey.CheckedChanged+=(_,_)=>_key.UseSystemPasswordChar=!_showKey.Checked;
-        _key.TextChanged+=(_,_)=>{if(!_loadingProvider){_model.Items.Clear();ResetChat(false);}};
+        _key.TextChanged+=(_,_)=>{if(!_loadingProvider){_model.Items.Clear();ResetContext();}};
         _load.Click+=async (_,_)=>await LoadModels();
         _send.Click+=async (_,_)=>await SendQuestion();
         _stop.Click+=(_,_)=>_pending?.Cancel();
@@ -90,33 +92,27 @@ internal sealed class CloudAiForm : Form
         b.Text=title;b.AutoSize=true;b.Height=30;b.Margin=new Padding(0,3,6,3);
         if(primary)ThemePalette.StylePrimaryButton(b);else ThemePalette.StyleNeutralButton(b);
     }
-    // Match SettingsPanel's flat native dropdown; draw menu/selected item with shared theme palette.
-    private static void StyleCombo(ComboBox combo)
-    {
-        combo.DrawMode=DrawMode.OwnerDrawFixed;
-        combo.FlatStyle=FlatStyle.Flat;
-        combo.DrawItem+=(_,e)=>
-        {
-            bool selected=(e.State&DrawItemState.Selected)!=0 && (e.State&DrawItemState.ComboBoxEdit)==0;
-            using var bg=new SolidBrush(selected?ThemePalette.BgCardHover:ThemePalette.BgInput);
-            e.Graphics.FillRectangle(bg,e.Bounds);
-            string value=e.Index>=0&&e.Index<combo.Items.Count?combo.GetItemText(combo.Items[e.Index]):combo.Text;
-            TextRenderer.DrawText(e.Graphics,value,combo.Font,e.Bounds,ThemePalette.TextPrimary,
-                TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
-            if(selected)e.DrawFocusRectangle();
-        };
-    }
     private void ResetChat(bool clearDraft)
     {
         _turns.Clear();_conversationModel="";_history.Text=L("Cuộc trò chuyện mới; chỉ dùng dữ liệu bạn nhập.\r\n","New conversation; only your typed text is used.\r\n");
         if(clearDraft)_question.Clear();
     }
+    // Provider/key changes invalidate request context, not the visible transcript.
+    // The old conversation is never transmitted to the new provider or key.
+    private void ResetContext()
+    {
+        if(_turns.Count>0)
+            _history.AppendText(L("\r\n[Đã đổi khóa/nhà cung cấp. Ngữ cảnh mới; lịch sử cũ chỉ để xem.]\r\n",
+                "\r\n[Key/provider changed. New context; old history is view-only.]\r\n"));
+        _turns.Clear();_conversationModel="";
+    }
+
     private void LoadProvider()
     {
         _loadingProvider=true;
         try
         {
-            _key.Clear();_model.Items.Clear();_model.Text="";_showKey.Checked=false;ResetChat(false);
+            _key.Clear();_model.Items.Clear();_model.Text="";_showKey.Checked=false;ResetContext();
             var saved=CloudAiCredentialStore.Load(Provider);
             if(saved!=null){_key.Text=saved.Key;_model.Text=saved.Model;_status.Text=L("Đã nạp khóa đã lưu","Saved key loaded");}
             else _status.Text=L("Chưa lưu API","No saved API");
@@ -203,16 +199,18 @@ internal sealed class CloudAiForm : Form
         if(_pending!=null)return;
         string text=_question.Text.Trim(),key=_key.Text.Trim(),model=_model.Text.Trim();
         if(text.Length==0||key.Length==0||model.Length==0){_status.Text=L("Nhập khóa, chọn model và câu hỏi","Enter key, model and question");return;}
-        if(_conversationModel.Length>0&&_conversationModel!=model)ResetChat(false);
+        bool modelChanged=_conversationModel.Length>0&&!string.Equals(_conversationModel,model,StringComparison.Ordinal);
         var provider=Provider;
-        var turns=_turns.Append(new CloudAiTurn("user",text)).ToList();
-        while(turns.Count>21||turns.Sum(x=>(long)x.Text.Length)>32000){if(turns.Count<=1)break;turns.RemoveRange(0,Math.Min(2,turns.Count-1));}
-        if(MessageBox.Show(this,L($"Gửi câu hỏi và {turns.Count-1} lượt chat gần đây đến {Provider} ({model})? API có thể tính phí. Không gửi dữ liệu máy tự động.",$"Send this question and {turns.Count-1} prior chat turns to {Provider} ({model})? API charges may apply. No automatic device data."),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        var turns=CloudAiClient.PrepareTurns(_turns,_conversationModel,model,text);
+        // Decline, failure or cancellation leaves the previous committed transcript intact.
+        string boundary=modelChanged?L("\r\nĐổi model: bắt đầu ngữ cảnh mới, không gửi lịch sử cũ.","\r\nModel changed: new context; old history will not be sent."):"";
+        if(MessageBox.Show(this,L($"Gửi câu hỏi và {turns.Count-1} lượt chat gần đây đến {Provider} ({model})? API có thể tính phí. Không gửi dữ liệu máy tự động.",$"Send this question and {turns.Count-1} prior chat turns to {Provider} ({model})? API charges may apply. No automatic device data.")+boundary,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         await RunAsync(async token=>{
             _status.Text=L("AI đang trả lời…","AI is replying…");
             string reply=await _client.AskAsync(provider,key,model,turns,token);token.ThrowIfCancellationRequested();
             if(_closing)return;
             _conversationModel=model;_turns.Clear();_turns.AddRange(turns);_turns.Add(new("assistant",reply));
+            if(modelChanged)_history.AppendText(L("\r\n[Ngữ cảnh mới: "+model+"]\r\n","\r\n[New context: "+model+"]\r\n"));
             // Bound both history control and retained request context. No execution of reply.
             if(_history.TextLength>64000)_history.Clear();
             _history.AppendText("\r\n"+L("Bạn","You")+": "+text+"\r\n"+provider+" · "+model+":\r\n"+reply+"\r\n");

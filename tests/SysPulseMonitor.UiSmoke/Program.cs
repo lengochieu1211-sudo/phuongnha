@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.27 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.28 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -92,6 +92,7 @@ internal static class Program
                 durations.Add(sw.Elapsed.TotalMilliseconds);
                 CheckHeader(form);
                 CheckRoundedControls(form);
+                CheckThemedDropdowns(pages[i]);
                 if (!pages[i].Visible || pages.Where((p, j) => j != i).Any(p => p.Visible))
                     throw new Exception("Incorrect visible page " + i);
                 if (ThemePalette.IsLightMode)
@@ -178,6 +179,7 @@ internal static class Program
             settingsPanel.ExpandSection(i);
             Application.DoEvents();
             CheckRoundedControls(form);
+            CheckThemedDropdowns(settingsPanel);
             Console.WriteLine($"Settings group {i}: reachable; rounded controls PASS");
         }
         settingsPanel.ExpandSection(-1);
@@ -347,6 +349,23 @@ internal static class Program
                 cloud.DrawToBitmap(shot,new Rectangle(Point.Empty,cloud.Size));
                 shot.Save(Path.Combine("ui-evidence",$"pulse-cloud-{skin}-{width}.png"));
             }
+            // Exercise real provider/key UI boundaries without contacting an API.
+            var provider=(ComboBox)typeof(CloudAiForm).GetField("_provider",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(cloud)!;
+            var model=(ComboBox)typeof(CloudAiForm).GetField("_model",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(cloud)!;
+            var history=(TextBox)typeof(CloudAiForm).GetField("_history",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(cloud)!;
+            var committed=(List<CloudAiTurn>)typeof(CloudAiForm).GetField("_turns",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(cloud)!;
+            history.AppendText("Previous fixture response");
+            committed.Add(new("user","fixture Q"));committed.Add(new("assistant","fixture A"));
+            provider.SelectedIndex=1;Application.DoEvents();
+            if(committed.Count!=0||!history.Text.Contains("Previous fixture response")||!history.Text.Contains("Ngữ cảnh mới"))
+                throw new Exception("Provider changed: lost displayed history or retained old context");
+            model.Text="fixture-manual-model";Application.DoEvents();
+            if(model.DropDownStyle!=ComboBoxStyle.DropDown||model.Text!="fixture-manual-model")
+                throw new Exception("Native editable model no longer works");
+            cloud.Size=cloud.MinimumSize;cloud.PerformLayout();Application.DoEvents();
+            var status=(Label)typeof(CloudAiForm).GetField("_status",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(cloud)!;
+            status.Text="HTTP 429: Hết hạn mức hoặc giới hạn tần suất; kiểm tra API và thử lại khi phù hợp.";
+            CheckLabelFits(status);CheckThemedDropdowns(cloud);
             cloud.Close();
         }
         Console.WriteLine("Pulse Cloud AI native four theme smoke and DPAPI key roundtrip: PASS (no network)");
@@ -520,6 +539,26 @@ internal static class Program
         for (int i = 1; i < buttons.Length; i++)
             if (buttons[i-1].Right > buttons[i].Left)
                 throw new Exception("Header actions overlap");
+    }
+
+    private static void CheckThemedDropdowns(Control root)
+    {
+        foreach(var combo in Descendants(root).OfType<ComboBox>().Where(c=>c.Visible))
+        {
+            if(combo.DrawMode!=DrawMode.OwnerDrawFixed||combo.FlatStyle!=FlatStyle.Flat||
+               combo.BackColor!=ThemePalette.BgInput||combo.ForeColor!=ThemePalette.TextPrimary)
+                throw new Exception("Dropdown theme mismatch: "+combo.Text);
+            if(combo.Width<80||combo.Height<16||combo.DropDownStyle!=ComboBoxStyle.DropDownList)continue;
+            // Native rendering: inspect the blank trailing field (not Windows' arrow button).
+            using var image=new Bitmap(combo.Width,combo.Height);
+            combo.DrawToBitmap(image,new Rectangle(Point.Empty,combo.Size));
+            var xs=Enumerable.Range(Math.Max(5,combo.Width-45),12);
+            int[] brightness=xs.SelectMany(x=>Enumerable.Range(5,Math.Max(1,combo.Height-10))
+                .Select(y=>{var p=image.GetPixel(x,y);return (p.R+p.G+p.B)/3;})).OrderBy(v=>v).ToArray();
+            int median=brightness[brightness.Length/2];
+            if(ThemePalette.IsLightMode?median<120:median>165)
+                throw new Exception("Dropdown rendered wrong color: "+combo.Text+" "+median);
+        }
     }
 
     private static double Contrast(Color fg, Color bg)

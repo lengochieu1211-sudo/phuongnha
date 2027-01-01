@@ -48,8 +48,7 @@ internal sealed class LanTransferForm : Form
         var projectionActions=Flow();ButtonStyle(_projection,L("Chiếu màn hình / TV","Project screen / TV"));
         ButtonStyle(_assistance,L("Hỗ trợ từ xa","Remote assistance"));
         projectionActions.Controls.AddRange(new Control[]{_projection,_assistance});Span(grid,projectionActions,12);
-        _ip.DrawMode=DrawMode.OwnerDrawFixed;
-        _ip.DrawItem+=(_,e)=>{using var bg=new SolidBrush((e.State&DrawItemState.Selected)!=0?ThemePalette.BgCardHover:ThemePalette.BgInput);e.Graphics.FillRectangle(bg,e.Bounds);if(e.Index>=0)TextRenderer.DrawText(e.Graphics,_ip.GetItemText(_ip.Items[e.Index]),_ip.Font,e.Bounds,ThemePalette.TextPrimary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);};
+        ThemePalette.StyleComboBox(_ip);
         _receive.Click+=async(_,_)=>await Receive();
         _send.Click+=async(_,_)=>await Send();
         _refresh.Click+=(_,_)=>RefreshAdresses();

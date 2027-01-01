@@ -1192,6 +1192,7 @@ internal sealed class SettingsPanel : Panel
             FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 9f)
         };
+        ThemePalette.StyleComboBox(cmb);
         cmb.Items.AddRange(items);
         cmb.SelectedIndex = Math.Clamp(selectedIndex, 0, items.Length - 1);
         return cmb;

@@ -226,6 +226,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             Font = new Font("Segoe UI", 9f),
             Margin = new Padding(0, 2, 10, 4)
         };
+        ThemePalette.StyleComboBox(_cmbCategory);
         foreach (var cat in SoftwareCatalogService.Categories)
             _cmbCategory.Items.Add(vi ? cat.LabelVi : cat.LabelEn);
         _cmbCategory.SelectedIndex = 0;

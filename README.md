@@ -112,3 +112,8 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Nút chính, nút cảnh báo và trạng thái hover/nhấn có tương phản chữ trắng được kiểm tra.
 - Hai cửa sổ Connect chia thẻ nội dung, nút cùng chiều cao, trạng thái riêng; thông báo LAN dài xuống dòng thay vì bị cắt.
 - Giữ nguyên giao thức, quyền truy cập và cơ chế mở công cụ Windows.
+
+### 1.4.28 TEST — hộp xổ và Pulse API
+- Hộp xổ native dùng chung bảng màu và một bộ vẽ, không mất chức năng nhập model.
+- Đổi model không gửi lịch sử cũ; hủy/lỗi giữ nguyên chat. Đổi key/nhà cung cấp tách ngữ cảnh, vẫn giữ lịch sử để xem.
+- Vùng trạng thái AI tự xuống dòng; giữ cơ chế xác nhận trước khi gửi.

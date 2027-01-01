@@ -1002,6 +1002,7 @@ internal sealed class DiagnosticsPanel : Panel
             Font = new Font("Segoe UI", 9f),
             Margin = new Padding(2, 4, 8, 4)
         };
+        ThemePalette.StyleComboBox(cb);
         cb.Items.AddRange(items);
         if (sel >= 0 && sel < items.Length) cb.SelectedIndex = sel;
         return cb;

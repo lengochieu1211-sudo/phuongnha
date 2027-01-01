@@ -236,6 +236,7 @@ internal sealed class LunarReminderPanel : Panel
             FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 9f)
         };
+        ThemePalette.StyleComboBox(_cmbType);
         _cmbType.SelectedIndexChanged += (_, _) =>
         {
             UpdateInputVisibility();

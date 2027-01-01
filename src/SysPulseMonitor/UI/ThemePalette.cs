@@ -489,6 +489,32 @@ internal static class ThemePalette
         btn.FlatAppearance.MouseDownBackColor = AccentDangerBg;
     }
 
+    // One owner-draw handler across all native dropdowns, including settings and
+    // editable model lists. The native keyboard, editable text and UIA stay intact.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComboBox,object> StyledCombos=new();
+    internal static void StyleComboBox(ComboBox combo)
+    {
+        combo.BackColor=BgInput;
+        combo.ForeColor=TextPrimary;
+        if(combo.FlatStyle!=FlatStyle.Flat)combo.FlatStyle=FlatStyle.Flat;
+        if(!StyledCombos.TryGetValue(combo,out _))
+        {
+            StyledCombos.Add(combo,new object());
+            combo.DrawMode=DrawMode.OwnerDrawFixed;
+            combo.DrawItem+=(_,e)=>
+            {
+                bool selected=(e.State&DrawItemState.Selected)!=0&&(e.State&DrawItemState.ComboBoxEdit)==0;
+                using var brush=new SolidBrush(selected?BgCardHover:BgInput);
+                e.Graphics.FillRectangle(brush,e.Bounds);
+                string value=e.Index>=0&&e.Index<combo.Items.Count?combo.GetItemText(combo.Items[e.Index]):combo.Text;
+                var textBounds=Rectangle.Inflate(e.Bounds,-2,0);
+                TextRenderer.DrawText(e.Graphics,value,combo.Font,textBounds,combo.Enabled?TextPrimary:TextMuted,
+                    TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
+                if(selected&&(e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
+            };
+        }
+    }
+
     /// <summary>
     /// Recursively re-applies current ThemePalette colors in place without destroying controls.
     /// Pass invalidate=false when wrapped inside Win32Api.BeginRedrawFreeze / EndRedrawFreeze.
@@ -513,8 +539,7 @@ internal static class ThemePalette
         }
         else if (root is ComboBox cb)
         {
-            cb.BackColor = BgInput;
-            cb.ForeColor = TextPrimary;
+            StyleComboBox(cb);
         }
         else if (root is NumericUpDown nud)
         {

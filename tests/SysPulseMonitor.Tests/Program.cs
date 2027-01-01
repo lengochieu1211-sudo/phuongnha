@@ -1038,6 +1038,18 @@ using(var ai=new CloudAiClient(fake))
 {
     Assert((await ai.ListModelsAsync(CloudAiProvider.Groq,"test-key",CancellationToken.None)).Single()=="groq-a"&&fake.LastUri.StartsWith("https://api.groq.com/"),"Groq uses its own endpoint");
 }
+var committedTurns=new List<CloudAiTurn>{new("user","Previous question"),new("assistant","Previous response")};
+var changedModel=CloudAiClient.PrepareTurns(committedTurns,"old-model","new-model","Next question");
+Assert(changedModel.Count==1&&changedModel[0].Text=="Next question"&&committedTurns.Count==2,
+    "Model boundary prepares new request without mutating prior chat on decline/failure");
+var sameModel=CloudAiClient.PrepareTurns(committedTurns,"old-model","old-model","Next question");
+Assert(sameModel.Count==3&&sameModel[0].Text=="Previous question"&&committedTurns.Count==2,
+    "Same model includes prior context without changing committed state before success");
+var longContext=Enumerable.Range(0,20).SelectMany(i=>new[]{new CloudAiTurn("user","Q"+i),new CloudAiTurn("assistant",new string('x',2000))}).ToList();
+var bounded=CloudAiClient.PrepareTurns(longContext,"m","m","Latest");
+Assert(bounded.Count<=21&&bounded.Sum(t=>t.Text.Length)<=32000&&bounded[0].Role=="user"&&bounded[^1].Text=="Latest"&&longContext.Count==40,
+    "Chat context removes whole old pairs while preserving original history");
+
 var aiTurns=new[]{new CloudAiTurn("user","Nhiệt độ CPU?")};
 foreach(var provider in Enum.GetValues<CloudAiProvider>())
 {

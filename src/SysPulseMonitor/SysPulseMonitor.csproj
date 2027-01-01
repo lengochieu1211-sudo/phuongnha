@@ -13,9 +13,9 @@
     <AssemblyName>SysPulseMonitor.TEST</AssemblyName>
     <RootNamespace>SysPulseMonitor</RootNamespace>
     <CompactVoiceUpdate Condition="'$(CompactVoiceUpdate)' == ''">true</CompactVoiceUpdate>
-    <Version>1.4.27</Version>
-    <AssemblyVersion>1.4.27.0</AssemblyVersion>
-    <FileVersion>1.4.27.0</FileVersion>
+    <Version>1.4.28</Version>
+    <AssemblyVersion>1.4.28.0</AssemblyVersion>
+    <FileVersion>1.4.28.0</FileVersion>
     <Product>SysPulse Monitor</Product>
     <Company>SysPulse</Company>
     <Description>Native Windows 10/11 Hardware &amp; Sensor Monitor (CPU-Z + HWMonitor + Taskbar &amp; Floating Overlay, No WebView)</Description>
