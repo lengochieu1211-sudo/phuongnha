@@ -29,7 +29,7 @@ internal sealed class SystemToolsForm : Form
     internal SystemToolsForm(AppSettings settings,Func<HardwareSnapshot> snapshot,Action<string,string,bool> notify)
     {
         _settings=settings;_snapshot=snapshot;_notify=notify;
-        Text=Vi?"Nguồn điện và kiểm tra máy":"Power and PC review";Icon=ThemePalette.LoadAppIcon();
+        Text=Vi?"Nguồn điện và kiểm tra máy":"Power and system tools";Icon=ThemePalette.LoadAppIcon();
         StartPosition=FormStartPosition.CenterScreen;Size=new Size(690,480);MinimumSize=new Size(560,410);
         BackColor=ThemePalette.BgWindow;ForeColor=ThemePalette.TextPrimary;Font=new Font("Segoe UI",9.5f);
         Tag="window";
@@ -112,7 +112,7 @@ internal sealed class SystemToolsForm : Form
         {
             var local=DateTime.Today.AddHours((int)_hour.Value).AddMinutes((int)_minute.Value);
             if(local<=DateTime.Now.AddMinutes(1))local=local.AddDays(1);
-            if(TimeZoneInfo.Local.IsInvalidTime(local)||TimeZoneInfo.Local.IsAmbiguousTime(local)){MessageBox.Show(this,Vi?"Giờ địa phương không xác định; dùng hẹn sau số phút.":"Ambiguous local time; use minutes.");return;}
+            if(TimeZoneInfo.Local.IsInvalidTime(local)||TimeZoneInfo.Local.IsAmbiguousTime(local)){MessageBox.Show(this,Vi?"Giờ địa phương không xác định. Hãy hẹn theo số phút.":"Local time is ambiguous or invalid. Schedule by minutes instead.");return;}
             var due=new DateTimeOffset(local);
             if(!Confirm(Vi?$"{ActionLabel(a)} lúc {due:HH:mm dd/MM}? Hãy lưu công việc; không buộc đóng phần mềm.":$"{ActionLabel(a)} at {due:HH:mm yyyy-MM-dd}? Save work; no forced closure."))return;
             if(!_plan.TryScheduleAt(a,due,DateTimeOffset.Now))MessageBox.Show(this,Vi?"Thời điểm phải cách hiện tại 1 phút đến 24 giờ.":"Time must be 1 minute to 24 hours from now.");

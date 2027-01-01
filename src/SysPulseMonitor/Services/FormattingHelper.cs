@@ -5,6 +5,36 @@ namespace SysPulseMonitor.Services;
 
 public static class FormattingHelper
 {
+    // Localize only application-defined labels; preserve device, sensor and model names verbatim.
+    public static string OnOff(bool enabled, bool vi) => vi ? (enabled ? "Bật" : "Tắt") : (enabled ? "On" : "Off");
+    public static string YesNo(bool? value, bool vi) => value.HasValue
+        ? (vi ? (value.Value ? "Có" : "Không") : (value.Value ? "Yes" : "No"))
+        : (vi ? "Chưa xác minh" : "Unverified");
+    public static string MonthTitle(DateTime month, bool vi) =>
+        vi ? $"Tháng {month.Month} / {month.Year}" : month.ToString("MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+    public static string SensorTypeLabel(string type, bool vi)
+    {
+        if (!vi) return type;
+        return type.ToUpperInvariant() switch
+        {
+            "VOLTAGE" => "Điện áp", "CURRENT" => "Dòng điện", "CLOCK" => "Xung nhịp",
+            "TEMPERATURE" => "Nhiệt độ", "LOAD" => "Mức tải", "FAN" => "Quạt",
+            "FLOW" => "Lưu lượng", "CONTROL" => "Điều khiển", "LEVEL" => "Mức",
+            "FACTOR" => "Hệ số", "POWER" => "Công suất", "DATA" => "Dữ liệu",
+            "SMALLDATA" => "Dữ liệu", "THROUGHPUT" => "Thông lượng",
+            "TIMESPAN" => "Thời gian", "ENERGY" => "Năng lượng", "NOISE" => "Độ ồn",
+            "FREQUENCY" => "Tần số", "HUMIDITY" => "Độ ẩm", _ => type
+        };
+    }
+    public static string DriveHealthLabel(string value, bool vi) => value.Trim().ToUpperInvariant() switch
+    {
+        "" or "UNKNOWN" => vi ? "Chưa xác minh" : "Unverified",
+        "HEALTHY" or "OK" => vi ? "Tốt" : "Healthy",
+        "WARNING" or "DEGRADED" => vi ? "Cần theo dõi" : "Warning",
+        "UNHEALTHY" or "ERROR" or "PRED FAIL" => vi ? "Có dấu hiệu lỗi" : "Unhealthy",
+        _ => value // Preserve vendor/Windows status when not recognized.
+    };
+
     public static float ToDisplayTemp(float tempC, bool useFahrenheit) =>
         useFahrenheit ? (tempC * 9f / 5f) + 32f : tempC;
 

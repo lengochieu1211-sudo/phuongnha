@@ -31,13 +31,13 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.32 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.33 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
         switchTab.Invoke(form,new object[]{1});Application.DoEvents();
         var driverButton=(Button)typeof(MainForm).GetField("_btnCpuDriver",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
-        if(!driverButton.Visible||!driverButton.Enabled||!driverButton.Text.Contains("Cài ngoại tuyến"))
+        if(!driverButton.Visible||!driverButton.Enabled||!driverButton.Text.Contains("Cài PawnIO ngoại tuyến"))
             throw new Exception("Offline CPU driver button missing");
         Directory.CreateDirectory("ui-evidence");
         using(var driverShot=new Bitmap(form.Width,form.Height))
@@ -226,6 +226,48 @@ internal static class Program
         Console.WriteLine("Header alignment: all 4 controls share top/bottom in all theme/tab passes and English/compact width.");
         durations.Sort();
         Console.WriteLine($"UI PASS: {durations.Count} real tab transitions, p95={durations[(int)Math.Ceiling(durations.Count * .95) - 1]:F1}ms (CI synthetic, includes event pump).");
+        // Exercise actual localized labels, raw sensor identifiers and report output across every native theme.
+        snap.AllSensors.Add(new SensorEntry { HardwareName="Fixture board", Name="Fixture fan tachometer", SensorType="Fan", Unit="RPM", Value=1234 });
+        var locFilter=(TextBox)typeof(MainForm).GetField("_txtSensorFilter",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        var sensorsGrid=(DataGridView)typeof(MainForm).GetField("_dgvSensors",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        var locQuickFloat=(Button)typeof(MainForm).GetField("_btnQuickFloating",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        var locQuickTaskbar=(Button)typeof(MainForm).GetField("_btnQuickTaskbar",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();form.UpdateSnapshot(snap);
+                bool vi=lang=="vi";
+                switchTab.Invoke(form,new object[]{0});Application.DoEvents();
+                if(!form.Text.EndsWith(vi?"Bản cập nhật gọn":"Compact Update") ||
+                   !locQuickFloat.Text.StartsWith(vi?"Cửa sổ nổi: ":"Floating: ") ||
+                   !locQuickTaskbar.Text.StartsWith(vi?"Thanh tác vụ: ":"Taskbar: ") ||
+                   !locQuickTaskbar.Text.EndsWith(FormattingHelper.OnOff(settings.ShowTaskbarOverlay,vi)))
+                    throw new Exception("Localized window/chrome state mismatch");
+                using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"localization-overview-{skin}-{lang}.png"));}
+                switchTab.Invoke(form,new object[]{5});Application.DoEvents();
+                locFilter.Text=vi?"quạt":"fan";Application.DoEvents();
+                if(!sensorsGrid.Rows.Cast<DataGridViewRow>().Any(r=>r.Cells[1].Value?.ToString()==(vi?"Quạt":"Fan")&&r.Cells[2].Value?.ToString()=="Fixture fan tachometer"))
+                    throw new Exception("Localized sensor category filter lost device identifier");
+                using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"localization-sensors-{skin}-{lang}.png"));}
+                locFilter.Text="fan";Application.DoEvents();
+                if(!sensorsGrid.Rows.Cast<DataGridViewRow>().Any(r=>r.Cells[2].Value?.ToString()=="Fixture fan tachometer"))
+                    throw new Exception("Raw English sensor alias must remain searchable");
+                locFilter.Clear();
+                string report=monitor.GenerateTextReport(snap,settings);
+                string diag=((DiagnosticsPanel)pages[6]).BuildDiagnosticsReportText();
+                if(!report.Contains(vi?"Báo cáo phần cứng và cảm biến":"Hardware and sensor report") ||
+                   !report.Contains(vi?"[TẤT CẢ CẢM BIẾN]":"[ALL SENSORS]") ||
+                   !report.Contains("Fixture fan tachometer") ||
+                   !diag.Contains(vi?"Điểm sức khỏe tổng thể":"Overall health score") ||
+                   (vi&&report.Contains("Generated:")) || (!vi&&report.Contains("Thời điểm tạo:")))
+                    throw new Exception("Report export language or raw name mismatch");
+                File.WriteAllText(Path.Combine("ui-evidence",$"localization-hardware-report-{lang}.txt"),report);
+                File.WriteAllText(Path.Combine("ui-evidence",$"localization-diagnostics-report-{lang}.txt"),diag);
+            }
+        }
+        Console.WriteLine("Localized window, toggle states, sensor aliases, hardware/diagnostic reports: 8 theme-language combinations PASS");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {
@@ -375,6 +417,20 @@ internal static class Program
             {
                 ThemePalette.ApplyTheme(mode);
                 hud.ApplyThemeOnly();
+                foreach(var lang in new[]{"vi","en"})
+                {
+                    settings.JarvisVoiceLanguage=lang;hud.RefreshLocalizedChrome();Application.DoEvents();
+                    bool vi=lang=="vi";
+                    T HudField<T>(string name) where T:class => (T)typeof(JarvisHudForm).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(hud)!;
+                    var tip=HudField<ToolTip>("_tips");
+                    var sendLoc=HudField<Button>("_btnSend");
+                    if(sendLoc.Text!=(vi?"Gửi":"Send") || HudField<Button>("_btnCloudAi").AccessibleName!=(vi?"AI nâng cao":"Advanced AI") ||
+                       tip.GetToolTip(HudField<Button>("_btnLang"))!=(vi?"Chuyển sang tiếng Anh":"Switch to Vietnamese") ||
+                       tip.GetToolTip(HudField<Button>("_btnMic"))!=(vi?"Nhận dạng giọng nói":"Speech recognition"))
+                        throw new Exception("Pulse tooltip/accessibility text not localized");
+                    using(var shot=new Bitmap(hud.Width,hud.Height)){hud.DrawToBitmap(shot,new Rectangle(Point.Empty,hud.Size));shot.Save(Path.Combine("ui-evidence",$"localization-pulse-{mode}-{lang}.png"));}
+                }
+                settings.JarvisVoiceLanguage="vi";hud.RefreshLocalizedChrome();Application.DoEvents();
                 foreach(var width in new[]{476,420})
                 {
                     hud.Width=width;
@@ -616,7 +672,7 @@ internal static class Program
         form.UpdateSnapshot(remoteFixture);
         Application.DoEvents();
         var adminLabel=(Label)typeof(MainForm).GetField("_lblStatusAdmin",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
-        if(!adminLabel.Text.Contains("UI thường") || adminLabel.Text.Contains("Giao diện Admin"))
+        if(!adminLabel.Text.Contains("Ứng dụng thường") || adminLabel.Text.Contains("Ứng dụng: quyền quản trị"))
             throw new Exception("Read-only worker shown incorrectly as UI Admin: "+adminLabel.Text);
         Console.WriteLine("Worker fixture: sensor privilege and standard UI displayed independently PASS");
         // Exercise the same ACL and one-way named pipe used by the sensor bridge,

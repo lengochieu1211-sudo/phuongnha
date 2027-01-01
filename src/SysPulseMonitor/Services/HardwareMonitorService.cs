@@ -1027,7 +1027,7 @@ public sealed class HardwareMonitorService : IDisposable
                     string model = (obj["Model"]?.ToString() ?? "Disk Drive").Trim();
                     string iface = (obj["InterfaceType"]?.ToString() ?? "").Trim();
                     ulong sizeBytes = Convert.ToUInt64(obj["Size"] ?? 0UL);
-                    string status = (obj["Status"]?.ToString() ?? "OK").Trim();
+                    string status = (obj["Status"]?.ToString() ?? "Unknown").Trim();
 
                     string mediaType = InferMediaType(model, iface);
                     string health = status;
@@ -1505,64 +1505,64 @@ public sealed class HardwareMonitorService : IDisposable
 
     public string GenerateTextReport(HardwareSnapshot snap, AppSettings settings)
     {
+        bool vi = settings.IsVietnamese;
+        string L(string viet, string english) => vi ? viet : english;
+        string Temp(float? v) => FormattingHelper.FormatTemp(v, settings.UseFahrenheit);
+        string Num(float? v, string format = "0.##") => TelemetryValues.Finite(v)?.ToString(format) ?? "--";
+        string NumD(double? v, string format = "0.##") => TelemetryValues.Finite(v)?.ToString(format) ?? "--";
+        string SensorValue(float? v, string unit) => unit == "°C" ? Temp(v) :
+            TelemetryValues.Finite(v).HasValue ? $"{Num(v)} {unit}".Trim() : "--";
         var sb = new StringBuilder();
         sb.AppendLine("============================================================");
-        sb.AppendLine("  SysPulse Monitor - Hardware & Sensor Report");
-        sb.AppendLine($"  Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"  Sample:    {(snap.Timestamp == DateTime.MinValue ? "Not yet available" : snap.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"))}");
-        if (!SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow)) sb.AppendLine("  Note: sensor data may be stale; this is not a current reading.");
-        sb.AppendLine($"  Machine:   {snap.Motherboard.ComputerName} | UI Admin: {snap.IsAdministrator} | Sensor worker active: {snap.SensorWorkerActive}");
+        sb.AppendLine("  SysPulse Monitor · " + L("Báo cáo phần cứng và cảm biến", "Hardware and sensor report"));
+        sb.AppendLine($"  {L("Thời điểm tạo","Generated")}: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"  {L("Thời điểm đo","Sample")}: {(snap.Timestamp == DateTime.MinValue ? L("Chưa có dữ liệu","Not yet available") : snap.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"))}");
+        if (!SensorBridgeProtocol.IsFreshSample(snap.Timestamp, DateTime.UtcNow))
+            sb.AppendLine(L("  Lưu ý: Dữ liệu cảm biến có thể đã cũ, không phải số đo hiện tại.", "  Note: sensor data may be stale; this is not a current reading."));
+        sb.AppendLine($"  {L("Máy tính","Machine")}: {snap.Motherboard.ComputerName} | {L("Ứng dụng có quyền quản trị","Elevated UI")}: {FormattingHelper.YesNo(snap.IsAdministrator,vi)} | {L("Tiến trình cảm biến riêng","Sensor worker active")}: {FormattingHelper.YesNo(snap.SensorWorkerActive,vi)}");
         sb.AppendLine("============================================================");
         sb.AppendLine();
         sb.AppendLine("[CPU]");
-        sb.AppendLine($"  Model:        {snap.Cpu.Name}");
-        sb.AppendLine($"  Cores/Threads:{snap.Cpu.PhysicalCores}C / {snap.Cpu.LogicalProcessors}T | Socket: {snap.Cpu.Socket}");
-        sb.AppendLine($"  Temp / Load:  {FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, settings.UseFahrenheit)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
-        sb.AppendLine($"  Fan telemetry: {snap.DescribeFanTelemetry(false)}");
-        sb.AppendLine($"  CPU Temp Source: {snap.Cpu.TemperatureSource} | PawnIO installed: {snap.Cpu.PawnIoInstalled?.ToString() ?? "Unknown"} | ACPI zone (not CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, settings.UseFahrenheit)}");
-        sb.AppendLine($"  Clock / Power:{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(TelemetryValues.Finite(snap.Cpu.PackagePowerW).HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--")}");
+        sb.AppendLine($"  {L("Tên bộ xử lý","Processor")}: {snap.Cpu.Name}");
+        sb.AppendLine($"  {L("Số nhân / luồng","Cores / threads")}: {(snap.Cpu.PhysicalCores > 0 && snap.Cpu.LogicalProcessors > 0 ? $"{snap.Cpu.PhysicalCores} / {snap.Cpu.LogicalProcessors}" : "--")} | Socket: {snap.Cpu.Socket}");
+        sb.AppendLine($"  {L("Nhiệt độ / tải","Temperature / load")}: {Temp(snap.Cpu.PackageTempC)} | {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)}");
+        sb.AppendLine($"  {L("Quạt","Fan telemetry")}: {snap.DescribeFanTelemetry(vi)}");
+        sb.AppendLine($"  {L("Nguồn nhiệt độ CPU","CPU temperature source")}: {snap.Cpu.TemperatureSource} | {L("Đã cài PawnIO","PawnIO installed")}: {FormattingHelper.YesNo(snap.Cpu.PawnIoInstalled,vi)} | {L("Vùng nhiệt ACPI (không phải CPU)","ACPI zone (not CPU)")}: {Temp(snap.Cpu.AcpiThermalZoneTempC)}");
+        sb.AppendLine($"  {L("Xung nhịp / công suất","Clock / power")}: {FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)} | {(TelemetryValues.Finite(snap.Cpu.PackagePowerW).HasValue ? $"{Num(snap.Cpu.PackagePowerW, "0.0")} W" : "--")}");
         sb.AppendLine();
-        sb.AppendLine("[MOTHERBOARD & OS]");
-        sb.AppendLine($"  Board:        {snap.Motherboard.Manufacturer} {snap.Motherboard.Product} ({snap.Motherboard.Version})");
-        sb.AppendLine($"  BIOS:         {snap.Motherboard.BiosVendor} {snap.Motherboard.BiosVersion} ({snap.Motherboard.BiosDate})");
-        sb.AppendLine($"  OS:           {snap.Motherboard.OsName} {snap.Motherboard.OsVersion}");
+        sb.AppendLine(L("[BO MẠCH CHỦ VÀ HỆ ĐIỀU HÀNH]","[MOTHERBOARD & OS]"));
+        sb.AppendLine($"  {L("Bo mạch chủ","Board")}: {snap.Motherboard.Manufacturer} {snap.Motherboard.Product} ({snap.Motherboard.Version})");
+        sb.AppendLine($"  BIOS: {snap.Motherboard.BiosVendor} {snap.Motherboard.BiosVersion} ({snap.Motherboard.BiosDate})");
+        sb.AppendLine($"  {L("Hệ điều hành","OS")}: {snap.Motherboard.OsName} {snap.Motherboard.OsVersion}");
         sb.AppendLine();
-        sb.AppendLine("[MEMORY]");
-        sb.AppendLine($"  Usage:        {snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB ({snap.Memory.LoadPercent:0.#}%)");
+        sb.AppendLine(L("[BỘ NHỚ RAM]","[MEMORY]"));
+        sb.AppendLine($"  {L("Đã dùng / tổng","Used / total")}: {(snap.Memory.TotalGb > 0 ? $"{NumD(snap.Memory.UsedGb,"0.00")} / {NumD(snap.Memory.TotalGb,"0.00")} GB ({FormattingHelper.FormatPercent(snap.Memory.LoadPercent)})" : "--")}");
         foreach (var m in snap.Memory.Modules)
             sb.AppendLine($"  - {m.Slot}: {m.CapacityGb:0.#} GB {m.MemoryType} @ {m.SpeedMhz} MHz ({m.Manufacturer} {m.PartNumber})");
         sb.AppendLine();
         sb.AppendLine("[GPU]");
         foreach (var g in snap.Gpus)
-            sb.AppendLine($"  - {g.Name} | Temp: {FormattingHelper.FormatTemp(g.CoreTempC, settings.UseFahrenheit)} | Load: {FormattingHelper.FormatPercent(g.CoreLoadPercent)} | Driver: {g.DriverVersion}");
+            sb.AppendLine($"  - {g.Name} | {L("Nhiệt độ","Temperature")}: {Temp(g.CoreTempC)} | {L("Tải","Load")}: {FormattingHelper.FormatPercent(g.CoreLoadPercent)} | {L("Trình điều khiển","Driver")}: {g.DriverVersion}");
         sb.AppendLine();
-        sb.AppendLine("[STORAGE (HDD / SSD / NVMe)]");
+        sb.AppendLine(L("[Ổ CỨNG (HDD / SSD / NVMe)]","[STORAGE (HDD / SSD / NVMe)]"));
         foreach (var d in snap.Drives)
-            sb.AppendLine($"  - {d.Name} [{d.MediaType}] | {d.SizeGb:0.#} GB | Temp: {FormattingHelper.FormatTemp(d.TempC, settings.UseFahrenheit)} | Life: {FormattingHelper.FormatPercent(d.RemainingLifePercent)} | Health: {d.HealthStatus}");
+            sb.AppendLine($"  - {d.Name} [{d.MediaType}] | {d.SizeGb:0.#} GB | {L("Nhiệt độ","Temperature")}: {Temp(d.TempC)} | {L("Tuổi thọ còn lại","Remaining life")}: {FormattingHelper.FormatPercent(d.RemainingLifePercent)} | {L("Tình trạng","Health")}: {FormattingHelper.DriveHealthLabel(d.HealthStatus,vi)}");
         sb.AppendLine();
-        sb.AppendLine("[BATTERY]");
+        sb.AppendLine(L("[PIN]","[BATTERY]"));
         if (snap.Battery.Present)
         {
-            sb.AppendLine($"  Model:        {snap.Battery.Manufacturer} {snap.Battery.Name} ({snap.Battery.Chemistry})");
-            sb.AppendLine($"  Charge:       {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)} ({snap.Battery.Status})");
-            sb.AppendLine($"  Design Cap:   {(snap.Battery.DesignCapacityMwh.HasValue ? $"{snap.Battery.DesignCapacityMwh:0} mWh" : "--")}");
-            sb.AppendLine($"  Full Charge:  {(snap.Battery.FullChargeCapacityMwh.HasValue ? $"{snap.Battery.FullChargeCapacityMwh:0} mWh" : "--")}");
-            sb.AppendLine($"  Wear Level:   {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)} (Health: {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)})");
-            sb.AppendLine($"  Cycle Count:  {(snap.Battery.CycleCount.HasValue ? snap.Battery.CycleCount.Value.ToString() : "--")}");
+            sb.AppendLine($"  {L("Tên và hãng pin","Battery name and vendor")}: {snap.Battery.Manufacturer} {snap.Battery.Name} ({snap.Battery.Chemistry})");
+            sb.AppendLine($"  {L("Mức pin","Charge")}: {FormattingHelper.FormatPercent(snap.Battery.ChargePercent)} ({snap.Battery.DescribePowerState(vi)})");
+            sb.AppendLine($"  {L("Dung lượng thiết kế","Design capacity")}: {NumD(snap.Battery.DesignCapacityMwh,"0")} mWh");
+            sb.AppendLine($"  {L("Dung lượng sạc đầy","Full charge capacity")}: {NumD(snap.Battery.FullChargeCapacityMwh,"0")} mWh");
+            sb.AppendLine($"  {L("Độ chai pin","Wear level")}: {FormattingHelper.FormatPercent(snap.Battery.WearLevelPercent)} ({L("Sức khỏe","Health")}: {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)})");
+            sb.AppendLine($"  {L("Số chu kỳ sạc","Cycle count")}: {snap.Battery.CycleCount?.ToString() ?? "--"}");
         }
-        else
-        {
-            sb.AppendLine("  No battery detected.");
-        }
+        else sb.AppendLine("  " + L("Không phát hiện pin.","No battery detected."));
         sb.AppendLine();
-        sb.AppendLine("[ALL SENSORS]");
-        foreach (var s in snap.AllSensors)
-        {
-            string valStr = TelemetryValues.Finite(s.Value).HasValue ? $"{s.Value:0.##} {s.Unit}" : "--";
-            string minStr = TelemetryValues.Finite(s.Min).HasValue ? $"{s.Min:0.##}" : "--";
-            string maxStr = TelemetryValues.Finite(s.Max).HasValue ? $"{s.Max:0.##}" : "--";
-            sb.AppendLine($"  [{s.HardwareName}] {s.SensorType,-12} {s.Name,-32} Cur: {valStr,-14} Min: {minStr,-10} Max: {maxStr}");
-        }
+        sb.AppendLine(L("[TẤT CẢ CẢM BIẾN]","[ALL SENSORS]"));
+        foreach (var sensor in snap.AllSensors)
+            sb.AppendLine($"  [{sensor.HardwareName}] {FormattingHelper.SensorTypeLabel(sensor.SensorType,vi),-12} {sensor.Name,-32} {L("Hiện tại","Current")}: {SensorValue(sensor.Value,sensor.Unit)} | {L("Nhỏ nhất","Min")}: {SensorValue(sensor.Min,sensor.Unit)} | {L("Lớn nhất","Max")}: {SensorValue(sensor.Max,sensor.Unit)}");
         return sb.ToString();
     }
 

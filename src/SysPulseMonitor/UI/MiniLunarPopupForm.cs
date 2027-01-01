@@ -168,7 +168,7 @@ internal sealed class MiniLunarPopupForm : Form
         _grid.SelectedDate = _selectedDate;
         _grid.Invalidate();
 
-        _lblMonth.Text = vi ? $"Tháng {_viewMonth.Month} / {_viewMonth.Year}" : _viewMonth.ToString("MMMM yyyy");
+        _lblMonth.Text = vi ? $"Tháng {_viewMonth.Month} / {_viewMonth.Year}" : FormattingHelper.MonthTitle(_viewMonth, false);
 
         var lunar = VietnameseLunarCalendar.FromSolar(_selectedDate);
         string term = vi ? lunar.SolarTermVi : lunar.SolarTermEn;
@@ -195,7 +195,7 @@ internal sealed class MiniLunarPopupForm : Form
         }
 
         if (Controls["openFull"] is Button openBtn)
-            openBtn.Text = vi ? "Mở Lịch Âm & Quản lý Nhắc nhở" : "Open Full Calendar & Reminders";
+            openBtn.Text = vi ? "Mở lịch âm và nhắc nhở" : "Open Full Calendar & Reminders";
     }
 
     protected override void OnPaint(PaintEventArgs e)

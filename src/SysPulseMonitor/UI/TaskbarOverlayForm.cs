@@ -294,7 +294,7 @@ internal sealed class TaskbarOverlayForm : Form
         var menu = new ContextMenuStrip();
 
         menu.Items.Add(vi ? "Mở SysPulse Monitor" : "Open SysPulse Monitor", null, (_, _) => _onOpenMain());
-        menu.Items.Add(vi ? "Xem nhanh Lịch Âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
+        menu.Items.Add(vi ? "Xem nhanh lịch âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
         menu.Items.Add(new ToolStripSeparator());
 
         var rowsItem = new ToolStripMenuItem(vi ? "Hiển thị 2 dòng gọn" : "Compact 2-Row Mode") { Checked = _settings.TaskbarTwoRows };
@@ -318,7 +318,7 @@ internal sealed class TaskbarOverlayForm : Form
         };
         menu.Items.Add(posRight);
 
-        var posLeft = new ToolStripMenuItem(vi ? "Vị trí: Góc trái Taskbar (Win 11)" : "Anchor: Left Side (Win 11)")
+        var posLeft = new ToolStripMenuItem(vi ? "Vị trí: bên trái thanh tác vụ (Windows 11)" : "Anchor: Left Side (Win 11)")
         {
             Checked = _settings.TaskbarAnchor == TaskbarAnchorMode.LeftSide
         };
@@ -332,7 +332,7 @@ internal sealed class TaskbarOverlayForm : Form
 
         menu.Items.Add(new ToolStripSeparator());
 
-        var hideItem = new ToolStripMenuItem(vi ? "Ẩn thanh Taskbar Monitor (Ctrl+Alt+T)" : "Hide Taskbar Bar (Ctrl+Alt+T)");
+        var hideItem = new ToolStripMenuItem(vi ? "Ẩn thông số thanh tác vụ (Ctrl+Alt+T)" : "Hide taskbar overlay (Ctrl+Alt+T)");
         hideItem.Click += (_, _) =>
         {
             _settings.ShowTaskbarOverlay = false;

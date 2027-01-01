@@ -313,13 +313,13 @@ internal sealed class FloatingOverlayForm : Form
         var menu = new ContextMenuStrip();
 
         menu.Items.Add(vi ? "Mở bảng điều khiển chính" : "Open Main Dashboard", null, (_, _) => _onOpenMain());
-        menu.Items.Add(vi ? "Xem nhanh Lịch Âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
+        menu.Items.Add(vi ? "Xem nhanh lịch âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
         menu.Items.Add(new ToolStripSeparator());
 
         var layoutItem = new ToolStripMenuItem(
             _settings.FloatingLayout == OverlayLayoutMode.HorizontalBar
-                ? (vi ? "Chuyển sang dạng dọc (Thẻ)" : "Switch to Vertical Card")
-                : (vi ? "Chuyển sang dạng ngang (Thanh)" : "Switch to Horizontal Bar"));
+                ? (vi ? "Chuyển sang thẻ dọc" : "Switch to Vertical Card")
+                : (vi ? "Chuyển sang thanh ngang" : "Switch to Horizontal Bar"));
         layoutItem.Click += (_, _) =>
         {
             _settings.FloatingLayout = _settings.FloatingLayout == OverlayLayoutMode.HorizontalBar

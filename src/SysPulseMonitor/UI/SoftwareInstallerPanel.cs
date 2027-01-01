@@ -107,13 +107,13 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnModeCatalog = MakeButton(vi ? $"Kho Phần mềm ({SoftwareCatalogService.Catalog.Count})" : $"Curated Catalog ({SoftwareCatalogService.Catalog.Count})", 164, _activeSubMode == 0);
         _btnModeCatalog.Click += (_, _) => SwitchSubMode(0);
 
-        _btnModeSearch = MakeButton(vi ? "Tìm thêm Online (winget)" : "Search Online (winget)", 168, _activeSubMode == 1);
+        _btnModeSearch = MakeButton(vi ? "Tìm thêm (winget)" : "Search Online (winget)", 168, _activeSubMode == 1);
         _btnModeSearch.Click += (_, _) => SwitchSubMode(1);
 
-        _btnModeManage = MakeButton(vi ? "Cập nhật & Gỡ / Sao lưu" : "Updates, Uninstall & Backup", 178, _activeSubMode == 2);
+        _btnModeManage = MakeButton(vi ? "Cập nhật, gỡ cài đặt & sao lưu" : "Updates, Uninstall & Backup", 178, _activeSubMode == 2);
         _btnModeManage.Click += (_, _) => SwitchSubMode(2);
 
-        _btnModeInventory = MakeButton(vi ? "Driver & Bản quyền" : "Drivers & Licensing", 145, _activeSubMode == 3);
+        _btnModeInventory = MakeButton(vi ? "Trình điều khiển & kích hoạt" : "Drivers & Licensing", 145, _activeSubMode == 3);
         _btnModeInventory.Click += (_, _) => SwitchSubMode(3);
         modeFlow.Controls.AddRange(new Control[] { _btnModeCatalog, _btnModeSearch, _btnModeManage, _btnModeInventory });
 
@@ -153,8 +153,8 @@ internal sealed class SoftwareInstallerPanel : Panel
             ForeColor = ThemePalette.AccentCyan,
             BackColor = Color.Transparent,
             Tag = "accent",
-            Text = vi ? "Sẵn sàng cài đặt tự động (nguồn chính hãng Microsoft winget — không quảng cáo, không bấm Next)."
-                      : "Ready for silent unattended install via official Microsoft winget repository."
+            Text = vi ? "Cài qua danh mục winget của Microsoft. Một số bộ cài có thể cần xác nhận riêng."
+                      : "Install through Microsoft winget. Some installers may require confirmation."
         };
         _btnCancelOp = MakeButton(vi ? "Hủy tác vụ" : "Cancel", 92, accent: false);
         _btnCancelOp.Dock = DockStyle.Right;
@@ -742,7 +742,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         bool vi = _settings.IsVietnamese;
         using var ofd = new OpenFileDialog
         {
-            Title = vi ? "Chọn file danh sách phần mềm đã sao lưu (.json)" : "Select Winget Package Backup (.json)",
+            Title = vi ? "Chọn tệp danh sách phần mềm sao lưu (.json)" : "Select Winget Package Backup (.json)",
             Filter = "Winget Package List (*.json)|*.json"
         };
         if (ofd.ShowDialog() != DialogResult.OK) return;

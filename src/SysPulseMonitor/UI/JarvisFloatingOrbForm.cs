@@ -382,7 +382,7 @@ internal sealed class JarvisFloatingOrbForm : Form
         menu.Items.Add(vi ? "Đọc báo cáo sức khỏe máy ngay" : "Speak Live System Briefing", null, (_, _) => _onQuickVoiceBrief());
         menu.Items.Add(new ToolStripSeparator());
 
-        var langItem = new ToolStripMenuItem(vi ? "Ngôn ngữ Pulse: Tiếng Việt (bấm đổi EN)" : "Pulse Language: English (click for VI)")
+        var langItem = new ToolStripMenuItem(vi ? "Ngôn ngữ Pulse: tiếng Việt (đổi sang tiếng Anh)" : "Pulse language: English (switch to Vietnamese)")
         {
             Checked = vi
         };

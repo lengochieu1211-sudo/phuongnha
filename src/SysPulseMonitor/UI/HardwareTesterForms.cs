@@ -180,7 +180,7 @@ internal sealed class KeyboardTestForm : Form
     public KeyboardTestForm(bool vi)
     {
         _vi = vi;
-        Text = vi ? "Kiểm tra Bàn phím (Keyboard & Chatter Test)" : "Keyboard Matrix & Chatter Tester";
+        Text = vi ? "Kiểm tra bàn phím" : "Keyboard Matrix & Chatter Tester";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -364,7 +364,7 @@ internal sealed class MouseTestForm : Form
     public MouseTestForm(bool vi)
     {
         _vi = vi;
-        Text = vi ? "Kiểm tra Chuột & Tần số Polling Rate (Hz) — Nhấn R để đặt lại" : "Mouse Buttons, Double-Click & Polling Rate (Hz) — Press R to Reset";
+        Text = vi ? "Kiểm tra chuột và tần số phản hồi (Hz) · Nhấn R để đặt lại" : "Mouse Buttons, Double-Click & Polling Rate (Hz) — Press R to Reset";
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -485,18 +485,18 @@ internal sealed class MouseTestForm : Form
         }
 
         int sx = card.X + 18, sy = card.Y + 16;
-        g.DrawString(_vi ? "Tần số phản hồi (Polling Rate)" : "Mouse Polling Rate", boldFont, sBrush, sx, sy);
+        g.DrawString(_vi ? "Tần số phản hồi (Hz)" : "Mouse Polling Rate", boldFont, sBrush, sx, sy);
         g.DrawString($"{_currentHz} Hz", bigFont, cBrush, sx, sy + 20);
         g.DrawString(_vi ? $"Đỉnh tối đa: {_peakHz} Hz" : $"Peak recorded: {_peakHz} Hz", boldFont, eBrush, sx, sy + 64);
 
         int ly = sy + 102;
         string[] lines =
         {
-            (_vi ? "Nút Trái / Phải / Giữa: " : "Left / Right / Middle: ") +
+            (_vi ? "Nút trái / phải / giữa: " : "Left / Right / Middle: ") +
                 $"{_clickCounts.GetValueOrDefault(MouseButtons.Left)}  /  {_clickCounts.GetValueOrDefault(MouseButtons.Right)}  /  {_clickCounts.GetValueOrDefault(MouseButtons.Middle)}",
-            (_vi ? "Nút hông (Back / Forward): " : "Side buttons (X1 / X2): ") +
+            (_vi ? "Nút hông (lùi/tiến): " : "Side buttons (X1 / X2): ") +
                 $"{_clickCounts.GetValueOrDefault(MouseButtons.XButton1)}  /  {_clickCounts.GetValueOrDefault(MouseButtons.XButton2)}",
-            (_vi ? "Cuộn Lên / Xuống: " : "Scroll Up / Down: ") + $"{_scrollUp}  /  {_scrollDown}",
+            (_vi ? "Cuộn lên / xuống: " : "Scroll Up / Down: ") + $"{_scrollUp}  /  {_scrollDown}",
         };
         foreach (var ln in lines)
         {

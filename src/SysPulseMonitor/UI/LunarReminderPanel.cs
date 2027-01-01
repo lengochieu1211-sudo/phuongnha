@@ -652,7 +652,7 @@ internal sealed class LunarReminderPanel : Panel
         bool vi = _settings.IsVietnamese;
         _lblMonthYear.Text = vi
             ? $"Tháng {_viewMonth.Month} / {_viewMonth.Year}"
-            : _viewMonth.ToString("MMMM yyyy");
+            : FormattingHelper.MonthTitle(_viewMonth, false);
 
         _calendarGrid.ViewMonth = _viewMonth;
         _calendarGrid.SelectedDate = _selectedDate;

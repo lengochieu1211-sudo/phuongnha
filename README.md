@@ -123,6 +123,13 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
 
+### 1.4.33 TEST — rà soát từ ngữ tiếng Việt/tiếng Anh
+
+- Đồng bộ tiêu đề, nút bật/tắt, thanh tác vụ, menu khay hệ thống, cài đặt, thông báo, trợ lý Pulse và nhãn hỗ trợ tiếp cận theo ngôn ngữ đã chọn.
+- Tìm cảm biến theo cả loại hiển thị tiếng Việt và tên gốc; không dịch hoặc sửa định danh thiết bị/model/API.
+- Báo cáo phần cứng và chẩn đoán TXT theo ngôn ngữ giao diện; JSON/CSV giữ nguyên lược đồ máy đọc. Không suy đoán tình trạng ổ cứng/pin khi thiếu dữ liệu.
+- Kiểm thử WinForms hai ngôn ngữ và bốn giao diện, lưu ảnh cùng báo cáo mẫu từ ứng dụng thực. TEST, không cập nhật PROD.
+
 ### 1.4.32 TEST — thống nhất mẫu cảm biến và xuất báo cáo
 
 - Mỗi giá trị cảm biến chỉ đọc một lần trong kỳ cập nhật; bỏ NaN/Infinity trước khi dùng cho tổng quan và danh sách.

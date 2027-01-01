@@ -145,7 +145,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     private Panel BuildHealthCard(bool vi)
     {
-        var card = CreateCard(vi ? "1. Kiểm tra Tổng thể Sức khỏe PC & Laptop (1-Click Health Check)" : "1. 1-Click PC & Laptop Health Check");
+        var card = CreateCard(vi ? "1. Kiểm tra sức khỏe tổng thể" : "1. Overall system health check");
 
         var top = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Color.Transparent };
 
@@ -214,7 +214,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     private Panel BuildLaptopHardwareCard(bool vi)
     {
-        var card = CreateCard(vi ? "2. Bộ Test Phần cứng Laptop / PC (Màn hình, Bàn phím, Chuột, Loa)" : "2. Interactive PC & Laptop Hardware Tests (Display, Keyboard, Mouse, Audio)");
+        var card = CreateCard(vi ? "2. Kiểm tra màn hình, bàn phím, chuột và loa" : "2. Interactive hardware tests (display, keyboard, mouse, audio)");
 
         card.Name = "hardwareTestCard";
         card.AutoSize = false;
@@ -227,28 +227,28 @@ internal sealed class DiagnosticsPanel : Panel
             BackColor = Color.Transparent
         };
 
-        var btnPixel = MakeButton(vi ? "Test Màn hình (Điểm chết / Hở sáng)" : "Display Dead-Pixel Test", 232, accent: true);
+        var btnPixel = MakeButton(vi ? "Kiểm tra màn hình" : "Display Dead-Pixel Test", 232, accent: true);
         btnPixel.Click += (_, _) =>
         {
             using var dlg = new DeadPixelTestForm(_settings.IsVietnamese);
             dlg.ShowDialog(FindForm());
         };
 
-        var btnKb = MakeButton(vi ? "Test Bàn phím (Liệt / Lặp phím)" : "Keyboard & Chatter Test", 214, accent: true);
+        var btnKb = MakeButton(vi ? "Kiểm tra bàn phím" : "Keyboard & Chatter Test", 214, accent: true);
         btnKb.Click += (_, _) =>
         {
             using var dlg = new KeyboardTestForm(_settings.IsVietnamese);
             dlg.ShowDialog(FindForm());
         };
 
-        var btnMouse = MakeButton(vi ? "Test Chuột & Polling Rate (Hz)" : "Mouse & Polling Rate (Hz)", 208, accent: true);
+        var btnMouse = MakeButton(vi ? "Kiểm tra chuột (Hz)" : "Mouse & Polling Rate (Hz)", 208, accent: true);
         btnMouse.Click += (_, _) =>
         {
             using var dlg = new MouseTestForm(_settings.IsVietnamese);
             dlg.ShowDialog(FindForm());
         };
 
-        var btnLeft = MakeButton(vi ? "Test Loa Trái (L)" : "Speaker Left (L)", 132, accent: false);
+        var btnLeft = MakeButton(vi ? "Kiểm tra loa trái (L)" : "Speaker Left (L)", 132, accent: false);
         btnLeft.Click += async (_, _) =>
         {
             btnLeft.Enabled = false;
@@ -256,7 +256,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!btnLeft.IsDisposed) btnLeft.Enabled = true;
         };
 
-        var btnRight = MakeButton(vi ? "Test Loa Phải (R)" : "Speaker Right (R)", 136, accent: false);
+        var btnRight = MakeButton(vi ? "Kiểm tra loa phải (R)" : "Speaker Right (R)", 136, accent: false);
         btnRight.Click += async (_, _) =>
         {
             btnRight.Enabled = false;
@@ -264,7 +264,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!btnRight.IsDisposed) btnRight.Enabled = true;
         };
 
-        var btnSweep = MakeButton(vi ? "Test Loa Stereo (Sweep)" : "Stereo Audio Sweep", 164, accent: false);
+        var btnSweep = MakeButton(vi ? "Kiểm tra loa stereo" : "Stereo Audio Sweep", 164, accent: false);
         btnSweep.Click += async (_, _) =>
         {
             btnSweep.Enabled = false;
@@ -272,7 +272,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (!btnSweep.IsDisposed) btnSweep.Enabled = true;
         };
 
-        var btnBatReport = MakeButton(vi ? "Báo cáo Pin Windows (HTML)" : "Windows Battery Report (HTML)", 198, accent: false);
+        var btnBatReport = MakeButton(vi ? "Báo cáo pin Windows (HTML)" : "Windows Battery Report (HTML)", 198, accent: false);
         btnBatReport.Click += async (_, _) =>
         {
             btnBatReport.Enabled = false;
@@ -355,7 +355,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     private Panel BuildCpuStressCard(bool vi)
     {
-        var card = CreateCard(vi ? "3. Kiểm tra CPU Stress Test, Điểm chuẩn & Quá nhiệt (Thermal Throttling)" : "3. CPU Stress Test, Quick Benchmark & Thermal Safety Check");
+        var card = CreateCard(vi ? "3. Đo hiệu năng và kiểm tra quá nhiệt CPU" : "3. CPU Stress Test, Quick Benchmark & Thermal Safety Check");
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
 
@@ -375,7 +375,7 @@ internal sealed class DiagnosticsPanel : Panel
             Margin = new Padding(4, 5, 10, 4)
         };
 
-        _btnCpuStart = MakeButton(vi ? "▶ Bắt đầu Stress CPU" : "▶ Start CPU Stress", 154, accent: true);
+        _btnCpuStart = MakeButton(vi ? "▶ Kiểm tra tải CPU" : "▶ Start CPU Stress", 154, accent: true);
         _btnCpuStart.Click += async (_, _) => await StartCpuStressAsync();
 
         _btnCpuStop = MakeButton(vi ? "■ Dừng ngay" : "■ Stop", 96, accent: false);
@@ -414,7 +414,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     private Panel BuildDiskAndRamCard(bool vi)
     {
-        var card = CreateCard(vi ? "4. Đo tốc độ Ổ cứng (SSD / NVMe / HDD) & Kiểm tra RAM" : "4. Storage Speed Benchmark (SSD / NVMe / HDD) & RAM Bandwidth Test");
+        var card = CreateCard(vi ? "4. Đo tốc độ ổ cứng và kiểm tra RAM" : "4. Storage Speed Benchmark (SSD / NVMe / HDD) & RAM Bandwidth Test");
 
         var split = new TableLayoutPanel { Dock = DockStyle.Top, Height = 152, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
@@ -492,7 +492,7 @@ internal sealed class DiagnosticsPanel : Panel
 
     private Panel BuildNetAndEventLogCard(bool vi)
     {
-        var card = CreateCard(vi ? "5. Test Độ ổn định Mạng (Ping / Jitter) & Quét lỗi Windows / BSOD (30 ngày)" : "5. Network Ping / Jitter Test & Windows Crash / Hardware Event Log (30d)");
+        var card = CreateCard(vi ? "5. Kiểm tra mạng và nhật ký lỗi Windows (30 ngày)" : "5. Network Ping / Jitter Test & Windows Crash / Hardware Event Log (30d)");
 
         var split = new TableLayoutPanel { Dock = DockStyle.Top, Height = 220, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
@@ -501,7 +501,7 @@ internal sealed class DiagnosticsPanel : Panel
         // Left: Network Ping
         var netPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0, 0, 10, 0) };
         var netHdr = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Color.Transparent };
-        _btnRunNet = MakeButton(vi ? "Chạy Test Ping & Jitter" : "Run Ping & Jitter Test", 168, accent: true);
+        _btnRunNet = MakeButton(vi ? "Đo ping và độ dao động" : "Run Ping & Jitter Test", 168, accent: true);
         _btnRunNet.Dock = DockStyle.Left;
         _btnRunNet.Click += async (_, _) => await RunNetworkTestAsync();
         netHdr.Controls.Add(_btnRunNet);
@@ -591,7 +591,7 @@ internal sealed class DiagnosticsPanel : Panel
                 "OK" => vi ? "✓ Tốt" : "✓ OK",
                 "Warn" => vi ? "⚠ Lưu ý" : "⚠ Warning",
                 "Unknown" => vi ? "Chưa xác minh" : "Unverified",
-                _ => vi ? "✕ Cảnh báo" : "✕ Critical"
+                _ => vi ? "✕ Nghiêm trọng" : "✕ Critical"
             };
             int idx = _dgvHealth.Rows.Add(item.Component, st, item.Detail);
             _dgvHealth.Rows[idx].Cells[1].Style.ForeColor = item.Status == "OK" ? ThemePalette.AccentEmerald
@@ -899,43 +899,52 @@ internal sealed class DiagnosticsPanel : Panel
         using var sfd = new SaveFileDialog
         {
             Title = vi ? "Xuất báo cáo Kiểm tra PC/Laptop" : "Export PC/Laptop Diagnostics Report",
-            Filter = "Text Report (*.txt)|*.txt",
+            Filter = (vi ? "Báo cáo TXT (*.txt)|*.txt" : "Text report (*.txt)|*.txt"),
             FileName = $"SysPulse-Diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.txt"
         };
         if (sfd.ShowDialog() != DialogResult.OK) return;
 
+        try{AtomicJsonFile.Write(sfd.FileName,BuildDiagnosticsReportText());}
+        catch(Exception ex){MessageBox.Show(this,(vi?"Không xuất được báo cáo: ":"Report export failed: ")+ex.Message,"SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+        MessageBox.Show(vi ? $"Đã xuất báo cáo chẩn đoán:\n{sfd.FileName}" : $"Diagnostics report exported:\n{sfd.FileName}",
+            "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    internal string BuildDiagnosticsReportText()
+    {
+        bool vi = _settings.IsVietnamese;
+        string L(string v, string e) => vi ? v : e;
+        string Y(bool? value) => FormattingHelper.YesNo(value,vi);
         var snap = _getSnapshot();
         var health = DiagnosticsService.EvaluateSystemHealth(snap, _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified);
         var sb = new StringBuilder();
         sb.AppendLine("============================================================");
-        sb.AppendLine("  SysPulse Monitor - PC & Laptop Diagnostics Report");
-        sb.AppendLine($"  Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss} | Machine: {snap.Motherboard.ComputerName}");
+        sb.AppendLine("  SysPulse Monitor · " + L("Báo cáo chẩn đoán máy tính", "PC diagnostics report"));
+        sb.AppendLine($"  {L("Thời điểm tạo","Generated")}: {DateTime.Now:yyyy-MM-dd HH:mm:ss} | {L("Máy tính","Machine")}: {snap.Motherboard.ComputerName}");
         sb.AppendLine("============================================================");
-        sb.AppendLine($"Overall Health Score: {health.DisplayScore} — {health.Summary}");
+        sb.AppendLine($"{L("Điểm sức khỏe tổng thể","Overall health score")}: {health.DisplayScore} — {health.Summary}");
         foreach (var it in health.Items)
-            sb.AppendLine($"  [{it.Status}] {it.Component}: {it.Detail}");
+        {
+            string st = it.Status switch { "OK" => L("Tốt","OK"), "Warn" => L("Lưu ý","Warning"), "Unknown" => L("Chưa xác minh","Unverified"), "Critical" => L("Nghiêm trọng","Critical"), _ => it.Status };
+            sb.AppendLine($"  [{st}] {it.Component}: {it.Detail}");
+        }
         sb.AppendLine();
-
         if (_lastCpuResult != null)
-            sb.AppendLine($"[CPU Stress] Completed: {_lastCpuResult.Completed} | Cancelled: {_lastCpuResult.Cancelled} | SensorUnavailable: {_lastCpuResult.SensorUnavailable} | Score: {(_lastCpuResult.Completed?_lastCpuResult.EstimatedScore.ToString("N0"):"Not completed")} | Duration: {_lastCpuResult.ElapsedSeconds}s | Peak Temp: {FormattingHelper.FormatTemp(_lastCpuResult.PeakTempC, _settings.UseFahrenheit)} | Max Clock: {FormattingHelper.FormatClock(_lastCpuResult.PeakClockMhz)} | Throttling: {_lastCpuResult.ThermalThrottlingDetected} | OverheatStop: {_lastCpuResult.OverheatStopped}");
+            sb.AppendLine($"[{L("Kiểm tra tải CPU","CPU stress test")}] {L("Hoàn tất","Completed")}: {Y(_lastCpuResult.Completed)} | {L("Đã hủy","Cancelled")}: {Y(_lastCpuResult.Cancelled)} | {L("Thiếu dữ liệu cảm biến","Sensor unavailable")}: {Y(_lastCpuResult.SensorUnavailable)} | {L("Điểm","Score")}: {(_lastCpuResult.Completed?_lastCpuResult.EstimatedScore.ToString("N0"):L("Chưa hoàn tất","Not completed"))} | {L("Thời gian","Duration")}: {_lastCpuResult.ElapsedSeconds}s | {L("Nhiệt độ cao nhất","Peak temperature")}: {FormattingHelper.FormatTemp(_lastCpuResult.PeakTempC, _settings.UseFahrenheit)} | {L("Xung nhịp tối đa","Max clock")}: {FormattingHelper.FormatClock(_lastCpuResult.PeakClockMhz)} | {L("Giảm xung do nhiệt","Thermal throttling")}: {Y(_lastCpuResult.ThermalThrottlingDetected)} | {L("Dừng do quá nhiệt","Overheat stop")}: {Y(_lastCpuResult.OverheatStopped)}");
         if (_lastDiskResult != null)
-            sb.AppendLine($"[Disk Bench {_lastDiskResult.DrivePath}] Seq Read: {_lastDiskResult.SeqReadMbPerSec:0.0} MB/s | Seq Write: {_lastDiskResult.SeqWriteMbPerSec:0.0} MB/s | 4K Read: {_lastDiskResult.Rand4KReadMbPerSec:0.0} MB/s ({_lastDiskResult.Rand4KReadIops:N0} IOPS)");
+            sb.AppendLine($"[{L("Đo tốc độ ổ đĩa","Disk benchmark")} {_lastDiskResult.DrivePath}] {L("Đọc tuần tự","Sequential read")}: {_lastDiskResult.SeqReadMbPerSec:0.0} MB/s | {L("Ghi tuần tự","Sequential write")}: {_lastDiskResult.SeqWriteMbPerSec:0.0} MB/s | {L("Đọc 4K","4K read")}: {_lastDiskResult.Rand4KReadMbPerSec:0.0} MB/s ({_lastDiskResult.Rand4KReadIops:N0} IOPS)");
         if (_lastRamResult != null)
-            sb.AppendLine($"[RAM Test {_lastRamResult.TestedMb} MB] Passed: {_lastRamResult.Passed} (Errors: {_lastRamResult.ErrorCount}) | Write: {_lastRamResult.WriteGbPerSec:0.0} GB/s | Read: {_lastRamResult.ReadGbPerSec:0.0} GB/s | Copy: {_lastRamResult.CopyGbPerSec:0.0} GB/s");
+            sb.AppendLine($"[{L("Kiểm tra RAM","RAM test")} {_lastRamResult.TestedMb} MB] {L("Đạt","Passed")}: {Y(_lastRamResult.Passed)} ({L("Lỗi","Errors")}: {_lastRamResult.ErrorCount}) | {L("Ghi","Write")}: {_lastRamResult.WriteGbPerSec:0.0} GB/s | {L("Đọc","Read")}: {_lastRamResult.ReadGbPerSec:0.0} GB/s | {L("Sao chép","Copy")}: {_lastRamResult.CopyGbPerSec:0.0} GB/s");
         if (_lastNetResults.Count > 0)
         {
-            sb.AppendLine("[Network Ping]");
+            sb.AppendLine(L("[ĐO PING MẠNG]","[NETWORK PING]"));
             foreach (var n in _lastNetResults)
-                sb.AppendLine($"  - {n.Name} ({n.Host}): Avg={n.AvgMs?.ToString("0.#") ?? "Timeout"} ms, Jitter={n.JitterMs?.ToString("0.#") ?? "--"} ms, Loss={n.LossPercent:0}%");
+                sb.AppendLine($"  - {n.Name} ({n.Host}): {L("Trung bình","Average")}={n.AvgMs?.ToString("0.#") ?? L("Hết thời gian","Timed out")} ms, {L("Độ dao động","Jitter")}={n.JitterMs?.ToString("0.#") ?? "--"} ms, {L("Mất gói","Loss")}={n.LossPercent:0}%");
         }
-        sb.AppendLine($"[Windows Hardware/Crash Events (30d)] Count: {(_errorsVerified?_lastErrors.Count.ToString():"Not verified")}");
+        sb.AppendLine($"{L("[NHẬT KÝ LỖI WINDOWS (30 NGÀY)]","[WINDOWS HARDWARE/CRASH EVENTS (30 DAYS)]")} {L("Số lượng","Count")}: {(_errorsVerified?_lastErrors.Count.ToString():L("Chưa xác minh","Unverified"))}");
         foreach (var e in _lastErrors)
             sb.AppendLine($"  - {e.TimeText} | {e.Category} | {e.Source} ({e.EventId}) — {e.Summary}");
-
-        try{AtomicJsonFile.Write(sfd.FileName,sb.ToString());}
-        catch(Exception ex){MessageBox.Show(this,(vi?"Không xuất được báo cáo: ":"Report export failed: ")+ex.Message,"SysPulse",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
-        MessageBox.Show(vi ? $"Đã xuất báo cáo chẩn đoán:\n{sfd.FileName}" : $"Diagnostics report exported:\n{sfd.FileName}",
-            "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return sb.ToString();
     }
 
     private static Panel CreateCard(string title)

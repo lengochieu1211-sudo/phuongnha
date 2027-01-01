@@ -242,7 +242,7 @@ internal sealed class JarvisHudForm : Form
 
         _btnCloudAi = MakeHeaderBtn("AI", 34);
         _btnCloudAi.Click += (_, _) => { _voice.StopListening(); using var cloud = new CloudAiForm(_settings.UseJarvisVietnamese,_getSnapshot); if(cloud.ShowDialog(this)==DialogResult.OK&&LocalAiActionPlan.IsAllowed(cloud.ConfirmedPlan)) { var plan=cloud.ConfirmedPlan!; Hide(); _executeAction(plan.Action,plan.TabIndex); } };
-        _tips.SetToolTip(_btnCloudAi, "AI nâng cao / Advanced AI");
+        
         _btnClose = MakeHeaderBtn("✕", 32);
         _btnClose.Click += (_, _) =>
         {
@@ -348,8 +348,8 @@ internal sealed class JarvisHudForm : Form
         };
         ThemePalette.StylePrimaryButton(_btnSend);
         _btnSend.Click += (_, _) => SubmitCurrentInput();
-        _tips.SetToolTip(_btnMic, "Micro / Microphone");
-        _tips.SetToolTip(_btnSend, "Enter: gửi / send • Shift+Enter: xuống dòng / new line");
+        
+        
 
         rightInputFlow.Controls.Add(_btnMic);
         rightInputFlow.Controls.Add(_btnSend);
@@ -443,9 +443,20 @@ internal sealed class JarvisHudForm : Form
             ? "Hỏi Pulse về máy tính bằng tiếng Việt..."
             : "Ask Pulse about your computer...";
         _lblMicStatus.Text = vi
-            ? "Enter gửi · Shift+Enter xuống dòng"
-            : "Enter send · Shift+Enter new line";
-        _tips.SetToolTip(_btnLang, vi ? "Đổi ngôn ngữ / Switch language" : "Switch language / Đổi ngôn ngữ");
+            ? "Enter: gửi · Shift+Enter: xuống dòng"
+            : "Enter: send · Shift+Enter: new line";
+        _tips.SetToolTip(_btnLang, vi ? "Chuyển sang tiếng Anh" : "Switch to Vietnamese");
+        _tips.SetToolTip(_btnCloudAi, vi ? "AI nâng cao" : "Advanced AI");
+        _tips.SetToolTip(_btnBrief, vi ? "Báo cáo nhanh tình trạng máy" : "Quick system report");
+        _tips.SetToolTip(_btnClose, vi ? "Thu gọn Pulse" : "Hide Pulse");
+        _tips.SetToolTip(_btnMic, vi ? "Nhận dạng giọng nói" : "Speech recognition");
+        _tips.SetToolTip(_btnSend, vi ? "Enter: gửi · Shift+Enter: xuống dòng" : "Enter: send · Shift+Enter: new line");
+        _btnLang.AccessibleName = _tips.GetToolTip(_btnLang);
+        _btnCloudAi.AccessibleName = _tips.GetToolTip(_btnCloudAi);
+        _btnBrief.AccessibleName = _tips.GetToolTip(_btnBrief);
+        _btnClose.AccessibleName = _tips.GetToolTip(_btnClose);
+        _btnMic.AccessibleName = _tips.GetToolTip(_btnMic);
+        _btnSend.AccessibleName = _btnSend.Text;
 
         ApplyThemeOnly();
         RebuildQuickChips();
@@ -480,9 +491,9 @@ internal sealed class JarvisHudForm : Form
         var msg = new JarvisResponse(
             nextVi
                 ? $"🇻🇳 Đã chuyển Pulse sang Tiếng Việt.\n• {voiceNoteVi}"
-                : "🇺🇸 Switched Pulse to English mode. Click [EN] anytime to return to Tiếng Việt.",
+                : "Switched Pulse to English. Select EN to switch back to Vietnamese.",
             "Đã chuyển trợ lý ảo sang Tiếng Việt. Tôi sẵn sàng hỗ trợ bạn.",
-            "Switched Pulse to English mode, sir.",
+            "Pulse is now using English.",
             JarvisSeverity.Nominal,
             actions);
         AppendJarvisMessage(msg);
@@ -899,7 +910,7 @@ internal sealed class JarvisHudForm : Form
         copy.Click += (_, _) =>
         {
             try { if (!string.IsNullOrWhiteSpace(text)) Clipboard.SetText(text, TextDataFormat.UnicodeText); }
-            catch (ExternalException) { _lblMicStatus.Text = _settings.UseJarvisVietnamese ? "Clipboard đang bận, thử lại." : "Clipboard busy, try again."; }
+            catch (ExternalException) { _lblMicStatus.Text = _settings.UseJarvisVietnamese ? "Bộ nhớ tạm đang bận. Vui lòng thử lại." : "Clipboard busy, try again."; }
         };
         menu.Items.Add(copy);
         target.ContextMenuStrip = menu;
@@ -928,7 +939,7 @@ internal sealed class JarvisHudForm : Form
         if (_isListening)
             _lblSubtitle.Text = vi ? "● Đang nghe lệnh giọng nói..." : "● Listening for voice command...";
         else if (_isSpeaking)
-            _lblSubtitle.Text = vi ? "● Đang phản hồi bằng giọng nói..." : "● Speaking telemetry briefing...";
+            _lblSubtitle.Text = vi ? "● Đang phản hồi bằng giọng nói..." : "● Speaking…";
         else if (vi)
         {
             string voiceTag = _settings.JarvisVietnameseVoiceMode == "bundled" ? (_voice.BundledVoiceFilesPresent ? "AI Việt R2 cục bộ" : "R2 chưa có") : _settings.JarvisVietnameseVoiceMode == "local" ? (_voice.LocalVoiceFilesPresent ? "AI cục bộ (R1)" : "Gói cũ chưa có") : _voice.HasVietnameseVoice
@@ -948,6 +959,10 @@ internal sealed class JarvisHudForm : Form
     {
         ThemePalette.StyleNeutralButton(_btnMute, accentText: _settings.JarvisVoiceEnabled);
         _btnMute.Text = _settings.JarvisVoiceEnabled ? "🔊" : "🔇";
+        bool vi = _settings.UseJarvisVietnamese;
+        string tip = _settings.JarvisVoiceEnabled ? (vi ? "Tắt giọng nói" : "Mute speech") : (vi ? "Bật giọng nói" : "Enable speech");
+        _tips.SetToolTip(_btnMute, tip);
+        _btnMute.AccessibleName = tip;
         if (!_settings.JarvisVoiceEnabled)
             _btnMute.ForeColor = ThemePalette.TextSecondary;
     }

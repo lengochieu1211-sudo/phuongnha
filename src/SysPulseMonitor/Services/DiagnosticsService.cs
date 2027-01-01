@@ -806,7 +806,7 @@ public static class DiagnosticsService
             }
             else
             {
-                items.Add(new HealthCheckItem { Component = "CPU", Status = "OK", Detail = vi ? $"Nhiệt độ CPU ổn định ({ctStr}, tải {snap.Cpu.TotalLoadPercent ?? 0:0.#}%)." : $"CPU temperature healthy ({ctStr}, load {snap.Cpu.TotalLoadPercent ?? 0:0.#}%)." });
+                items.Add(new HealthCheckItem { Component = "CPU", Status = "OK", Detail = vi ? $"Nhiệt độ CPU trong ngưỡng ({ctStr}, tải {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)})." : $"CPU temperature within threshold ({ctStr}, load {FormattingHelper.FormatPercent(snap.Cpu.TotalLoadPercent)})." });
             }
         }
         else
@@ -835,7 +835,7 @@ public static class DiagnosticsService
         {
             score -= 25;
             var d = unhealthyDisk ?? wornDisk!;
-            items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "Critical", Detail = vi ? $"{d.Name} cảnh báo SMART ({d.HealthStatus}, tuổi thọ {d.RemainingLifePercent?.ToString("0") ?? "--"}%)." : $"{d.Name} SMART warning ({d.HealthStatus}, life {d.RemainingLifePercent?.ToString("0") ?? "--"}%)." });
+            items.Add(new HealthCheckItem { Component = vi ? "Ổ cứng" : "Storage", Status = "Critical", Detail = vi ? $"{d.Name} cảnh báo SMART ({FormattingHelper.DriveHealthLabel(d.HealthStatus,true)}, tuổi thọ {d.RemainingLifePercent?.ToString("0") ?? "--"}%)." : $"{d.Name} SMART warning ({d.HealthStatus}, life {d.RemainingLifePercent?.ToString("0") ?? "--"}%)." });
         }
         else if (hotDisk != null)
         {
@@ -856,16 +856,16 @@ public static class DiagnosticsService
             if (wear >= 40.0)
             {
                 score -= 18;
-                items.Add(new HealthCheckItem { Component = vi ? "Pin Laptop" : "Battery", Status = "Critical", Detail = vi ? $"Pin chai nhiều ({wear:0.#}%), sức khỏe còn {snap.Battery.HealthPercent:0.#}%." : $"Heavy battery wear ({wear:0.#}%), health {snap.Battery.HealthPercent:0.#}%." });
+                items.Add(new HealthCheckItem { Component = vi ? "Pin máy tính" : "Battery", Status = "Critical", Detail = vi ? $"Pin chai nhiều ({wear:0.#}%), sức khỏe còn {snap.Battery.HealthPercent:0.#}%." : $"Heavy battery wear ({wear:0.#}%), health {snap.Battery.HealthPercent:0.#}%." });
             }
             else if (wear >= 20.0)
             {
                 score -= 8;
-                items.Add(new HealthCheckItem { Component = vi ? "Pin Laptop" : "Battery", Status = "Warn", Detail = vi ? $"Pin chai mức trung bình ({wear:0.#}%)." : $"Moderate battery wear ({wear:0.#}%)." });
+                items.Add(new HealthCheckItem { Component = vi ? "Pin máy tính" : "Battery", Status = "Warn", Detail = vi ? $"Pin chai mức trung bình ({wear:0.#}%)." : $"Moderate battery wear ({wear:0.#}%)." });
             }
             else
             {
-                items.Add(new HealthCheckItem { Component = vi ? "Pin Laptop" : "Battery", Status = "OK", Detail = vi ? $"Pin tốt — độ chai chỉ {wear:0.#}% (sức khỏe {snap.Battery.HealthPercent:0.#}%)." : $"Battery healthy — wear {wear:0.#}% (health {snap.Battery.HealthPercent:0.#}%)." });
+                items.Add(new HealthCheckItem { Component = vi ? "Pin máy tính" : "Battery", Status = "OK", Detail = vi ? $"Pin tốt — độ chai chỉ {wear:0.#}% (sức khỏe {snap.Battery.HealthPercent:0.#}%)." : $"Battery healthy — wear {wear:0.#}% (health {snap.Battery.HealthPercent:0.#}%)." });
             }
         }
 

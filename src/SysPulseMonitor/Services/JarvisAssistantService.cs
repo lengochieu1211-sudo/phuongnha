@@ -136,7 +136,7 @@ public sealed class JarvisAssistantService
               "\n\nType or press the Mic button to ask about temperatures, battery wear, lag, lunar calendar, or issue commands.";
 
         string spokenVi = $"{greetingTimeVi}. Tôi là Pulse. {statusLineVi}";
-        string spokenEn = $"{greetingTimeEn}, sir. Pulse is ready. {statusLineEn}";
+        string spokenEn = $"{greetingTimeEn}. Pulse is ready. {statusLineEn}";
 
         return new JarvisResponse(
             text,
@@ -203,8 +203,8 @@ public sealed class JarvisAssistantService
                     vi ? $"CPU đang đạt {tStr} (vượt ngưỡng {FormattingHelper.FormatTemp(settings.TempCriticalC, f)}).{culpritVi}\nHướng dẫn: Giảm tác vụ nặng, kiểm tra khe tản nhiệt / đế tản nhiệt và tốc độ quạt."
                        : $"CPU reached {tStr} (above {FormattingHelper.FormatTemp(settings.TempCriticalC, f)}).{culpritEn}\nGuidance: Close heavy workloads, verify cooling vents and fan speed.",
                     vi ? $"Cảnh báo! Nhiệt độ CPU đang rất cao, đạt {Math.Round(cpuT)} độ C.{culpritVi} Bạn nên giảm tải hoặc kiểm tra quạt tản nhiệt."
-                       : $"Warning, sir. CPU temperature has reached {Math.Round(FormattingHelper.ToDisplayTemp(cpuT, f))} degrees. Check cooling immediately.",
-                    $"Warning, sir. CPU temperature is critical at {Math.Round(FormattingHelper.ToDisplayTemp(cpuT, f))} degrees. Please check cooling.",
+                       : $"Warning. CPU temperature has reached {Math.Round(FormattingHelper.ToDisplayTemp(cpuT, f))} degrees. Check cooling immediately.",
+                    $"Warning. CPU temperature is critical at {Math.Round(FormattingHelper.ToDisplayTemp(cpuT, f))} degrees. Please check cooling.",
                     JarvisSeverity.Critical,
                     new List<JarvisQuickAction>
                     {
@@ -231,8 +231,8 @@ public sealed class JarvisAssistantService
                     vi ? $"{snap.PrimaryGpu.Name} đang đạt {tStr}. Hướng dẫn: Kiểm tra quạt GPU, vệ sinh bụi khe gió hoặc giới hạn FPS để tránh giảm xung."
                        : $"{snap.PrimaryGpu.Name} reached {tStr}. Guidance: Check GPU fan curve, clear dust, or cap frame rate to avoid thermal throttling.",
                     vi ? $"Cảnh báo! Card đồ họa đang quá nóng ở mức {Math.Round(gpuT)} độ C."
-                       : $"Warning, sir. GPU temperature is critical at {Math.Round(FormattingHelper.ToDisplayTemp(gpuT, f))} degrees.",
-                    $"Warning, sir. GPU temperature is critical at {Math.Round(FormattingHelper.ToDisplayTemp(gpuT, f))} degrees.",
+                       : $"Warning. GPU temperature is critical at {Math.Round(FormattingHelper.ToDisplayTemp(gpuT, f))} degrees.",
+                    $"Warning. GPU temperature is critical at {Math.Round(FormattingHelper.ToDisplayTemp(gpuT, f))} degrees.",
                     JarvisSeverity.Critical,
                     new List<JarvisQuickAction>
                     {
@@ -261,7 +261,7 @@ public sealed class JarvisAssistantService
                        : $"Drive {hotDrive.Name} reached {tStr}. Sustained heat shortens SSD NAND lifespan. Pause large transfers and verify airflow.",
                     vi ? $"Cảnh báo ổ cứng {hotDrive.MediaType} đang nóng tới {Math.Round(hotDrive.TempC!.Value)} độ C. Bạn nên kiểm tra tản nhiệt ổ cứng."
                        : $"Storage alert. Drive temperature reached {Math.Round(FormattingHelper.ToDisplayTemp(hotDrive.TempC!.Value, f))} degrees.",
-                    $"Storage alert, sir. Drive temperature is high at {Math.Round(FormattingHelper.ToDisplayTemp(hotDrive.TempC!.Value, f))} degrees.",
+                    $"Storage alert. Drive temperature is high at {Math.Round(FormattingHelper.ToDisplayTemp(hotDrive.TempC!.Value, f))} degrees.",
                     JarvisSeverity.Critical,
                     new List<JarvisQuickAction>
                     {
@@ -283,7 +283,7 @@ public sealed class JarvisAssistantService
                        : $"RAM usage is at {snap.Memory.UsedGb:0.1}/{snap.Memory.TotalGb:0.#} GB ({snap.Memory.LoadPercent:0}%).{topAppEn}\nGuidance: Close unused browser tabs or heavy apps to prevent stuttering.",
                     vi ? $"Lưu ý! Bộ nhớ RAM đang đầy {Math.Round(snap.Memory.LoadPercent)} phần trăm.{topAppVi}"
                        : $"Memory alert. RAM usage is at {Math.Round(snap.Memory.LoadPercent)} percent.",
-                    $"Attention, sir. Memory utilization is at {Math.Round(snap.Memory.LoadPercent)} percent.",
+                    $"Attention. Memory utilization is at {Math.Round(snap.Memory.LoadPercent)} percent.",
                     JarvisSeverity.Warning,
                     new List<JarvisQuickAction>
                     {
@@ -303,7 +303,7 @@ public sealed class JarvisAssistantService
                        : $"System drive C: is {sysPart.UsedPercent:0.#}% full with only {sysPart.FreeGb:0.1} GB free. Free up space to maintain Windows & SSD performance.",
                     vi ? $"Lưu ý! Ổ đĩa C chỉ còn {sysPart.FreeGb:0.1} gigabyte trống. Bạn nên dọn dẹp ổ đĩa sớm."
                        : $"System drive C is running critically low on free space.",
-                    $"Advisory, sir. System drive C has only {sysPart.FreeGb:0.1} gigabytes remaining.",
+                    $"Advisory. System drive C has only {sysPart.FreeGb:0.1} gigabytes remaining.",
                     JarvisSeverity.Warning,
                     new List<JarvisQuickAction>
                     {
@@ -320,8 +320,8 @@ public sealed class JarvisAssistantService
                     vi ? $"Pin chỉ còn {bp:0}%. Hãy cắm sạc ngay để tránh sập nguồn đột ngột và bảo vệ tuổi thọ cell pin Lithium."
                        : $"Battery is at {bp:0}%. Please connect power immediately to avoid sudden shutdown and Lithium cell stress.",
                     vi ? $"Cảnh báo pin yếu! Pin chỉ còn {Math.Round(bp)} phần trăm, bạn hãy cắm sạc ngay."
-                       : $"Warning, sir. Battery power is critically low at {Math.Round(bp)} percent.",
-                    $"Warning, sir. Battery power is critically low at {Math.Round(bp)} percent. Recommend connecting power.",
+                       : $"Warning. Battery power is critically low at {Math.Round(bp)} percent.",
+                    $"Warning. Battery power is critically low at {Math.Round(bp)} percent. Recommend connecting power.",
                     JarvisSeverity.Critical,
                     new List<JarvisQuickAction>
                     {
@@ -380,7 +380,7 @@ public sealed class JarvisAssistantService
                        : $"Laptop battery wear is at {wear:0.#}% (health {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)}). Consider generating a Windows Battery Report in PC Diagnostics.",
                     vi ? $"Lưu ý sức khỏe pin: Pin laptop của bạn đã chai {Math.Round(wear)} phần trăm."
                        : $"Battery health notice. Battery wear is currently at {Math.Round(wear)} percent.",
-                    $"Battery health notice, sir. Wear level is at {Math.Round(wear)} percent.",
+                    $"Battery health notice. Wear level is at {Math.Round(wear)} percent.",
                     JarvisSeverity.Warning,
                     new List<JarvisQuickAction>
                     {
@@ -709,7 +709,7 @@ public sealed class JarvisAssistantService
         string spokenEn = snap.Cpu.PackageTempC.HasValue
             ? $"CPU temperature is {Math.Round(FormattingHelper.ToDisplayTemp(snap.Cpu.PackageTempC.Value, f))} degrees" +
               (snap.PrimaryGpu?.CoreTempC is float gEn ? $", GPU at {Math.Round(FormattingHelper.ToDisplayTemp(gEn, f))} degrees." : ".") +
-              (sev >= JarvisSeverity.Warning ? " Thermal levels are elevated, sir."  : incomplete ? " Other readings are incomplete." : " Reported temperatures are within thresholds.")
+              (sev >= JarvisSeverity.Warning ? " Thermal levels are elevated."  : incomplete ? " Other readings are incomplete." : " Reported temperatures are within thresholds.")
             : "CPU thermal sensor is unavailable. Check Administrator access, driver and hardware support.";
 
         var actions = new List<JarvisQuickAction>
@@ -952,7 +952,7 @@ public sealed class JarvisAssistantService
         return new JarvisResponse(
             text,
             $"Tốc độ tải xuống hiện tại là {FormattingHelper.FormatNetSpeed(snap.Network.DownloadBytesPerSec)}.",
-            $"Current download speed is {FormattingHelper.FormatNetSpeed(snap.Network.DownloadBytesPerSec)}, sir.",
+            $"Current download speed is {FormattingHelper.FormatNetSpeed(snap.Network.DownloadBytesPerSec)}.",
             JarvisSeverity.Nominal,
             new List<JarvisQuickAction>
             {
@@ -978,7 +978,7 @@ public sealed class JarvisAssistantService
         return new JarvisResponse(
             text,
             "Bạn có thể hỏi nhiệt độ, pin, ứng dụng nặng, lịch âm, hoặc ra lệnh mở kiểm tra máy và cài phần mềm.",
-            "You can ask about thermals, battery wear, lag, lunar calendar, or issue direct system commands, sir.",
+            "You can ask about thermals, battery wear, lag, lunar calendar, or issue direct system commands.",
             JarvisSeverity.Info,
             new List<JarvisQuickAction>
             {

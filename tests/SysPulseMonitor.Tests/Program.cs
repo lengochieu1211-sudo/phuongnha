@@ -1324,6 +1324,27 @@ try
            "CSV blanks unavailable RAM and invalid network while retaining measured zero");
 }
 finally { File.Delete(invalidCsvPath); }
+Assert(FormattingHelper.OnOff(true,true)=="Bật" && FormattingHelper.OnOff(false,true)=="Tắt" &&
+       FormattingHelper.OnOff(true,false)=="On" && FormattingHelper.OnOff(false,false)=="Off",
+       "VI/EN toggle states are localized consistently");
+Assert(FormattingHelper.SensorTypeLabel("Fan",true)=="Quạt" && FormattingHelper.SensorTypeLabel("Temperature",true)=="Nhiệt độ" &&
+       FormattingHelper.SensorTypeLabel("Fan",false)=="Fan" && FormattingHelper.SensorTypeLabel("VendorSpecial",true)=="VendorSpecial",
+       "Known sensor category labels translated while vendor-provided identifiers stay verbatim");
+Assert(FormattingHelper.DriveHealthLabel("Unknown",true)=="Chưa xác minh" &&
+       FormattingHelper.DriveHealthLabel("Healthy",true)=="Tốt" && FormattingHelper.DriveHealthLabel("Warning",false)=="Warning" &&
+       FormattingHelper.DriveHealthLabel("Vendor status",true)=="Vendor status",
+       "Drive health wording preserves diagnostic uncertainty and unknown vendor text");
+Assert(FormattingHelper.YesNo(null,true)=="Chưa xác minh" && FormattingHelper.YesNo(false,true)=="Không" &&
+       FormattingHelper.YesNo(true,false)=="Yes","Localized nullable flag distinguishes false from unknown");
+var originalCulture=System.Globalization.CultureInfo.CurrentCulture;
+try
+{
+    System.Globalization.CultureInfo.CurrentCulture=System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+    Assert(FormattingHelper.MonthTitle(new DateTime(2027,1,1),false)=="January 2027" &&
+           FormattingHelper.MonthTitle(new DateTime(2027,1,1),true)=="Tháng 1 / 2027",
+           "Month display follows the selected application language instead of OS culture");
+}
+finally { System.Globalization.CultureInfo.CurrentCulture=originalCulture; }
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

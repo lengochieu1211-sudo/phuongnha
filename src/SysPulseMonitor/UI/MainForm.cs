@@ -140,7 +140,7 @@ internal sealed class MainForm : Form
         _onElevateAdmin = onElevateAdmin;
         _onExitRequested = onExitRequested;
 
-        Text = $"SysPulse Monitor {typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "TEST"} TEST" + (BundledVietnameseVoice.IsCompactUpdate ? " · Compact Update" : "");
+        Text = BuildWindowTitle(_settings.IsVietnamese);
         Icon = ThemePalette.LoadAppIcon();
         BackColor = ThemePalette.BgWindow;
         ForeColor = ThemePalette.TextPrimary;
@@ -395,12 +395,16 @@ internal sealed class MainForm : Form
     }
 
     private string[] GetTabTitles(bool vi) => vi
-        ? new[] { "Tổng quan", "CPU", "Main & RAM", "GPU & Ổ cứng", "Pin & Độ chai", "Tất cả cảm biến", "Kiểm tra máy", "Cài phần mềm", "Âm lịch & Nhắc nhở", "Tùy chọn hiển thị" }
+        ? new[] { "Tổng quan", "CPU", "Bo mạch & RAM", "GPU & ổ cứng", "Pin & độ chai", "Tất cả cảm biến", "Kiểm tra máy", "Cài phần mềm", "Âm lịch & nhắc nhở", "Tùy chọn hiển thị" }
         : new[] { "Overview", "CPU", "Board & RAM", "GPU & Storage", "Battery & Wear", "All Sensors", "PC Diagnostics", "App Manager", "Lunar & Reminders", "Settings" };
+
+    private static string BuildWindowTitle(bool vi) => $"SysPulse Monitor {typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "TEST"} TEST" +
+        (BundledVietnameseVoice.IsCompactUpdate ? (vi ? " · Bản cập nhật gọn" : " · Compact Update") : "");
 
     private void ApplyLocalizedText()
     {
         bool vi = _settings.IsVietnamese;
+        Text = BuildWindowTitle(vi);
         var titles = GetTabTitles(vi);
         for (int i = 0; i < _navItems.Count && i < titles.Length; i++)
         {
@@ -413,23 +417,23 @@ internal sealed class MainForm : Form
         UpdateThemeButtonText();
         UpdateHeaderLunarPill();
 
-        _secTopProcs.Text = vi ? "Top 5 Tiến trình (CPU / RAM)" : "Top 5 Processes (CPU / RAM)";
+        _secTopProcs.Text = vi ? "5 tiến trình dùng CPU / RAM nhiều nhất" : "Top 5 Processes (CPU / RAM)";
         SetHeaders(_dgvTopProcs, vi ? new[] { "Ứng dụng", "CPU", "RAM" } : new[] { "Process", "CPU", "RAM" });
 
-        _btnCpuDriver.Text = vi ? "Driver PawnIO - Cài ngoại tuyến" : "PawnIO driver - Offline installer";
+        _btnCpuDriver.Text = vi ? "Cài PawnIO ngoại tuyến" : "Install PawnIO driver offline";
         _secCpuSpec.Text = vi ? "Thông số CPU" : "CPU Specifications";
-        _secCpuCores.Text = vi ? "Nhiệt độ, Xung nhịp & Tải từng nhân" : "Per-Core Live Telemetry";
+        _secCpuCores.Text = vi ? "Nhiệt độ, xung nhịp và tải từng nhân" : "Per-Core Live Telemetry";
         SetHeaders(_dgvCpuSpecs, vi ? new[] { "Thông số", "Giá trị" } : new[] { "Property", "Value" });
         SetHeaders(_dgvCpuCores, vi ? new[] { "Nhân CPU", "Nhiệt độ", "Xung nhịp", "Tải (%)" } : new[] { "Core", "Temperature", "Clock", "Load" });
 
-        _secBoard.Text = vi ? "Bo mạch chủ, BIOS & Hệ điều hành" : "Motherboard, BIOS & Operating System";
+        _secBoard.Text = vi ? "Bo mạch chủ, BIOS và hệ điều hành" : "Motherboard, BIOS & Operating System";
         _secRam.Text = vi ? "Chi tiết từng thanh RAM (DIMM)" : "Memory Modules (RAM DIMMs)";
         SetHeaders(_dgvBoardSpecs, vi ? new[] { "Thông số", "Giá trị" } : new[] { "Property", "Value" });
         SetHeaders(_dgvRamModules, vi ? new[] { "Khe cắm", "Hãng", "Loại RAM", "Dung lượng", "Bus (MHz)", "Điện áp", "Mã linh kiện" }
                                       : new[] { "Slot", "Vendor", "Type", "Capacity", "Speed", "Voltage", "Part Number" });
 
         _secGpu.Text = vi ? "Card đồ họa (GPU)" : "Graphics (GPU)";
-        _secDrives.Text = vi ? "Ổ cứng — Nhiệt độ & Sức khỏe HDD / SSD / NVMe" : "Storage Drives — HDD / SSD / NVMe Temperature & SMART";
+        _secDrives.Text = vi ? "Ổ cứng: nhiệt độ và tình trạng (HDD / SSD / NVMe)" : "Storage Drives — HDD / SSD / NVMe Temperature & SMART";
         _secParts.Text = vi ? "Phân vùng ổ đĩa (C:, D:, ...)" : "Logical Partitions (C:, D:, ...)";
         SetHeaders(_dgvGpus, vi ? new[] { "GPU", "Nhiệt độ", "Tải GPU", "Xung nhịp", "VRAM", "Công suất / Quạt", "Driver" }
                                 : new[] { "GPU", "Temperature", "Load", "Clock", "VRAM", "Power / Fan", "Driver" });
@@ -439,12 +443,12 @@ internal sealed class MainForm : Form
                                       : new[] { "Drive", "Label", "FS", "Total", "Free", "Used" });
 
         _btnBatteryCare.Text = vi ? "Bảo vệ pin / Giới hạn sạc" : "Battery care / charge limit";
-        _secBattery.Text = vi ? "Chi tiết Pin & Độ chai pin (Battery Diagnostics)" : "Battery Health & Wear Diagnostics";
-        SetHeaders(_dgvBatteryDetails, vi ? new[] { "Thông số Pin", "Giá trị" } : new[] { "Battery Metric", "Value" });
+        _secBattery.Text = vi ? "Tình trạng pin và độ chai" : "Battery Health & Wear Diagnostics";
+        SetHeaders(_dgvBatteryDetails, vi ? new[] { "Thông số pin", "Giá trị" } : new[] { "Battery Metric", "Value" });
 
-        _txtSensorFilter.PlaceholderText = vi ? "Lọc cảm biến (CPU, Temp, SSD, Fan, Battery...)" : "Filter sensors (CPU, Temp, SSD, Fan, Battery...)";
-        _btnResetMinMax.Text = vi ? "Đặt lại Min/Max" : "Reset Min/Max";
-        SetHeaders(_dgvSensors, vi ? new[] { "Phần cứng", "Loại", "Cảm biến", "Hiện tại", "Min", "Max" }
+        _txtSensorFilter.PlaceholderText = vi ? "Tìm cảm biến (CPU, nhiệt độ, quạt, pin…)" : "Filter sensors (CPU, temperature, fan, battery…)";
+        _btnResetMinMax.Text = vi ? "Đặt lại nhỏ nhất/lớn nhất" : "Reset Min/Max";
+        SetHeaders(_dgvSensors, vi ? new[] { "Phần cứng", "Loại", "Cảm biến", "Hiện tại", "Nhỏ nhất", "Lớn nhất" }
                                    : new[] { "Hardware", "Type", "Sensor", "Current", "Min", "Max" });
 
         UpdateQuickToggleButtons();
@@ -545,7 +549,7 @@ internal sealed class MainForm : Form
             // Preserve the full navigation name; compact header labels are intentionally
             // shorter than tiny/unreadable fonts on unusually narrow screens.
             string shortTitle=(_settings.IsVietnamese
-                ?new[]{"Tổng quan","CPU","Main & RAM","GPU / Ổ cứng","Pin","Cảm biến","Kiểm tra","Phần mềm","Âm lịch","Cài đặt"}
+                ?new[]{"Tổng quan","CPU","Bo mạch & RAM","GPU / Ổ cứng","Pin","Cảm biến","Kiểm tra","Phần mềm","Âm lịch","Cài đặt"}
                 :new[]{"Overview","CPU","Board & RAM","GPU / Disk","Battery","Sensors","Diagnostics","Apps","Calendar","Settings"})[_activeTab];
             Font? Fits(string text)=>_headerTitleFonts.FirstOrDefault(f=>TextRenderer.MeasureText(text,f,Size.Empty,
                 TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width<=width);
@@ -578,7 +582,7 @@ internal sealed class MainForm : Form
     public void UpdateQuickToggleButtons()
     {
         bool vi = _settings.IsVietnamese;
-        _btnQuickFloating.Text = (vi ? "Cửa sổ nổi: " : "Floating: ") + (_settings.ShowFloatingOverlay ? "ON" : "OFF");
+        _btnQuickFloating.Text = (vi ? "Cửa sổ nổi: " : "Floating: ") + FormattingHelper.OnOff(_settings.ShowFloatingOverlay, vi);
         if (_settings.ShowFloatingOverlay)
         {
             ThemePalette.StylePrimaryButton(_btnQuickFloating);
@@ -589,7 +593,7 @@ internal sealed class MainForm : Form
             _btnQuickFloating.ForeColor = ThemePalette.TextSecondary;
         }
 
-        _btnQuickTaskbar.Text = "Taskbar: " + (_settings.ShowTaskbarOverlay ? "ON" : "OFF");
+        _btnQuickTaskbar.Text = (vi ? "Thanh tác vụ: " : "Taskbar: ") + FormattingHelper.OnOff(_settings.ShowTaskbarOverlay, vi);
         if (_settings.ShowTaskbarOverlay)
         {
             _btnQuickTaskbar.Tag = null;
@@ -1087,7 +1091,7 @@ internal sealed class MainForm : Form
 
         split.Controls.Add(WrapSection("", _dgvCpuSpecs, out _secCpuSpec), 0, 0);
         split.Controls.Add(WrapSection("", _dgvCpuCores, out _secCpuCores), 0, 1);
-        _btnCpuDriver = CreateMiniButton("Driver PawnIO - Cài ngoại tuyến");
+        _btnCpuDriver = CreateMiniButton("Cài trình điều khiển PawnIO ngoại tuyến");
         _btnCpuDriver.Dock = DockStyle.Top;
         _btnCpuDriver.Height = 30;
         _btnCpuDriver.Click += async (_, _) => await OfferPawnIoInstallAsync();
@@ -1286,9 +1290,9 @@ internal sealed class MainForm : Form
 
         if (snap.SensorWorkerActive || snap.IsAdministrator) _sensorAccessNotice="";
         _lblStatusAdmin.Text = snap.SensorWorkerActive
-            ? (vi ? "● Cảm biến Admin · UI thường" : "● Elevated sensors · Standard UI")
+            ? (vi ? "● Cảm biến quản trị · Ứng dụng thường" : "● Elevated sensors · Standard UI")
             : snap.IsAdministrator
-                ? (vi ? "● Giao diện Admin" : "● Elevated UI")
+                ? (vi ? "● Ứng dụng: quyền quản trị" : "● Elevated UI")
                 : _sensorAccessNotice switch
                 {
                     "cancelled" => vi ? "▲ Đã hủy · Mở quyền" : "▲ Cancelled · Retry",
@@ -1417,8 +1421,8 @@ internal sealed class MainForm : Form
                 (vi ? "Bộ nhớ đệm L2 / L3" : "Cache L2 / L3", $"L2: {snap.Cpu.L2Cache}  |  L3: {snap.Cpu.L3Cache}"),
                 (vi ? "Ảo hóa (VT-x / AMD-V)" : "Virtualization", snap.Cpu.VirtualizationEnabled ? (vi ? "Đã bật" : "Enabled") : (vi ? "Tắt / Không rõ" : "Disabled / Unknown")),
                 (vi ? "Nhiệt độ CPU" : "CPU Temperature", FormattingHelper.FormatTemp(snap.Cpu.PackageTempC, f)),
-                (vi ? "Nguồn / trạng thái cảm biến" : "Sensor source / status", CpuTemperatureHelp(snap, vi)),
-                (vi ? "Quạt / tốc độ RPM" : "Fan / RPM", snap.DescribeFanTelemetry(vi)),
+                (vi ? "Nguồn và trạng thái cảm biến" : "Sensor source / status", CpuTemperatureHelp(snap, vi)),
+                (vi ? "Tốc độ quạt (RPM)" : "Fan / RPM", snap.DescribeFanTelemetry(vi)),
                 (vi ? "Vùng nhiệt ACPI (không phải CPU)" : "ACPI zone (not CPU)", FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)),
                 (vi ? "Xung nhịp hiện tại / Bus" : "Current Clock / Bus", $"{FormattingHelper.FormatClock(snap.Cpu.CurrentClockMhz)}  (Bus: {(snap.Cpu.BusClockMhz.HasValue ? $"{snap.Cpu.BusClockMhz:0.#} MHz" : "--")})"),
                 (vi ? "Công suất tiêu thụ (Package)" : "Package Power", snap.Cpu.PackagePowerW.HasValue ? $"{snap.Cpu.PackagePowerW:0.0} W" : "--"),
@@ -1438,15 +1442,15 @@ internal sealed class MainForm : Form
         {
             PopulateKeyValueGrid(_dgvBoardSpecs, new (string, string)[]
             {
-                (vi ? "Hãng Bo mạch chủ" : "Motherboard Vendor", snap.Motherboard.Manufacturer),
-                (vi ? "Model máy" : "PC model", $"{snap.Motherboard.SystemManufacturer} {snap.Motherboard.SystemModel}".Trim()),
-                (vi ? "Model Bo mạch chủ" : "Motherboard Model", $"{snap.Motherboard.Product} {snap.Motherboard.Version}".Trim()),
+                (vi ? "Hãng bo mạch chủ" : "Motherboard Vendor", snap.Motherboard.Manufacturer),
+                (vi ? "Mẫu máy" : "PC model", $"{snap.Motherboard.SystemManufacturer} {snap.Motherboard.SystemModel}".Trim()),
+                (vi ? "Mẫu bo mạch chủ" : "Motherboard Model", $"{snap.Motherboard.Product} {snap.Motherboard.Version}".Trim()),
                 ("BIOS", $"{snap.Motherboard.BiosVendor} {snap.Motherboard.BiosVersion} ({snap.Motherboard.BiosDate})"),
                 (vi ? "Hệ điều hành" : "Operating System", snap.Motherboard.OsName),
-                (vi ? "Phiên bản Build" : "OS Version", snap.Motherboard.OsVersion),
+                (vi ? "Phiên bản hệ điều hành" : "OS Version", snap.Motherboard.OsVersion),
                 (vi ? "Tên máy tính" : "Computer Name", snap.Motherboard.ComputerName),
                 (vi ? "Thời gian hoạt động" : "System Uptime", $"{snap.Motherboard.Uptime:d\\d\\ hh\\h\\ mm\\m\\ ss\\s}"),
-                (vi ? "Tổng RAM / Đang dùng" : "Total / Used RAM", $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB ({snap.Memory.LoadPercent:0.#}%)")
+                (vi ? "RAM đã dùng / tổng" : "Used / total RAM", $"{snap.Memory.UsedGb:0.00} / {snap.Memory.TotalGb:0.00} GB ({snap.Memory.LoadPercent:0.#}%)")
             });
 
             ReplaceRows(_dgvRamModules, snap.Memory.Modules.Select(m => new object[]
@@ -1481,7 +1485,7 @@ internal sealed class MainForm : Form
                 FormattingHelper.FormatTemp(d.TempC, f),
                 FormattingHelper.FormatPercent(d.RemainingLifePercent) + (d.DataWrittenGb.HasValue ? $" ({d.DataWrittenGb / 1024f:0.0} TBW)" : ""),
                 $"{(d.ReadRateMbPerSec.HasValue ? $"R {d.ReadRateMbPerSec:0.0}" : "--")} / {(d.WriteRateMbPerSec.HasValue ? $"W {d.WriteRateMbPerSec:0.0} MB/s" : "--")}",
-                d.HealthStatus
+                FormattingHelper.DriveHealthLabel(d.HealthStatus, vi)
             }));
 
             ReplaceRows(_dgvPartitions, snap.Partitions.Select(p => new object[]
@@ -1505,25 +1509,25 @@ internal sealed class MainForm : Form
                     ? ($"{b.ChargeDischargeRateW.Value:+0.00;-0.00;0.00} W")
                     : "--";
                 string remTime = b.EstimatedRemaining.HasValue && b.EstimatedRemaining.Value.TotalMinutes > 0
-                    ? $"{(int)b.EstimatedRemaining.Value.TotalHours}h {b.EstimatedRemaining.Value.Minutes}m"
+                    ? (vi ? $"{(int)b.EstimatedRemaining.Value.TotalHours} giờ {b.EstimatedRemaining.Value.Minutes} phút" : $"{(int)b.EstimatedRemaining.Value.TotalHours}h {b.EstimatedRemaining.Value.Minutes}m")
                     : "--";
 
                 string batStatus = b.DescribePowerState(vi);
 
                 PopulateKeyValueGrid(_dgvBatteryDetails, new (string, string)[]
                 {
-                    (vi ? "Tên pin / Hãng" : "Battery Name / Vendor", $"{b.Manufacturer} {b.Name}".Trim() is { Length: > 0 } nm ? nm : "System Battery"),
-                    (vi ? "Loại hóa chất" : "Chemistry", string.IsNullOrWhiteSpace(b.Chemistry) ? "Li-Ion / Li-Poly" : b.Chemistry),
+                    (vi ? "Tên và hãng pin" : "Battery Name / Vendor", $"{b.Manufacturer} {b.Name}".Trim() is { Length: > 0 } nm ? nm : (vi ? "Pin hệ thống" : "System battery")),
+                    (vi ? "Công nghệ pin" : "Chemistry", string.IsNullOrWhiteSpace(b.Chemistry) ? "--" : b.Chemistry),
                     (vi ? "Trạng thái hiện tại" : "Current Status", $"{batStatus} ({FormattingHelper.FormatPercent(b.ChargePercent)})"),
-                    (vi ? "Độ chai pin (Wear Level)" : "Battery Wear Level", FormattingHelper.FormatPercent(b.WearLevelPercent)),
-                    (vi ? "Sức khỏe pin còn lại (Health)" : "Battery Health", FormattingHelper.FormatPercent(b.HealthPercent)),
+                    (vi ? "Độ chai pin" : "Battery Wear Level", FormattingHelper.FormatPercent(b.WearLevelPercent)),
+                    (vi ? "Sức khỏe pin" : "Battery Health", FormattingHelper.FormatPercent(b.HealthPercent)),
                     (vi ? "Đánh giá tình trạng" : "Health Assessment", FormattingHelper.GetWearAssessment(b.WearLevelPercent, vi)),
                     (vi ? "Ngưỡng nhắc khi sạc" : "Charging advisory threshold", _settings.EnableBatteryChargeLimitAlert ? $"{_settings.BatteryChargeLimitPercent}% ({(vi ? "Bật" : "On")})" : (vi ? "Tắt" : "Off")),
                     (vi ? "Giới hạn sạc phần cứng" : "Hardware charge limit", vi ? "Chưa xác minh" : "Not verified"),
-                    (vi ? "Dung lượng thiết kế (Design)" : "Design Capacity", b.DesignCapacityMwh.HasValue ? $"{b.DesignCapacityMwh:N0} mWh" : "--"),
+                    (vi ? "Dung lượng thiết kế" : "Design Capacity", b.DesignCapacityMwh.HasValue ? $"{b.DesignCapacityMwh:N0} mWh" : "--"),
                     (vi ? "Dung lượng sạc đầy thực tế" : "Full Charge Capacity", b.FullChargeCapacityMwh.HasValue ? $"{b.FullChargeCapacityMwh:N0} mWh" : "--"),
                     (vi ? "Dung lượng hiện còn" : "Remaining Capacity", b.RemainingCapacityMwh.HasValue ? $"{b.RemainingCapacityMwh:N0} mWh" : "--"),
-                    (vi ? "Số chu kỳ sạc (Cycle Count)" : "Cycle Count", b.CycleCount.HasValue ? b.CycleCount.Value.ToString() : "--"),
+                    (vi ? "Số chu kỳ sạc" : "Cycle Count", b.CycleCount.HasValue ? b.CycleCount.Value.ToString() : "--"),
                     (vi ? "Điện áp pin" : "Battery Voltage", b.VoltageV.HasValue ? $"{b.VoltageV:0.00} V" : "--"),
                     (vi ? "Công suất sạc / xả" : "Charge / Discharge Rate", rateText),
                     (vi ? "Thời gian ước tính" : "Estimated Runtime", remTime)
@@ -1533,7 +1537,7 @@ internal sealed class MainForm : Form
             {
                 PopulateKeyValueGrid(_dgvBatteryDetails, new (string, string)[]
                 {
-                    (vi ? "Trạng thái" : "Status", vi ? "Không phát hiện pin (Máy tính để bàn / Nguồn trực tiếp)" : "No battery detected (Desktop PC / AC Power)")
+                    (vi ? "Trạng thái" : "Status", vi ? "Không phát hiện pin" : "No battery detected")
                 });
             }
         }
@@ -1553,7 +1557,7 @@ internal sealed class MainForm : Form
             ? (vi ? "Đang chờ dữ liệu cảm biến…" : "Waiting for sensor data…")
             : stale
             ? (vi ? $"Dữ liệu cũ · {snap.Timestamp:HH:mm:ss}" : $"Stale data · {snap.Timestamp:HH:mm:ss}")
-            : (vi ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
+            : (vi ? $"Cảm biến: {snap.AllSensors.Count}  |  Cập nhật: {snap.Timestamp:HH:mm:ss}  |  Hoạt động: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}"
                   : $"Sensors: {snap.AllSensors.Count}  |  Updated: {snap.Timestamp:HH:mm:ss}  |  Uptime: {snap.Motherboard.Uptime:d\\.hh\\:mm\\:ss}");
         if (_lblStatusInfo.Text != status) _lblStatusInfo.Text = status;
     }
@@ -1597,8 +1601,8 @@ internal sealed class MainForm : Form
             {
                 _onTestToast(new TriggeredReminder(
                     "csv-stop",
-                    vi ? "Đã dừng ghi Log CSV" : "CSV Telemetry Logging Stopped",
-                    vi ? $"File lưu tại: {path}" : $"Saved to: {path}"));
+                    vi ? "Đã dừng ghi nhật ký CSV" : "CSV Telemetry Logging Stopped",
+                    vi ? $"Đã lưu tệp tại: {path}" : $"Saved to: {path}"));
             }
         }
         else
@@ -1609,13 +1613,13 @@ internal sealed class MainForm : Form
                 UpdateCsvButtonState();
                 _onTestToast(new TriggeredReminder(
                     "csv-start",
-                    vi ? "Đang ghi Log nhiệt độ & hiệu năng (CSV)" : "CSV Telemetry Logging Started",
+                    vi ? "Đang ghi nhật ký cảm biến (CSV)" : "CSV Telemetry Logging Started",
                     vi ? $"Ghi liên tục vào: {path}" : $"Recording to: {path}"));
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this,
-                    vi ? $"Không thể tạo file Log CSV (kiểm tra quyền thư mục Documents):\n{ex.Message}" : $"Could not start CSV logging:\n{ex.Message}",
+                    vi ? $"Không thể tạo tệp CSV. Kiểm tra quyền ghi vào thư mục Tài liệu:\n{ex.Message}" : $"Could not start CSV logging:\n{ex.Message}",
                     "SysPulse Monitor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -1625,12 +1629,14 @@ internal sealed class MainForm : Form
     {
         string filter = (_txtSensorFilter.Text ?? "").Trim();
         bool f = _settings.UseFahrenheit;
+        bool vi = _settings.IsVietnamese;
 
         var rows = snap.AllSensors
             .Where(s => string.IsNullOrEmpty(filter) ||
                         s.HardwareName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                         s.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                        s.SensorType.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                        s.SensorType.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        FormattingHelper.SensorTypeLabel(s.SensorType, vi).Contains(filter, StringComparison.OrdinalIgnoreCase))
             .Select(s =>
             {
                 string FormatSensorVal(float? v)
@@ -1643,7 +1649,7 @@ internal sealed class MainForm : Form
                 return new object[]
                 {
                     s.HardwareName,
-                    s.SensorType,
+                    FormattingHelper.SensorTypeLabel(s.SensorType, vi),
                     s.Name,
                     FormatSensorVal(s.Value),
                     FormatSensorVal(s.Min),
@@ -1659,7 +1665,7 @@ internal sealed class MainForm : Form
         using var sfd = new SaveFileDialog
         {
             Title = _settings.IsVietnamese ? "Xuất báo cáo phần cứng" : "Export Hardware Report",
-            Filter = asJson ? "JSON Report (*.json)|*.json" : "Text Report (*.txt)|*.txt",
+            Filter = asJson ? (_settings.IsVietnamese ? "Báo cáo JSON (*.json)|*.json" : "JSON report (*.json)|*.json") : (_settings.IsVietnamese ? "Báo cáo TXT (*.txt)|*.txt" : "Text report (*.txt)|*.txt"),
             FileName = $"SysPulse-Report-{DateTime.Now:yyyyMMdd-HHmmss}.{(asJson ? "json" : "txt")}"
         };
         if (sfd.ShowDialog(this) == DialogResult.OK)
@@ -1687,7 +1693,7 @@ internal sealed class MainForm : Form
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, _settings.IsVietnamese ? "Lỗi xuất báo cáo" : "Report export error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

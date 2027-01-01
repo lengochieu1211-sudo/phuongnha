@@ -84,10 +84,10 @@ internal sealed class TrayIconManager : IDisposable
         menu.Items.Add(vi ? "Mở SysPulse Monitor" : "Open SysPulse Monitor", null, (_, _) => _onOpenMain());
         menu.Items.Add(vi ? "⚡ Trợ lý ảo Pulse (Ctrl+Alt+J)" : "⚡ Pulse Assistant (Ctrl+Alt+J)", null, (_, _) => _onToggleJarvisHud());
         if(_onSystemTools!=null)menu.Items.Add(vi?"Nguồn điện & hẹn giờ":"Power & timer",null,(_,_)=>_onSystemTools());
-        menu.Items.Add(vi ? "Xem nhanh Lịch Âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
+        menu.Items.Add(vi ? "Xem nhanh lịch âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
         menu.Items.Add(new ToolStripSeparator());
 
-        var jOrbItem = new ToolStripMenuItem(vi ? "Hiển thị quả cầu Pulse nổi" : "Show Floating Pulse Orb")
+        var jOrbItem = new ToolStripMenuItem(vi ? "Hiện biểu tượng nổi Pulse" : "Show Floating Pulse Orb")
         {
             Checked = _settings.ShowJarvisOrb
         };
@@ -101,7 +101,7 @@ internal sealed class TrayIconManager : IDisposable
         fItem.Click += (_, _) => _onToggleFloating();
         menu.Items.Add(fItem);
 
-        var tItem = new ToolStripMenuItem(vi ? "Hiển thị trên thanh Taskbar (Ctrl+Alt+T)" : "Show Taskbar Bar (Ctrl+Alt+T)")
+        var tItem = new ToolStripMenuItem(vi ? "Hiển thị trên thanh tác vụ (Ctrl+Alt+T)" : "Show taskbar overlay (Ctrl+Alt+T)")
         {
             Checked = _settings.ShowTaskbarOverlay
         };

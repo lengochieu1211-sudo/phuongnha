@@ -114,15 +114,15 @@ internal sealed class CloudAiForm : Form
         {
             _key.Clear();_model.Items.Clear();_model.Text="";_showKey.Checked=false;ResetContext();
             var saved=CloudAiCredentialStore.Load(Provider);
-            if(saved!=null){_key.Text=saved.Key;_model.Text=saved.Model;_status.Text=L("Đã nạp khóa đã lưu","Saved key loaded");}
-            else _status.Text=L("Chưa lưu API","No saved API");
+            if(saved!=null){_key.Text=saved.Key;_model.Text=saved.Model;_status.Text=L("Đã nạp khóa API","Saved key loaded");}
+            else _status.Text=L("Chưa lưu khóa API","No saved API key");
         }
         catch{_status.Text=L("Không đọc được khóa đã lưu. Nhập lại.","Saved key unavailable. Re-enter it.");}
         finally{_loadingProvider=false;}
     }
     private void SaveCredential()
     {
-        try{CloudAiCredentialStore.Save(Provider,new(_key.Text.Trim(),_model.Text.Trim()));_status.Text=L("Đã lưu riêng cho Windows user","Saved for current Windows user");}
+        try{CloudAiCredentialStore.Save(Provider,new(_key.Text.Trim(),_model.Text.Trim()));_status.Text=L("Đã lưu cho tài khoản Windows hiện tại","Saved for current Windows user");}
         catch{_status.Text=L("Không lưu được khóa API","Unable to save API key");}
     }
     private void ForgetCredential()
@@ -180,7 +180,7 @@ internal sealed class CloudAiForm : Form
         try{await operation(cts.Token);}
         catch(OperationCanceledException){if(!_closing)_status.Text=cts.IsCancellationRequested?L("Đã dừng","Stopped"):L("Hết thời gian chờ","Timed out");}
         catch(CloudAiException e){if(!_closing)_status.Text=e.Message;}
-        catch{if(!_closing)_status.Text=L("Lỗi kết nối hoặc phản hồi không hợp lệ","Connection or invalid response");}
+        catch{if(!_closing)_status.Text=L("Lỗi kết nối hoặc phản hồi không hợp lệ","Connection error or invalid response");}
         finally{_pending=null;if(!_closing&&!IsDisposed)SetBusy(false);}
     }
     private async Task LoadModels()

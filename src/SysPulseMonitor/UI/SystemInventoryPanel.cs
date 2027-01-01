@@ -22,12 +22,12 @@ internal sealed class SystemInventoryPanel : Panel
             b.Click+=async (_,_)=>await Scan(scan,update?UpdateGate:LocalGate);
             header.Controls.Add(b); return b;
         }
-        _buttons=new[]{Make(vi?"Quét driver":"Scan drivers",SystemInventoryService.Drivers),Make(vi?"Kiểm tra cập nhật":"Check updates",SystemInventoryService.DriverUpdates,true),Make(vi?"Windows & Office":"Windows & Office",SystemInventoryService.Licenses)};
+        _buttons=new[]{Make(vi?"Quét trình điều khiển":"Scan drivers",SystemInventoryService.Drivers),Make(vi?"Kiểm tra cập nhật":"Check updates",SystemInventoryService.DriverUpdates,true),Make(vi?"Windows & Office":"Windows & Office",SystemInventoryService.Licenses)};
         _cancel=new Button{Text=vi?"Dừng chờ":"Stop waiting",AutoSize=true,Height=32,Enabled=false,Margin=new Padding(0,0,6,4)};
         ThemePalette.StyleNeutralButton(_cancel);
         _cancel.Click+=(_,_)=>_waitCts?.Cancel();
         header.Controls.Add(_cancel);
-        _status=new Label{Dock=DockStyle.Top,Height=68,Text=vi?"Quét khi cần. Không tự cài hoặc sửa driver; không thay đổi kích hoạt.":"Scan on demand. No driver installation or activation changes.",ForeColor=ThemePalette.TextSecondary,TextAlign=ContentAlignment.MiddleLeft};
+        _status=new Label{Dock=DockStyle.Top,Height=68,Text=vi?"Quét khi cần. Không tự cài hay sửa trình điều khiển hoặc thay đổi kích hoạt.":"Scan on demand. No driver installation or activation changes.",ForeColor=ThemePalette.TextSecondary,TextAlign=ContentAlignment.MiddleLeft};
         _grid=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect};
         _grid.Columns.Add("name",vi?"Thiết bị / Sản phẩm":"Device / Product");
         _grid.Columns.Add("kind",vi?"Nhà cung cấp / Kênh":"Provider / Channel");
@@ -56,7 +56,7 @@ internal sealed class SystemInventoryPanel : Panel
             foreach(var row in data.Rows)_grid.Rows.Add(row.Name,row.Kind,row.Version,row.Offer,row.Status);
             _status.Text=data.Summary;
         }catch(OperationCanceledException){
-            if(!IsDisposed)_status.Text=_vi?"Đã dừng chờ; yêu cầu hệ thống vẫn kết thúc nền, chưa xác minh kết quả.":"Stopped waiting; OS request may still finish in background, result unverified.";
+            if(!IsDisposed)_status.Text=_vi?"Đã dừng chờ. Yêu cầu hệ thống có thể còn chạy nền; chưa xác minh kết quả.":"Stopped waiting; OS request may still finish in background, result unverified.";
         }catch(Exception ex){
             if(!IsDisposed)_status.Text=(_vi?"Chưa xác minh được: ":"Unable to verify: ")+(ex is TimeoutException?(_vi?"Hết thời gian, lần quét nền vẫn đang kết thúc.":"Timed out; background scan is finishing."):ex.Message);
         }finally { _waitCts=null; _busy=false; if(!IsDisposed){_cancel.Enabled=false;foreach(var b in _buttons)b.Enabled=true;} }

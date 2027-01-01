@@ -158,9 +158,9 @@ internal sealed class ReminderToastForm : Form
         {
             var btnSnooze = new Button
             {
-                Text = _vi ? "Nhắc lại 10p" : "Snooze 10m",
+                Text = _vi ? "Nhắc lại 10 phút" : "Snooze 10 min",
                 Location = new Point(154, 80),
-                Size = new Size(98, 26),
+                Size = new Size(114, 26),
                 Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };

@@ -191,7 +191,7 @@ internal sealed class SettingsPanel : Panel
         AddSection(vi ? "Cài đặt chung, Giao diện & Phím tắt" : "General, Theme & Global Hotkeys", () => BuildGeneralCard(vi));
         AddSection(vi ? "Trợ lý ảo Pulse" : "Pulse Assistant", () => BuildJarvisCard(vi));
         AddSection(vi ? "Cửa sổ nổi" : "Floating Overlay", () => BuildFloatingCard(vi));
-        AddSection(vi ? "Thanh Taskbar" : "Taskbar Overlay", () => BuildTaskbarCard(vi));
+        AddSection(vi ? "Thanh tác vụ" : "Taskbar Overlay", () => BuildTaskbarCard(vi));
         AddSection(vi ? "Biểu tượng khay hệ thống" : "System Tray Icons", () => BuildTrayCard(vi));
         AddSection(vi ? "Âm lịch, Nhắc nhở & Cảnh báo" : "Lunar, Reminders & Alerts", () => BuildRemindersCard(vi));
         AddSection(vi ? "Sao lưu & Khôi phục" : "Backup & Restore", () => BuildBackupCard(vi));
@@ -338,7 +338,7 @@ internal sealed class SettingsPanel : Panel
             SaveAndNotify();
         };
         AddRow(grid, vi ? "Tốc độ cập nhật cảm biến" : "Sensor Polling Interval", cmbRefresh);
-        var eco=new CheckBox{Checked=_settings.EnableEcoBackground,Text=vi?"Giãn cập nhật giao diện khi chạy nền":"Reduce UI polling when backgrounded",AutoSize=true};
+        var eco=new CheckBox{Checked=_settings.EnableEcoBackground,Text=vi?"Giảm tần suất cập nhật khi chạy nền":"Reduce update frequency in the background",AutoSize=true};
         eco.CheckedChanged+=(_,_)=>{if(!_loading){_settings.EnableEcoBackground=eco.Checked;SaveAndNotify();}};
         AddRow(grid,vi?"Tiết kiệm tài nguyên":"Resource saving",eco);
 
@@ -397,11 +397,11 @@ internal sealed class SettingsPanel : Panel
         _tips.SetToolTip(chkSensorAuto,sensorHelp);
         chkSensorAuto.AccessibleDescription=sensorHelp;
         chkSensorAuto.CheckedChanged+=(_,_)=> { if(!_loading) { _settings.RememberSensorAccess=chkSensorAuto.Checked; SaveAndNotify(); } };
-        var chkStartMin = CreateCheckBox(vi ? "Khởi động thu gọn xuống khay hệ thống / Taskbar" : "Start minimized to System Tray / Taskbar", _settings.StartMinimized);
+        var chkStartMin = CreateCheckBox(vi ? "Khởi động thu gọn xuống khay hệ thống / thanh tác vụ" : "Start minimized to System Tray / Taskbar", _settings.StartMinimized);
         var chkMinClose = CreateCheckBox(vi ? "Thu nhỏ xuống khay hệ thống khi bấm nút Đóng (X)" : "Minimize to tray when closing main window", _settings.MinimizeToTrayOnClose);
         var chkHotkeys = CreateCheckBox(vi ? "Bật phím tắt toàn cục" : "Enable global hotkeys", _settings.EnableGlobalHotkeys);
-        string hotkeyHelp = vi ? "Ctrl+Alt+J: Pulse; Ctrl+Alt+F: Nổi; Ctrl+Alt+X: Xuyên chuột; Ctrl+Alt+T: Taskbar"
-            : "Ctrl+Alt+J: Pulse; Ctrl+Alt+F: Floating; Ctrl+Alt+X: Click-through; Ctrl+Alt+T: Taskbar";
+        string hotkeyHelp = vi ? "Ctrl+Alt+J: Pulse; Ctrl+Alt+F: Nổi; Ctrl+Alt+X: Xuyên chuột; Ctrl+Alt+T: Thanh tác vụ"
+            : "Ctrl+Alt+J: Pulse; Ctrl+Alt+F: Floating; Ctrl+Alt+X: Click-through; Ctrl+Alt+T: Thanh tác vụ";
         chkHotkeys.AccessibleDescription = hotkeyHelp;
         _tips.SetToolTip(chkHotkeys, hotkeyHelp);
 
@@ -527,7 +527,7 @@ internal sealed class SettingsPanel : Panel
         };
         var btnTestVoice = new Button
         {
-            Text = vi ? "🔊 Nghe thử giọng Tiếng Việt" : "🔊 Test Pulse Voice",
+            Text = vi ? "🔊 Nghe thử giọng tiếng Việt" : "🔊 Test Pulse Voice",
             AutoSize = true,
             Height = 30,
             Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
@@ -554,7 +554,7 @@ internal sealed class SettingsPanel : Panel
 
         var btnInstallViVoice = new Button
         {
-            Text = vi ? "⬇ Cài gói giọng Tiếng Việt (Windows)" : "⬇ Install Vietnamese Voice (Windows)",
+            Text = vi ? "⬇ Cài giọng tiếng Việt (Windows)" : "⬇ Install Vietnamese Voice (Windows)",
             AutoSize = true,
             Height = 30,
             Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
@@ -567,7 +567,7 @@ internal sealed class SettingsPanel : Panel
         {
             JarvisVoiceService.OpenWindowsVietnameseVoiceSettings();
             MessageBox.Show(this,
-                vi ? "Đã mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Manage voices' → bấm 'Add voices'\n2. Tìm 'Vietnamese' → tích chọn → bấm 'Add'\n3. Đợi Windows tải xong rồi bấm lại '🔊 Nghe thử giọng Tiếng Việt' tại đây!"
+                vi ? "Đã mở Cài đặt Giọng nói Windows (Settings → Time & language → Speech).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Manage voices' → bấm 'Add voices'\n2. Tìm 'Vietnamese' → tích chọn → bấm 'Add'\n3. Đợi Windows tải xong rồi bấm lại '🔊 Nghe thử giọng tiếng Việt' tại đây!"
                    : "Opened Windows Speech Settings (Settings → Time & language → Speech).\n\nTo install native Vietnamese voice (Microsoft An):\n1. Scroll to 'Manage voices' → click 'Add voices'\n2. Search 'Vietnamese' → check it → click 'Add'\n3. Once installed, click '🔊 Test Pulse Voice' here!",
                 "Pulse — Tiếng Việt",
                 MessageBoxButtons.OK,
@@ -635,7 +635,7 @@ internal sealed class SettingsPanel : Panel
         viBtnRow.Controls.Add(btnInstallViVoice);
         viVoiceCol.Controls.Add(_lblJarvisVoiceStatus);
         viVoiceCol.Controls.Add(viBtnRow);
-        AddRow(grid, vi ? "Giọng Tiếng Việt" : "Vietnamese Voice", viVoiceCol);
+        AddRow(grid, vi ? "Giọng tiếng Việt" : "Vietnamese Voice", viVoiceCol);
 
         var chkOrb = CreateCheckBox(vi ? "Hiện biểu tượng Pulse trên màn hình (bấm vào hoặc Ctrl+Alt+J để trò chuyện)" : "Show Pulse on desktop (click or press Ctrl+Alt+J)", _settings.ShowJarvisOrb);
         chkOrb.CheckedChanged += (_, _) => { if (!_loading) { _settings.ShowJarvisOrb = chkOrb.Checked; SaveAndNotify(); } };
@@ -643,13 +643,13 @@ internal sealed class SettingsPanel : Panel
 
         var voiceWrap = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
         var chkVoice = CreateCheckBox(vi ? "Bật giọng nói phản hồi & đọc cảnh báo tự động" : "Enable Pulse spoken voice briefings & alerts", _settings.JarvisVoiceEnabled);
-        var chkProactive = CreateCheckBox(vi ? "Chủ động cảnh báo & hướng dẫn xử lý khi quá nhiệt, đầy RAM/ổ C:, pin yếu hoặc đầy" : "Proactive Sentinel alerts with step-by-step guidance (overheat, RAM/disk/battery)", _settings.JarvisProactiveAlerts);
-        var chkGreet = CreateCheckBox(vi ? "Tự động chào & tóm tắt sức khỏe máy khi mở bảng HUD" : "Auto-greet with live system health summary when opening HUD", _settings.JarvisStartupGreeting);
+        var chkProactive = CreateCheckBox(vi ? "Chủ động cảnh báo & hướng dẫn xử lý khi quá nhiệt, đầy RAM/ổ C:, pin yếu hoặc đầy" : "Proactive alerts and guidance (overheating, memory, storage or battery)", _settings.JarvisProactiveAlerts);
+        var chkGreet = CreateCheckBox(vi ? "Chào và tóm tắt tình trạng máy khi mở Pulse" : "Greet and summarize system health when opening Pulse", _settings.JarvisStartupGreeting);
         chkVoice.CheckedChanged += (_, _) => { if (!_loading) { _settings.JarvisVoiceEnabled = chkVoice.Checked; SaveAndNotify(); } };
         chkProactive.CheckedChanged += (_, _) => { if (!_loading) { _settings.JarvisProactiveAlerts = chkProactive.Checked; SaveAndNotify(); } };
         chkGreet.CheckedChanged += (_, _) => { if (!_loading) { _settings.JarvisStartupGreeting = chkGreet.Checked; SaveAndNotify(); } };
         voiceWrap.Controls.AddRange(new Control[] { chkVoice, chkProactive, chkGreet });
-        AddRow(grid, vi ? "Giọng nói & Cảnh báo" : "Voice & Sentinel", voiceWrap);
+        AddRow(grid, vi ? "Giọng nói & Cảnh báo" : "Voice & alerts", voiceWrap);
 
         var tuneFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
         var numVol = CreateNumeric(10, 100, _settings.JarvisVoiceVolume);
@@ -662,7 +662,7 @@ internal sealed class SettingsPanel : Panel
         tuneFlow.Controls.Add(numVol);
         tuneFlow.Controls.Add(MakeInlineLabel(vi ? "  Tốc độ (-4..4):" : "  Rate (-4..4):"));
         tuneFlow.Controls.Add(numRate);
-        tuneFlow.Controls.Add(MakeInlineLabel(vi ? "  Cỡ cầu (px):" : "  Orb Size (px):"));
+        tuneFlow.Controls.Add(MakeInlineLabel(vi ? "  Cỡ biểu tượng (px):" : "  Orb Size (px):"));
         tuneFlow.Controls.Add(numOrbSize);
         AddRow(grid, vi ? "Tinh chỉnh" : "Voice & Size", tuneFlow);
 
@@ -755,7 +755,7 @@ internal sealed class SettingsPanel : Panel
 
     private Panel BuildFloatingCard(bool vi)
     {
-        var card = CreateCard(vi ? "Cửa sổ nổi luôn trên cùng (Floating Overlay)" : "Always-on-Top Floating Overlay");
+        var card = CreateCard(vi ? "Cửa sổ nổi luôn trên cùng" : "Always-on-Top Floating Overlay");
         var grid = CreateFormTable(2);
 
         var chkShow = CreateCheckBox(vi ? "Bật hiển thị cửa sổ nổi trên màn hình" : "Enable Floating Overlay Widget", _settings.ShowFloatingOverlay);
@@ -763,7 +763,7 @@ internal sealed class SettingsPanel : Panel
         AddRow(grid, vi ? "Trạng thái" : "Enabled", chkShow);
 
         var cmbLayout = CreateComboBox(
-            vi ? new[] { "Thanh ngang gọn (Horizontal Bar)", "Khung thẻ dọc (Vertical Card)" }
+            vi ? new[] { "Thanh ngang gọn", "Thẻ dọc" }
                : new[] { "Compact Horizontal Bar", "Vertical Card Stack" },
             (int)_settings.FloatingLayout);
         cmbLayout.SelectedIndexChanged += (_, _) =>
@@ -803,15 +803,15 @@ internal sealed class SettingsPanel : Panel
 
     private Panel BuildTaskbarCard(bool vi)
     {
-        var card = CreateCard(vi ? "Hiển thị trực tiếp trên thanh Taskbar (Windows 10 & 11)" : "Taskbar Overlay Bar (Windows 10 & 11)");
+        var card = CreateCard(vi ? "Hiển thị thông số trên thanh tác vụ (Windows 10/11)" : "Taskbar Overlay Bar (Windows 10 & 11)");
         var grid = CreateFormTable(2);
 
-        var chkShow = CreateCheckBox(vi ? "Bật thanh thông số trên Taskbar" : "Enable Taskbar Monitor Bar", _settings.ShowTaskbarOverlay);
+        var chkShow = CreateCheckBox(vi ? "Hiện thông số trên thanh tác vụ" : "Enable Taskbar Monitor Bar", _settings.ShowTaskbarOverlay);
         chkShow.CheckedChanged += (_, _) => { if (!_loading) { _settings.ShowTaskbarOverlay = chkShow.Checked; SaveAndNotify(); } };
         AddRow(grid, vi ? "Trạng thái" : "Enabled", chkShow);
 
         // Multi-Monitor selector
-        var monOptions = new List<string> { vi ? "Màn hình chính (Primary)" : "Primary Monitor" };
+        var monOptions = new List<string> { vi ? "Màn hình chính" : "Primary Monitor" };
         var screens = Screen.AllScreens;
         for (int i = 0; i < screens.Length; i++)
             monOptions.Add($"{(vi ? "Màn hình" : "Monitor")} #{i + 1} ({screens[i].Bounds.Width}×{screens[i].Bounds.Height}{(screens[i].Primary ? " ★" : "")})");
@@ -851,7 +851,7 @@ internal sealed class SettingsPanel : Panel
 
         var optsFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(560, 0), BackColor = Color.Transparent };
         var chkTwoRow = CreateCheckBox(vi ? "Hiển thị 2 dòng gọn" : "Compact 2-Row Layout", _settings.TaskbarTwoRows);
-        var chkAutoTheme = CreateCheckBox(vi ? "Tự khớp màu Sáng/Tối của Taskbar" : "Auto-match Light/Dark Taskbar", _settings.TaskbarAutoTheme);
+        var chkAutoTheme = CreateCheckBox(vi ? "Khớp màu sáng/tối của thanh tác vụ" : "Auto-match Light/Dark Taskbar", _settings.TaskbarAutoTheme);
         var chkFs = CreateCheckBox(vi ? "Tự ẩn khi mở toàn màn hình" : "Auto-hide in Fullscreen", _settings.TaskbarHideInFullscreen);
         chkTwoRow.CheckedChanged += (_, _) => { if (!_loading) { _settings.TaskbarTwoRows = chkTwoRow.Checked; SaveAndNotify(); } };
         chkAutoTheme.CheckedChanged += (_, _) => { if (!_loading) { _settings.TaskbarAutoTheme = chkAutoTheme.Checked; SaveAndNotify(); } };
@@ -859,7 +859,7 @@ internal sealed class SettingsPanel : Panel
         optsFlow.Controls.AddRange(new Control[] { chkTwoRow, chkAutoTheme, chkFs });
         AddRow(grid, vi ? "Hiển thị" : "Display", optsFlow);
 
-        AddRow(grid, vi ? "Thông số trên Taskbar" : "Taskbar Metrics", BuildMetricCheckboxes(_settings.TaskbarMetrics, vi));
+        AddRow(grid, vi ? "Thông số trên thanh tác vụ" : "Taskbar Metrics", BuildMetricCheckboxes(_settings.TaskbarMetrics, vi));
 
         card.Controls.Add(grid);
         return card;
@@ -867,13 +867,13 @@ internal sealed class SettingsPanel : Panel
 
     private Panel BuildTrayCard(bool vi)
     {
-        var card = CreateCard(vi ? "Biểu tượng số trực tiếp trên Khay hệ thống (System Tray)" : "Live Numeric System Tray Icons");
+        var card = CreateCard(vi ? "Chỉ số trên khay hệ thống" : "Live Numeric System Tray Icons");
         var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Color.Transparent, Padding = new Padding(0, 6, 0, 4) };
 
-        var c1 = CreateCheckBox(vi ? "Icon nhiệt độ CPU" : "CPU Temp Tray Icon", _settings.ShowTrayCpuTemp);
-        var c2 = CreateCheckBox(vi ? "Icon nhiệt độ GPU" : "GPU Temp Tray Icon", _settings.ShowTrayGpuTemp);
-        var c3 = CreateCheckBox(vi ? "Icon nhiệt độ ổ cứng (HDD/SSD)" : "Disk Temp Tray Icon", _settings.ShowTrayDiskTemp);
-        var c4 = CreateCheckBox(vi ? "Icon độ chai pin (%)" : "Battery Wear % Tray Icon", _settings.ShowTrayBatteryWear);
+        var c1 = CreateCheckBox(vi ? "Biểu tượng nhiệt độ CPU" : "CPU Temp Tray Icon", _settings.ShowTrayCpuTemp);
+        var c2 = CreateCheckBox(vi ? "Biểu tượng nhiệt độ GPU" : "GPU Temp Tray Icon", _settings.ShowTrayGpuTemp);
+        var c3 = CreateCheckBox(vi ? "Biểu tượng nhiệt độ ổ cứng (HDD/SSD)" : "Disk Temp Tray Icon", _settings.ShowTrayDiskTemp);
+        var c4 = CreateCheckBox(vi ? "Biểu tượng độ chai pin (%)" : "Battery Wear % Tray Icon", _settings.ShowTrayBatteryWear);
 
         c1.CheckedChanged += (_, _) => { if (!_loading) { _settings.ShowTrayCpuTemp = c1.Checked; SaveAndNotify(); } };
         c2.CheckedChanged += (_, _) => { if (!_loading) { _settings.ShowTrayGpuTemp = c2.Checked; SaveAndNotify(); } };
@@ -887,7 +887,7 @@ internal sealed class SettingsPanel : Panel
 
     private Panel BuildRemindersCard(bool vi)
     {
-        var card = CreateCard(vi ? "Âm lịch, Nhắc nhở, Chống chai pin & Cảnh báo" : "Lunar, Reminders, Anti-Wear Charge Limit & Alerts");
+        var card = CreateCard(vi ? "Âm lịch, nhắc nhở, bảo vệ pin và cảnh báo" : "Lunar calendar, reminders, battery care and alerts");
         var flow = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -967,7 +967,7 @@ internal sealed class SettingsPanel : Panel
 
         var btnExport = new Button
         {
-            Text = vi ? "Sao lưu ra file (.json)" : "Export Backup (.json)",
+            Text = vi ? "Sao lưu (.json)" : "Export Backup (.json)",
             Width = 190,
             Height = 32,
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
@@ -980,7 +980,7 @@ internal sealed class SettingsPanel : Panel
             using var sfd = new SaveFileDialog
             {
                 Title = vi ? "Sao lưu cấu hình & nhắc nhở" : "Export Backup",
-                Filter = "SysPulse Backup (*.json)|*.json",
+                Filter = vi ? "Bản sao lưu SysPulse (*.json)|*.json" : "SysPulse backup (*.json)|*.json",
                 FileName = $"SysPulse-Backup-{DateTime.Now:yyyyMMdd}.json"
             };
             if (sfd.ShowDialog(this) == DialogResult.OK)
@@ -994,14 +994,14 @@ internal sealed class SettingsPanel : Panel
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, ex.Message, "Backup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, ex.Message, vi ? "Lỗi sao lưu" : "Backup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         };
 
         var btnImport = new Button
         {
-            Text = vi ? "Khôi phục từ file (.json)" : "Restore Backup (.json)",
+            Text = vi ? "Khôi phục (.json)" : "Restore Backup (.json)",
             Width = 190,
             Height = 32,
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
@@ -1012,8 +1012,8 @@ internal sealed class SettingsPanel : Panel
         {
             using var ofd = new OpenFileDialog
             {
-                Title = vi ? "Chọn file sao lưu SysPulse" : "Select SysPulse Backup File",
-                Filter = "SysPulse Backup (*.json)|*.json"
+                Title = vi ? "Chọn tệp sao lưu SysPulse" : "Select SysPulse Backup File",
+                Filter = vi ? "Bản sao lưu SysPulse (*.json)|*.json" : "SysPulse backup (*.json)|*.json"
             };
             if (ofd.ShowDialog(this) == DialogResult.OK)
             {
@@ -1042,7 +1042,7 @@ internal sealed class SettingsPanel : Panel
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, ex.Message, "Restore Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, ex.Message, vi ? "Lỗi khôi phục" : "Restore error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         };
