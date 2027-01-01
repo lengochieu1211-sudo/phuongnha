@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.41 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.42 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -412,6 +412,25 @@ internal static class Program
         }
         snap.Memory=new MemoryInfo();snap.Drives.Clear();
         Console.WriteLine("Native upgrade advice: 8 theme-language combinations PASS");
+        // Stale baseline data is historical, never a current confirmation.
+        baselineUi.Current!.ScannedUtc=DateTime.UtcNow.AddHours(-1);
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{6});Application.DoEvents();
+                var diag=(DiagnosticsPanel)pages[6];var card=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="HardwareBaselineCard");
+                diag.ScrollControlIntoView(card);Application.DoEvents();
+                var status=Descendants(card).OfType<Label>().Single(x=>x.Name=="BaselineStatus");
+                var save=Descendants(card).OfType<Button>().Single(x=>x.Name=="BaselineSave");
+                if(save.Enabled||!status.Text.Contains(lang=="vi"?"Cấu hình hiện tại chưa xác minh":"Current inventory unverified")||!status.Text.Contains(lang=="vi"?"Thay đổi trước đây":"Previously recorded differences"))
+                    throw new Exception("Stale hardware inventory presented as current or saveable");
+                using var shot=new Bitmap(card.Width,card.Height);card.DrawToBitmap(shot,new Rectangle(Point.Empty,card.Size));shot.Save(Path.Combine("ui-evidence",$"hardware-baseline-stale-{skin}-{lang}.png"));
+            }
+        }
+        baselineUi.Current.ScannedUtc=DateTime.UtcNow;
+        Console.WriteLine("Native stale hardware baseline: 8 theme-language combinations PASS");
         File.Delete(baselinePathUi);
         Console.WriteLine("Native hardware baseline: 8 theme-language combinations PASS (simulated inventory, no real hardware modified)");
         // Preserve diagnostic results and correctly render localized target names, errors and unverified status.

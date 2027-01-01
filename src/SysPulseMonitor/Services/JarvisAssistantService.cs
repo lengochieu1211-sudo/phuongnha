@@ -314,7 +314,7 @@ public sealed class JarvisAssistantService
                 alerts.Add(new JarvisSentinelAlert(
                     "disk-space",
                     vi ? $"Ổ hệ thống C: sắp đầy (còn {sysPart.FreeGb:0.1} GB)" : $"Low Disk Space on C: ({sysPart.FreeGb:0.1} GB free)",
-                    vi ? $"Ổ C: đã dùng {sysPart.UsedPercent:0.#}%, chỉ còn {sysPart.FreeGb:0.1} GB trống. Điều này khiến Windows chạy chậm và giảm tốc độ SSD. Hãy dọn file rác hoặc chuyển dữ liệu sang ổ khác."
+                    vi ? $"Ổ C: đã dùng {sysPart.UsedPercent:0.#}%, chỉ còn {sysPart.FreeGb:0.1} GB trống. Dung lượng thấp có thể ảnh hưởng hoạt động Windows và ổ lưu trữ. Hãy dọn tệp không cần thiết hoặc chuyển dữ liệu sang ổ khác."
                        : $"System drive C: is {sysPart.UsedPercent:0.#}% full with only {sysPart.FreeGb:0.1} GB free. Free up space to maintain Windows & SSD performance.",
                     vi ? $"Lưu ý! Ổ đĩa C chỉ còn {sysPart.FreeGb:0.1} gigabyte trống. Bạn nên dọn dẹp ổ đĩa sớm."
                        : $"System drive C is running critically low on free space.",
@@ -436,10 +436,19 @@ public sealed class JarvisAssistantService
 
         if(ContainsAny(q,"thay doi phan cung","thay linh kien","mat linh kien","hardware change","hardware replacement"))
         {
-            string detail=!snap.HardwareBaselineAvailable?(vi?"Chưa lưu mốc phần cứng. Mở Kiểm tra máy, quét và lưu mốc.":"No hardware baseline saved. Open Diagnostics, scan and save a baseline."):
-                snap.HardwareBaselineScanUtc==null?(vi?"Đang chờ quét thiết bị.":"Waiting for a device scan."):
-                snap.HardwareChanges.Count==0?(vi?$"Chưa có thay đổi được xác minh; đã quét {snap.HardwareVerifiedKinds.Length}/5 nhóm. Không kết luận các nhóm thiếu dữ liệu.":$"No confirmed differences; {snap.HardwareVerifiedKinds.Length}/5 categories scanned. Unverified categories remain unknown."):
-                string.Join("\n",snap.HardwareChanges.Select(x=>$"{x.Kind}: {x.Before} → {x.After}"));
+            bool fresh=HardwareBaselineComparer.IsFreshScan(snap.HardwareBaselineScanUtc,snap.HardwareBaselineScanFailed,DateTime.UtcNow);
+            string details=string.Join("\n",snap.HardwareChanges.Select(x=>$"{HardwareBaselineComparer.KindLabel(x.Kind,vi)} · {(vi?"Mốc cũ":"Previous")}: {x.Before} · {(vi?"Hiện tại (lần quét)":"Observed")}: {x.After}"));
+            string detail;
+            if(!snap.HardwareBaselineAvailable)detail=vi?"Chưa lưu mốc phần cứng. Mở Kiểm tra máy, quét và lưu mốc.":"No hardware baseline saved. Open Diagnostics, scan and save a baseline.";
+            else if(!fresh)
+            {
+                string when=snap.HardwareBaselineScanUtc?.ToLocalTime().ToString(vi?"dd/MM/yyyy HH:mm":"yyyy-MM-dd HH:mm")??(vi?"Chưa có":"Unavailable");
+                detail=vi?$"Chưa xác minh cấu hình hiện tại. Lần quét gần nhất: {when}. Hãy quét lại trước khi kết luận.":$"Current inventory unverified. Last scan: {when}. Scan again before drawing conclusions.";
+                if(details.Length>0)detail+=(vi?"\nThay đổi đã ghi nhận trước đây:\n":"\nPreviously recorded differences:\n")+details;
+            }
+            else if(snap.HardwareChanges.Count==0)
+                detail=vi?$"Chưa phát hiện thay đổi được xác minh trong lần quét ({snap.HardwareVerifiedKinds.Length}/5 nhóm). Không kết luận các nhóm thiếu dữ liệu.":$"No confirmed differences in the last scan ({snap.HardwareVerifiedKinds.Length}/5 categories). Unverified categories remain unknown.";
+            else detail=details+(vi?"\nĐối chiếu lại thiết bị; chưa kết luận nguyên nhân thay đổi.":"\nReview the devices; the reason for change is not established.");
             return new JarvisResponse(detail,"","",JarvisSeverity.Info,new(){new(vi?"Kiểm tra máy":"Diagnostics",JarvisActionType.OpenTab,6)});
         }
 
@@ -707,7 +716,7 @@ public sealed class JarvisAssistantService
         {
             string vendor=OperationalFanReading.Vendor(snap.Motherboard.SystemManufacturer,snap.Motherboard.Manufacturer,snap.Motherboard.SystemModel);
             string support=vendor switch {"HP"=>"HP PC Hardware Diagnostics","Dell"=>"Dell SupportAssist / diagnostics","ThinkPad" or "Lenovo"=>"Lenovo Diagnostics","ASUS"=>"MyASUS / Fan Xpert","Acer"=>"Acer Care Center / NitroSense",_=>""};
-            if(support.Length>0) sb.AppendLine(vi?$"• Có thể đối chiếu quạt với {support} nếu model hỗ trợ; không bảo đảm có RPM.":$"• Compare with {support} if supported by the model; RPM output is not guaranteed.");
+            if(support.Length>0) sb.AppendLine(vi?$"• Có thể đối chiếu quạt với {support} nếu mẫu máy hỗ trợ; không bảo đảm có RPM.":$"• Compare with {support} if supported by the model; RPM output is not guaranteed.");
         }
         if (!snap.Cpu.PackageTempC.HasValue && snap.Cpu.AcpiThermalZoneTempC.HasValue)
             sb.AppendLine(vi ? $"• Vùng ACPI (không phải CPU): {FormattingHelper.FormatTemp(snap.Cpu.AcpiThermalZoneTempC, f)}" :
@@ -723,8 +732,8 @@ public sealed class JarvisAssistantService
         if (sev >= JarvisSeverity.Warning)
         {
             sb.AppendLine(vi
-                ? "\n🛠 Khuyến nghị hạ nhiệt từ Pulse:\n1. Đóng ứng dụng chạy nền đang ngốn CPU cao.\n2. Đặt laptop trên mặt phẳng thoáng / dùng đế tản nhiệt, không che khe gió.\n3. Vệ sinh bụi quạt và thay keo tản nhiệt nếu máy đã dùng trên 12–18 tháng."
-                : "\n🛠 Pulse Cooling Guidance:\n1. Close background processes driving sustained CPU load.\n2. Ensure unobstructed intake vents or use a cooling pad.\n3. Clean fan dust and refresh thermal paste if older than 12–18 months.");
+                ? "\n🛠 Khuyến nghị hạ nhiệt từ Pulse:\n1. Đóng ứng dụng chạy nền đang ngốn CPU cao.\n2. Đặt laptop trên mặt phẳng thoáng / dùng đế tản nhiệt, không che khe gió.\n3. Nếu nhiệt vẫn cao, kiểm tra hệ tản nhiệt theo hướng dẫn của hãng hoặc kỹ thuật viên; chưa đủ dữ liệu để kết luận phải thay keo."
+                : "\n🛠 Pulse Cooling Guidance:\n1. Close background processes driving sustained CPU load.\n2. Ensure unobstructed intake vents or use a cooling pad.\n3. If heat persists, inspect the cooling system using OEM guidance or a technician; measurements do not establish that thermal paste needs replacement.");
         }
         else
         {
@@ -755,7 +764,7 @@ public sealed class JarvisAssistantService
         if (!snap.SensorAccessElevated)
             actions.Add(new(vi ? "🛡 Mở quyền cảm biến" : "🛡 Enable sensor access", JarvisActionType.ElevateAdmin));
         if (snap.Cpu.PawnIoInstalled == false)
-            actions.Add(new(vi ? "Driver PawnIO (CPU)" : "PawnIO driver (CPU)", JarvisActionType.OpenTab, 1));
+            actions.Add(new(vi ? "Trình điều khiển PawnIO (CPU)" : "PawnIO driver (CPU)", JarvisActionType.OpenTab, 1));
 
         return new JarvisResponse(sb.ToString().TrimEnd(), spokenVi, spokenEn, sev, actions);
     }

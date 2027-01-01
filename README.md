@@ -181,3 +181,6 @@ Localized Cloud AI errors, voice status, LAN wording, persistent power window, d
 
 ### TEST 1.4.41 – Verified app inventory and update reads
 Read-only WinGet queries require successful completion and recognized output. Empty/failed/cancelled/partial/unrecognized scans remain unverified. Explicit successful no-applicable-upgrade is not a claim that all installed apps are current. New queries invalidate prior selectable rows; late completions cannot change newer action mode. CLI log details retained separately from localized status. See [Microsoft WinGet return codes](https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md). No network or package changes in automated fixture tests.
+
+### TEST 1.4.42 – Hardware comparison freshness
+A failed or older-than-30-minute scan is explicitly historical/unverified in Pulse and diagnostics; future timestamps are rejected. Failed confirmation interrupts the two-scan sequence and blocks saving a prior sample. Old/new hardware labels are bilingual; cooling guidance no longer prescribes replacing thermal paste based solely on elapsed months. Native simulated stale evidence does not modify hardware.

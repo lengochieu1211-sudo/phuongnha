@@ -405,7 +405,7 @@ internal sealed class DiagnosticsPanel : Panel
         card.Controls.Add(_baselineDetail);card.Controls.Add(_baselineGrid);card.Controls.Add(_baselineStatus);card.Controls.Add(note);card.Controls.Add(buttons);
         RefreshBaselineCard();return card;
     }
-    private string KindLabel(string kind,bool vi)=>kind switch{"Board"=>vi?"Bo mạch":"Motherboard","Storage"=>vi?"Ổ cứng":"Storage",_=>kind};
+    private string KindLabel(string kind,bool vi)=>HardwareBaselineComparer.KindLabel(kind,vi);
     private void RefreshBaselineCard()
     {
         if(_baseline==null||_baselineGrid==null||_baselineGrid.IsDisposed||_baselineStatus==null)return;
@@ -417,12 +417,15 @@ internal sealed class DiagnosticsPanel : Panel
         if(scan!=null)
         {
             string missing=string.Join(", ",HardwareBaselineComparer.RequiredKinds.Where(k=>!scan.CompleteKinds.Contains(k)).Select(k=>KindLabel(k,vi)));
-            status+=(vi?$" · Quét {scan.ScannedUtc.ToLocalTime():HH:mm}; đã xác minh {scan.CompleteKinds.Count}/5 nhóm.":$" · Scan {scan.ScannedUtc.ToLocalTime():HH:mm}; {scan.CompleteKinds.Count}/5 categories verified.");
+            bool fresh=HardwareBaselineComparer.IsFreshScan(scan.ScannedUtc,_baseline.Error!=null,DateTime.UtcNow);
+            status+=(vi?$" · Quét {scan.ScannedUtc.ToLocalTime():HH:mm}; {(fresh?"đã xác minh":"đã đọc trước đó")} {scan.CompleteKinds.Count}/5 nhóm.":$" · Scan {scan.ScannedUtc.ToLocalTime():HH:mm}; {scan.CompleteKinds.Count}/5 categories {(fresh?"verified":"previously read")}.");
+            if(!fresh)status+=vi?"\nCấu hình hiện tại chưa xác minh; quét lại.":"\nCurrent inventory unverified; scan again.";
             if(missing.Length>0)status+=(vi?"\nChưa xác minh: ":"\nUnverified: ")+missing;
-            if(_baseline.ConfirmedChanges.Count>0)status+=vi?$"\nThay đổi đã đối chiếu: {_baseline.ConfirmedChanges.Count}":$"\nConfirmed inventory differences: {_baseline.ConfirmedChanges.Count}";
+            if(_baseline.ConfirmedChanges.Count>0)status+=vi?$"\n{(fresh?"Thay đổi đã đối chiếu":"Thay đổi trước đây")}: {_baseline.ConfirmedChanges.Count}":$"\n{(fresh?"Confirmed inventory differences":"Previously recorded differences")}: {_baseline.ConfirmedChanges.Count}";
         }
         if(_baseline.Error!=null)status+=vi?"\nKhông đọc/lưu được mốc hoặc lần quét.":"\nBaseline or scan unavailable.";
         _baselineStatus.Text=status;
+        _baselineStatus.Height=Math.Clamp(20*(status.Count(c=>c=='\n')+2)+8,62,128);
         _baselineScan!.Enabled=!_baseline.Busy;
         _baselineSave!.Enabled=_baseline.CanSave;
         _baselineAck!.Enabled=_baseline.ConfirmedChanges.Count>0;

@@ -608,6 +608,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
                     Math.Max(20f,_settings.DiskTempAlertC-8f),_settings.DiskTempAlertC,desired);
                 snap.HardwareBaselineAvailable=_baseline.Baseline!=null;
                 snap.HardwareBaselineScanUtc=_baseline.Current?.ScannedUtc;
+                snap.HardwareBaselineScanFailed=_baseline.Error!=null;
                 snap.HardwareVerifiedKinds=_baseline.Current?.CompleteKinds.ToArray()??Array.Empty<string>();
                 snap.HardwareChanges=_baseline.ConfirmedChanges.Select(x=>new HardwareChangeView(x.Kind,x.Change,x.Before?.Display??"",x.After?.Display??"")).ToList();
                 ApplySnapshotToUi(snap);

@@ -307,6 +307,7 @@ public class HardwareSnapshot
 {
     public bool HardwareBaselineAvailable {get;set;}
     public DateTime? HardwareBaselineScanUtc {get;set;}
+    public bool HardwareBaselineScanFailed {get;set;}
     public string[] HardwareVerifiedKinds {get;set;}=Array.Empty<string>();
     public List<HardwareChangeView> HardwareChanges {get;set;}=new();
     public MemoryPressureObservation? MemoryPressure { get; set; }

@@ -36,6 +36,14 @@ public sealed class HardwareBaselineDocument
 public sealed record HardwareChange(string Kind,string Change,HardwareIdentity? Before,HardwareIdentity? After);
 public static class HardwareBaselineComparer
 {
+    public static bool IsFreshScan(DateTime? scannedUtc,bool failed,DateTime nowUtc)
+        => !failed&&scannedUtc is DateTime measured&&measured<=nowUtc.AddMinutes(1)&&nowUtc-measured<=TimeSpan.FromMinutes(30);
+    public static string KindLabel(string kind,bool vi)=>kind switch
+    {
+        "Board"=>vi?"Bo mạch":"Motherboard",
+        "Storage"=>vi?"Ổ lưu trữ":"Storage",
+        _=>kind
+    };
     public static readonly string[] RequiredKinds={"CPU","Board","RAM","GPU","Storage"};
     public static List<HardwareChange> Compare(HardwareBaselineDocument baseline,HardwareInventoryScan scan)
     {
@@ -97,7 +105,7 @@ public sealed class HardwareBaselineMonitor
     public HardwareInventoryScan? Current {get;private set;}
     public List<HardwareChange> ConfirmedChanges {get;private set;}=new();
     public bool Busy=>_task!=null;
-    public bool CanSave=>!Busy&&Current is { } scan&&scan.CompleteKinds.Count>0&&DateTime.UtcNow-scan.ScannedUtc<=TimeSpan.FromMinutes(5)&&scan.ScannedUtc<=DateTime.UtcNow.AddMinutes(1);
+    public bool CanSave=>!Busy&&Error==null&&Current is { } scan&&scan.CompleteKinds.Count>0&&DateTime.UtcNow-scan.ScannedUtc<=TimeSpan.FromMinutes(5)&&scan.ScannedUtc<=DateTime.UtcNow.AddMinutes(1);
     public string? Error {get;private set;}
     public event Action? StateChanged;
     public event Action<int>? ChangeDetected;
@@ -138,7 +146,7 @@ public sealed class HardwareBaselineMonitor
                     else{_candidate=sig;_candidateUtc=nowUtc;_nextScanUtc=nowUtc.AddSeconds(10);}
                 }
             }
-            else Error="scan";
+            else{Error="scan";_candidate="";}
             StateChanged?.Invoke();
         }
         if(_task==null&&(_requested||Baseline!=null)&&nowUtc>=_nextScanUtc)

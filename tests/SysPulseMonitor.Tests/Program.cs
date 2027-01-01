@@ -1454,7 +1454,7 @@ var fixturePath=Path.Combine(Path.GetTempPath(),"syspulse-baseline-"+Guid.NewGui
 try
 {
     HardwareInventoryScan response=InventoryScan(oldRam,secondRam);
-    var baselineMonitor=new HardwareBaselineMonitor(fixturePath,()=>response);
+    bool failProbe=false;var baselineMonitor=new HardwareBaselineMonitor(fixturePath,()=>failProbe?throw new InvalidDataException("fixture scan failure"):response);
     int notifications=0;baselineMonitor.ChangeDetected+=_=>notifications++;
     var scanClock=DateTime.UtcNow;
     void FinishBaseline(DateTime at)
@@ -1467,7 +1467,11 @@ try
     response=InventoryScan(newRam,secondRam);
     baselineMonitor.RequestScan();baselineMonitor.Tick(scanClock.AddSeconds(1));FinishBaseline(scanClock.AddSeconds(1));
     Assert(notifications==0&&baselineMonitor.ConfirmedChanges.Count==0,"One candidate scan does not alert");
-    baselineMonitor.Tick(scanClock.AddSeconds(13));FinishBaseline(scanClock.AddSeconds(13));
+    failProbe=true;baselineMonitor.Tick(scanClock.AddSeconds(13));FinishBaseline(scanClock.AddSeconds(13));
+    Assert(baselineMonitor.Error=="scan"&&!baselineMonitor.CanSave&&notifications==0,"Failed confirmation scan cannot save previous sample or confirm a change");
+    failProbe=false;baselineMonitor.RequestScan();baselineMonitor.Tick(scanClock.AddSeconds(14));FinishBaseline(scanClock.AddSeconds(14));
+    Assert(notifications==0,"New successful probe after failure starts confirmation again");
+    baselineMonitor.Tick(scanClock.AddSeconds(26));FinishBaseline(scanClock.AddSeconds(26));
     Assert(notifications==1&&baselineMonitor.ConfirmedChanges.Single().Change=="Changed","Two scans at least ten seconds apart produce one change alert");
     Assert(baselineMonitor.Acknowledge()&&baselineMonitor.Baseline!.Items.First().Model=="KIT-A","Acknowledgment preserves original baseline");
     Assert(baselineMonitor.SaveCurrentBaseline()&&baselineMonitor.Baseline!.Items.Any(x=>x.Model=="KIT-B")&&baselineMonitor.ConfirmedChanges.Count==0,
@@ -1528,6 +1532,13 @@ Assert(queryState.Fail(cancelGen,true)&&!queryState.Complete(cancelGen,new[]{new
     "Cancelled read rejects late results");
 Assert(FormattingHelper.HottestDriveLabel(overlayFixture,true)=="HDD"&&FormattingHelper.HottestDriveLabel(new HardwareSnapshot(),true)=="Ổ đĩa","Pulse/tray common hottest-drive label");
 Assert(FormattingHelper.OperationErrorLabel(new UnauthorizedAccessException("fixture path"),true)=="Không có quyền truy cập."&&FormattingHelper.OperationErrorLabel(new UnauthorizedAccessException("fixture path"),false)=="Access denied.","Localized error summaries omit raw exception path");
+var freshClock=DateTime.UtcNow;
+Assert(HardwareBaselineComparer.IsFreshScan(freshClock.AddMinutes(-5),false,freshClock)&&!HardwareBaselineComparer.IsFreshScan(freshClock.AddMinutes(-31),false,freshClock)&&!HardwareBaselineComparer.IsFreshScan(freshClock,true,freshClock)&&!HardwareBaselineComparer.IsFreshScan(freshClock.AddMinutes(2),false,freshClock),"Baseline freshness rejects old, future and failed samples");
+var staleHardware=new HardwareSnapshot{HardwareBaselineAvailable=true,HardwareBaselineScanUtc=freshClock.AddHours(-1),HardwareChanges=new(){new("Board","Changed","Fixture Old","Fixture New")}};
+var stalePulse=new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",staleHardware,jSettingsVi,Array.Empty<ReminderItem>());
+Assert(stalePulse.Text.Contains("Chưa xác minh cấu hình hiện tại")&&stalePulse.Text.Contains("trước đây")&&stalePulse.Text.Contains("Bo mạch")&&stalePulse.Text.Contains("Fixture New"),"Stale Pulse comparison labels historical change and localizes hardware type");
+staleHardware.HardwareBaselineScanUtc=freshClock;staleHardware.HardwareBaselineScanFailed=true;
+Assert(new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",staleHardware,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("Chưa xác minh cấu hình hiện tại"),"Failed current scan cannot be narrated as current");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
