@@ -437,7 +437,7 @@ public sealed class JarvisAssistantService
         if(ContainsAny(q,"thay doi phan cung","thay linh kien","mat linh kien","hardware change","hardware replacement"))
         {
             bool fresh=HardwareBaselineComparer.IsFreshScan(snap.HardwareBaselineScanUtc,snap.HardwareBaselineScanFailed,DateTime.UtcNow);
-            string details=string.Join("\n",snap.HardwareChanges.Select(x=>$"{HardwareBaselineComparer.KindLabel(x.Kind,vi)} · {(vi?"Mốc cũ":"Previous")}: {x.Before} · {(vi?"Hiện tại (lần quét)":"Observed")}: {x.After}"));
+            string details=string.Join("\n",snap.HardwareChanges.Select(x=>$"{HardwareBaselineComparer.KindLabel(x.Kind,vi)} · {(vi?"Mốc cũ":"Previous")}: {x.Before} · {(fresh?(vi?"Hiện tại":"Current"):(vi?"Lần quét trước":"Last scan"))}: {x.After}"));
             string detail;
             if(!snap.HardwareBaselineAvailable)detail=vi?"Chưa lưu mốc phần cứng. Mở Kiểm tra máy, quét và lưu mốc.":"No hardware baseline saved. Open Diagnostics, scan and save a baseline.";
             else if(!fresh)

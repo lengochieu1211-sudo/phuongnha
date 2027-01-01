@@ -184,3 +184,6 @@ Read-only WinGet queries require successful completion and recognized output. Em
 
 ### TEST 1.4.42 – Hardware comparison freshness
 A failed or older-than-30-minute scan is explicitly historical/unverified in Pulse and diagnostics; future timestamps are rejected. Failed confirmation interrupts the two-scan sequence and blocks saving a prior sample. Old/new hardware labels are bilingual; cooling guidance no longer prescribes replacing thermal paste based solely on elapsed months. Native simulated stale evidence does not modify hardware.
+
+### TEST 1.4.43 – Finish bilingual display
+Shortened the Vietnamese Driver/activation navigation label to fit the existing layout, retaining the full accessible label. Historical hardware comparison column and detail use Last scan; Current is reserved for fresh evidence. Native width and label assertions follow the actual text.

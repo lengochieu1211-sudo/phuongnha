@@ -3,7 +3,7 @@
 !include "WordFunc.nsh"
 
 !define APP_NAME "SysPulse Monitor TEST"
-!define APP_VERSION "1.4.42"
+!define APP_VERSION "1.4.43"
 !define APP_PUBLISHER "SysPulse"
 !define APP_EXE "SysPulseMonitor.TEST.exe"
 !define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"

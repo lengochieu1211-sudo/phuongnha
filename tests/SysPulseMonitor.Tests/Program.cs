@@ -1536,7 +1536,7 @@ var freshClock=DateTime.UtcNow;
 Assert(HardwareBaselineComparer.IsFreshScan(freshClock.AddMinutes(-5),false,freshClock)&&!HardwareBaselineComparer.IsFreshScan(freshClock.AddMinutes(-31),false,freshClock)&&!HardwareBaselineComparer.IsFreshScan(freshClock,true,freshClock)&&!HardwareBaselineComparer.IsFreshScan(freshClock.AddMinutes(2),false,freshClock),"Baseline freshness rejects old, future and failed samples");
 var staleHardware=new HardwareSnapshot{HardwareBaselineAvailable=true,HardwareBaselineScanUtc=freshClock.AddHours(-1),HardwareChanges=new(){new("Board","Changed","Fixture Old","Fixture New")}};
 var stalePulse=new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",staleHardware,jSettingsVi,Array.Empty<ReminderItem>());
-Assert(stalePulse.Text.Contains("Chưa xác minh cấu hình hiện tại")&&stalePulse.Text.Contains("trước đây")&&stalePulse.Text.Contains("Bo mạch")&&stalePulse.Text.Contains("Fixture New"),"Stale Pulse comparison labels historical change and localizes hardware type");
+Assert(stalePulse.Text.Contains("Chưa xác minh cấu hình hiện tại")&&stalePulse.Text.Contains("trước đây")&&stalePulse.Text.Contains("Bo mạch")&&stalePulse.Text.Contains("Lần quét trước")&&stalePulse.Text.Contains("Fixture New"),"Stale Pulse comparison labels historical change and localizes hardware type");
 staleHardware.HardwareBaselineScanUtc=freshClock;staleHardware.HardwareBaselineScanFailed=true;
 Assert(new JarvisAssistantService().ProcessQuery("kiểm tra thay đổi phần cứng",staleHardware,jSettingsVi,Array.Empty<ReminderItem>()).Text.Contains("Chưa xác minh cấu hình hiện tại"),"Failed current scan cannot be narrated as current");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");

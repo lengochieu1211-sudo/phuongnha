@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.42 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.43 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -394,6 +394,7 @@ internal static class Program
                 var diag=(DiagnosticsPanel)pages[6];var inventoryCard=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="HardwareBaselineCard");
                 diag.ScrollControlIntoView(inventoryCard);Application.DoEvents();
                 var grid=Descendants(inventoryCard).OfType<DataGridView>().Single(x=>x.Name=="BaselineChanges");
+                if(grid.Columns[3].HeaderText!=(lang=="vi"?"Hiện tại":"Current"))throw new Exception("Fresh hardware label incorrect");
                 if(!grid.Rows.Cast<DataGridViewRow>().Any(x=>x.Cells[2].Value?.ToString()?.Contains("Fixture original")==true&&x.Cells[3].Value?.ToString()?.Contains("Fixture replacement")==true))
                     throw new Exception("Confirmed hardware change absent from native UI");
                 var changeRow=grid.Rows.Cast<DataGridViewRow>().First();grid.CurrentCell=changeRow.Cells[0];Application.DoEvents();
@@ -424,6 +425,11 @@ internal static class Program
                 diag.ScrollControlIntoView(card);Application.DoEvents();
                 var status=Descendants(card).OfType<Label>().Single(x=>x.Name=="BaselineStatus");
                 var save=Descendants(card).OfType<Button>().Single(x=>x.Name=="BaselineSave");
+                var staleGrid=Descendants(card).OfType<DataGridView>().Single(x=>x.Name=="BaselineChanges");
+                staleGrid.CurrentCell=staleGrid.Rows[0].Cells[0];Application.DoEvents();
+                var staleDetail=Descendants(card).OfType<TextBox>().Single(x=>x.Name=="BaselineChangeDetail");
+                string oldLabel=lang=="vi"?"Lần quét trước":"Last scan";
+                if(staleGrid.Columns[3].HeaderText!=oldLabel||!staleDetail.Text.Contains(oldLabel))throw new Exception("Historical comparison mislabeled current");
                 if(save.Enabled||!status.Text.Contains(lang=="vi"?"Cấu hình hiện tại chưa xác minh":"Current inventory unverified")||!status.Text.Contains(lang=="vi"?"Thay đổi trước đây":"Previously recorded differences"))
                     throw new Exception("Stale hardware inventory presented as current or saveable");
                 using var shot=new Bitmap(card.Width,card.Height);card.DrawToBitmap(shot,new Rectangle(Point.Empty,card.Size));shot.Save(Path.Combine("ui-evidence",$"hardware-baseline-stale-{skin}-{lang}.png"));
@@ -469,6 +475,8 @@ internal static class Program
             {
                 settings.Language=lang;form.RefreshLanguage();switchTab.Invoke(form,new object[]{7});
                 typeof(SoftwareInstallerPanel).GetMethod("SwitchSubMode",flags)!.Invoke(software,new object[]{2});
+                var inventoryNav=(Button)typeof(SoftwareInstallerPanel).GetField("_btnModeInventory",flags)!.GetValue(software)!;
+                if(TextRenderer.MeasureText(inventoryNav.Text,inventoryNav.Font).Width>inventoryNav.ClientSize.Width-12)throw new Exception("Driver/activation navigation text clipped");
                 long gen=read.Begin(SoftwareCatalogService.ReadKind.Upgrades);read.Complete(gen,Array.Empty<WingetSearchItem>());
                 typeof(SoftwareInstallerPanel).GetMethod("RenderManageRead",flags)!.Invoke(software,null);Application.DoEvents();
                 var grid=(DataGridView)typeof(SoftwareInstallerPanel).GetField("_dgvManage",flags)!.GetValue(software)!;

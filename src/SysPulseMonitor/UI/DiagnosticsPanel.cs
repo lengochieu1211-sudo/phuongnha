@@ -411,13 +411,14 @@ internal sealed class DiagnosticsPanel : Panel
         if(_baseline==null||_baselineGrid==null||_baselineGrid.IsDisposed||_baselineStatus==null)return;
         bool vi=_settings.IsVietnamese;
         var baseline=_baseline.Baseline;var scan=_baseline.Current;
+        bool fresh=HardwareBaselineComparer.IsFreshScan(scan?.ScannedUtc,_baseline.Error!=null,DateTime.UtcNow);
+        _baselineGrid.Columns[3].HeaderText=fresh?(vi?"Hiện tại":"Current"):(vi?"Lần quét trước":"Last scan");
         string status=baseline==null?(vi?"Chưa lưu mốc phần cứng.":"No hardware baseline saved."):
             (vi?$"Mốc: {baseline.SavedUtc.ToLocalTime():dd/MM/yyyy HH:mm}":$"Baseline: {baseline.SavedUtc.ToLocalTime():yyyy-MM-dd HH:mm}");
         if(_baseline.Busy)status+=vi?" · Đang quét…":" · Scanning…";
         if(scan!=null)
         {
             string missing=string.Join(", ",HardwareBaselineComparer.RequiredKinds.Where(k=>!scan.CompleteKinds.Contains(k)).Select(k=>KindLabel(k,vi)));
-            bool fresh=HardwareBaselineComparer.IsFreshScan(scan.ScannedUtc,_baseline.Error!=null,DateTime.UtcNow);
             status+=(vi?$" · Quét {scan.ScannedUtc.ToLocalTime():HH:mm}; {(fresh?"đã xác minh":"đã đọc trước đó")} {scan.CompleteKinds.Count}/5 nhóm.":$" · Scan {scan.ScannedUtc.ToLocalTime():HH:mm}; {scan.CompleteKinds.Count}/5 categories {(fresh?"verified":"previously read")}.");
             if(!fresh)status+=vi?"\nCấu hình hiện tại chưa xác minh; quét lại.":"\nCurrent inventory unverified; scan again.";
             if(missing.Length>0)status+=(vi?"\nChưa xác minh: ":"\nUnverified: ")+missing;
@@ -445,7 +446,7 @@ internal sealed class DiagnosticsPanel : Panel
         bool vi=_settings.IsVietnamese;var row=_baselineGrid.CurrentRow;
         _baselineDetail.Visible=row!=null;
         if(row==null)return;
-        string text=$"{row.Cells[0].Value} · {row.Cells[1].Value}\r\n{(vi?"Mốc cũ":"Previous")}: {row.Cells[2].Value}\r\n{(vi?"Hiện tại":"Current")}: {row.Cells[3].Value}";
+        string text=$"{row.Cells[0].Value} · {row.Cells[1].Value}\r\n{(vi?"Mốc cũ":"Previous")}: {row.Cells[2].Value}\r\n{_baselineGrid.Columns[3].HeaderText}: {row.Cells[3].Value}";
         if(_baselineDetail.Text!=text){_baselineDetail.Text=text;_baselineDetail.SelectionStart=0;_baselineDetail.ScrollToCaret();}
     }
 
