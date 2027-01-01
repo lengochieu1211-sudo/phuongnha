@@ -746,6 +746,7 @@ internal static class Program
                     if(!input.Multiline || !input.ShortcutsEnabled) throw new Exception("Native multiline input disabled");
                     input.Focus();input.Clear();input.SelectedText=vietnamese;
                     if(input.Text!=vietnamese) throw new Exception("Vietnamese Unicode input not preserved");
+                    snap.Timestamp=DateTime.Now; // synthetic live sample; earlier tests separately verify stale telemetry.
                     send.PerformClick();Application.DoEvents();
                     if(input.Text.Length!=0 || !Descendants(chat).OfType<Label>().Any(l=>l.Text==vietnamese))
                         throw new Exception("Vietnamese Send did not retain exact accented text");
@@ -753,7 +754,7 @@ internal static class Program
                     if(sent?.ContextMenuStrip?.Items.Count!=1) throw new Exception("Chat copy action missing");
                     var reply=Descendants(chat.Controls[chat.Controls.Count-1]).OfType<Label>().Select(l=>l.Text).ToArray();
                     if(!reply.Any(x=>x.Contains("58") || x.Contains("nhiệt",StringComparison.OrdinalIgnoreCase)) || reply.Any(x=>x.Contains("Đã chuyển ngôn ngữ")))
-                        throw new Exception("Vietnamese query incorrectly routed to a language command");
+                        throw new Exception("Vietnamese query reply did not reflect live telemetry: "+string.Join(" | ",reply));
                     Console.WriteLine($"Vietnamese Unicode multiline native input + Send + copy menu {mode} width {width}: PASS");
                     if (chat.Controls.Count < 2) throw new Exception("Pulse no actual chat responses");
                     foreach(Control card in chat.Controls)
