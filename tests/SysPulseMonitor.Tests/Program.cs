@@ -1380,8 +1380,8 @@ for(int i=66;i<=100;i++)lowWarmResult=lowWarmTrack.Observe(ht.AddSeconds(i),ht.A
 Assert(lowWarmResult.Level==0&&lowWarmResult.RecoverySeconds>=30&&ThermalAdviser.Status(lowWarmResult,false).Contains("Recovered"),"Thirty seconds measured cooling confirms recovery");
 Assert(ThermalAdviser.Status(lowWarmResult,true,false).Contains("Chưa có")&&ThermalAdviser.WindowMetrics(lowWarmResult,1440,true,false).Contains("/ 1440 phút"),
        "Stale status never implies current recovery; partial session displayed against requested 24h");
-var bounded=new ThermalTrendTracker();ThermalObservation bd=new();
-for(int i=0;i<=1500;i++){var at=ht.AddMinutes(i);bd=bounded.Observe(at,at,"CPU",55,15,75,88,15000);}
+var boundedThermalHistory=new ThermalTrendTracker();ThermalObservation bd=new();
+for(int i=0;i<=1500;i++){var at=ht.AddMinutes(i);bd=boundedThermalHistory.Observe(at,at,"CPU",55,15,75,88,15000);}
 Assert(bd.Windows[2].Samples<=1440&&bd.Windows[1].Samples<=60&&bd.Windows[0].Samples<=15&&bd.Windows[2].CoveredSeconds<=86400,
        "Per-minute history bounded to 24h, 1h and 15min regardless of session length");
 var diskHistory=new ThermalTrendTracker();var diskPeak=diskHistory.Observe(ht,ht,"disk",62,80,52,60,1000);
