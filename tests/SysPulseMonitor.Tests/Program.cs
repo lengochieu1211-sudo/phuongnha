@@ -1424,6 +1424,16 @@ Assert(readOnlyMaintenance.DirectAction==JarvisActionType.None&&readOnlyMaintena
        "Maintenance intent never directly starts power or other actions");
 Assert(MaintenanceAdvisor.Assess(maintenanceFixture,false,false,DateTime.UtcNow.AddMinutes(2)).Single().Level==MaintenanceLevel.Unverified,
        "Stale snapshot never produces an overall healthy or fault assessment");
+var historyPointTracker=new ThermalTrendTracker();
+ThermalObservation graphFixture=new();
+var graphStart=new DateTime(2027,1,1,1,0,0,DateTimeKind.Utc);
+for(int i=0;i<=125;i++){var time=graphStart.AddSeconds(i);graphFixture=historyPointTracker.Observe(time,time,"CPU",55+i%5,20,75,88,1000);}
+Assert(graphFixture.MinutePoints.Length>=2&&graphFixture.MinutePoints.All(x=>x.Samples>0&&x.MinC<=x.MeanC&&x.MeanC<=x.MaxC)&&graphFixture.WarningThresholdC==75,
+       "Graph uses actual minute buckets with extrema and configured thresholds");
+Assert(ThermalAdviser.CanConnect(graphFixture.MinutePoints[0],graphFixture.MinutePoints[1]) &&
+       !ThermalAdviser.CanConnect(graphFixture.MinutePoints[0],new ThermalMinutePoint{AtUtc=graphFixture.MinutePoints[0].AtUtc.AddMinutes(2),Samples=60,CoveredSeconds=60}) &&
+       !ThermalAdviser.CanConnect(graphFixture.MinutePoints[0],new ThermalMinutePoint{AtUtc=graphFixture.MinutePoints[0].AtUtc.AddMinutes(1),Samples=5,CoveredSeconds=4,Gaps=1}),
+       "Graph joins only adjacent sufficiently covered minutes and breaks gaps");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

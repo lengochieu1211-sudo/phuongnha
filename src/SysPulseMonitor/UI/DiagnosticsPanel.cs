@@ -19,7 +19,11 @@ internal sealed class DiagnosticsPanel : Panel
     private Label _lblHealthGrade = null!;
     private Label _lblHealthSummary = null!;
     private DataGridView _dgvHealth = null!;
-    private ComboBox _thermalWindow = null!;
+    private ComboBox _thermalWindow = null!, _thermalComponent=null!;
+    private ThermalHistoryGraph _thermalGraph=null!;
+    private Label _thermalMetrics=null!;
+    private int _thermalComponentIndex;
+    private DateTime _lastThermalUi=DateTime.MinValue;
     private Label _thermalCpu = null!, _thermalGpu = null!, _thermalDrive = null!, _thermalGuidance = null!;
     private int _thermalWindowIndex;
     private DataGridView? _maintenanceGrid;
@@ -77,6 +81,7 @@ internal sealed class DiagnosticsPanel : Panel
             if (Visible)
             {
                 AdjustCardWidths();
+                _lastThermalUi=DateTime.MinValue;
                 UpdateThermalHistory(_getSnapshot());
                 Invalidate();
             }
@@ -149,7 +154,7 @@ internal sealed class DiagnosticsPanel : Panel
         // Populate initial Health summary from current snapshot without blocking UI
         RenderHealthReport(DiagnosticsService.EvaluateSystemHealth(_getSnapshot(), _lastErrors, vi, _settings.UseFahrenheit,errorsVerified:_errorsVerified));
         SetPerformanceButtons();
-        _lastThermalText="";_maintenanceKey="";_lastMaintenanceRefresh=DateTime.MinValue;
+        _lastThermalText="";_maintenanceKey="";_lastMaintenanceRefresh=DateTime.MinValue;_lastThermalUi=DateTime.MinValue;
         UpdateThermalHistory(_getSnapshot());
 
         ResumeLayout(true);
@@ -228,40 +233,53 @@ internal sealed class DiagnosticsPanel : Panel
     {
         var card=CreateCard(vi?"Xu hướng nhiệt và bảo trì":"Thermal trends and maintenance");
         card.Name="thermalHistoryCard";
-        var select=new FlowLayoutPanel{Dock=DockStyle.Top,Height=38,WrapContents=false,BackColor=Color.Transparent};
-        select.Controls.Add(MakeCaption(vi?"Khoảng quan sát:":"Observation window:"));
-        _thermalWindow=MakeCombo(vi?new[]{"15 phút","1 giờ","24 giờ"}:new[]{"15 min","1 hour","24 hours"},Math.Clamp(_thermalWindowIndex,0,2),120);
+        var select=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false,BackColor=Color.Transparent};
+        select.Controls.Add(MakeCaption(vi?"Khoảng:":"Window:"));
+        _thermalWindow=MakeCombo(vi?new[]{"15 phút","1 giờ","24 giờ"}:new[]{"15 min","1 hour","24 hours"},Math.Clamp(_thermalWindowIndex,0,2),106);
         _thermalWindow.Name="ThermalHistoryWindow";
-        _thermalWindow.SelectedIndexChanged+=(_,_)=>{_thermalWindowIndex=_thermalWindow.SelectedIndex;_lastThermalText="";UpdateThermalHistory(_getSnapshot());};
         select.Controls.Add(_thermalWindow);
-        var note=new Label{Text=vi?"Lịch sử của phiên hiện tại, tính theo phút. Không nội suy khi thiếu mẫu hoặc máy ngủ. Không dự đoán tuổi thọ.":"Current session history, grouped by minute. No interpolation over missing samples or sleep. No lifespan prediction.",
-            Dock=DockStyle.Top,Height=42,ForeColor=ThemePalette.TextSecondary,Tag="secondary"};
-        Label Row(string name)=>new(){Name=name,Dock=DockStyle.Top,Height=95,Padding=new Padding(0,4,0,4),BackColor=Color.Transparent,ForeColor=ThemePalette.TextPrimary,Tag="primary"};
-        _thermalCpu=Row("ThermalHistoryCPU");_thermalGpu=Row("ThermalHistoryGPU");_thermalDrive=Row("ThermalHistoryDrive");
-        _thermalGuidance=Row("ThermalMaintenanceAdvice");_thermalGuidance.Height=78;_thermalGuidance.Tag="secondary";_thermalGuidance.ForeColor=ThemePalette.TextSecondary;
-        card.Controls.Add(_thermalGuidance);card.Controls.Add(_thermalDrive);card.Controls.Add(_thermalGpu);card.Controls.Add(_thermalCpu);
+        select.Controls.Add(MakeCaption(vi?"Thành phần:":"Component:"));
+        _thermalComponent=MakeCombo(vi?new[]{"CPU","GPU","Ổ nóng nhất"}:new[]{"CPU","GPU","Hottest drive"},Math.Clamp(_thermalComponentIndex,0,2),118);
+        _thermalComponent.Name="ThermalHistoryComponent";
+        select.Controls.Add(_thermalComponent);
+        _thermalWindow.SelectedIndexChanged+=(_,_)=>{_thermalWindowIndex=_thermalWindow.SelectedIndex;_lastThermalUi=DateTime.MinValue;UpdateThermalHistory(_getSnapshot());};
+        _thermalComponent.SelectedIndexChanged+=(_,_)=>{_thermalComponentIndex=_thermalComponent.SelectedIndex;_lastThermalUi=DateTime.MinValue;UpdateThermalHistory(_getSnapshot());};
+        var note=new Label{Text=vi?"Số đo theo phút trong phiên; đường ngắt tại khoảng thiếu mẫu. Vạch vàng/đỏ: ngưỡng cài đặt.":"Minute samples from this session; gaps break lines. Yellow/red: configured thresholds.",
+            Dock=DockStyle.Top,Height=30,ForeColor=ThemePalette.TextSecondary,Tag="secondary"};
+        Label Row(string name,int height)=>new(){Name=name,Dock=DockStyle.Top,Height=height,Padding=new Padding(0,2,0,2),BackColor=Color.Transparent,ForeColor=ThemePalette.TextPrimary,Tag="primary"};
+        _thermalCpu=Row("ThermalHistoryCPU",23);_thermalGpu=Row("ThermalHistoryGPU",23);_thermalDrive=Row("ThermalHistoryDrive",23);
+        _thermalGraph=new ThermalHistoryGraph{Name="ThermalHistoryGraph",Dock=DockStyle.Top,Height=145};
+        _thermalMetrics=Row("ThermalHistoryMetrics",73);
+        _thermalGuidance=Row("ThermalMaintenanceAdvice",62);_thermalGuidance.Tag="secondary";_thermalGuidance.ForeColor=ThemePalette.TextSecondary;
+        card.Controls.Add(_thermalGuidance);card.Controls.Add(_thermalMetrics);card.Controls.Add(_thermalGraph);
+        card.Controls.Add(_thermalDrive);card.Controls.Add(_thermalGpu);card.Controls.Add(_thermalCpu);
         card.Controls.Add(note);card.Controls.Add(select);
         return card;
     }
 
     internal void UpdateThermalHistory(HardwareSnapshot snap)
     {
+        if(!Visible)return;
         UpdateMaintenance(snap);
         if(_thermalWindow is null||_thermalWindow.IsDisposed||_thermalCpu is null)return;
+        var now=DateTime.UtcNow;
+        if(now-_lastThermalUi<TimeSpan.FromSeconds(3))return;
+        _lastThermalUi=now;
         bool vi=_settings.IsVietnamese;
         bool f=_settings.UseFahrenheit;
-        bool fresh=SensorBridgeProtocol.IsFreshSample(snap.Timestamp,DateTime.UtcNow);
+        bool fresh=SensorBridgeProtocol.IsFreshSample(snap.Timestamp,now);
         int minutes=new[]{15,60,1440}[Math.Clamp(_thermalWindowIndex,0,2)];
-        string Row(string name,ThermalObservation? trend)
-            => $"{name} · {ThermalAdviser.Status(trend,vi,fresh)}\n{ThermalAdviser.WindowMetrics(trend,minutes,vi,f)}";
+        string Row(string name,ThermalObservation? trend)=>$"{name} · {ThermalAdviser.Status(trend,vi,fresh)}";
         string cpu=Row("CPU",snap.CpuThermal),gpu=Row("GPU",snap.GpuThermal),drive=Row(vi?"Ổ nóng nhất":"Hottest drive",snap.DriveThermal);
-        if(!string.IsNullOrWhiteSpace(snap.DriveThermalName))
-            drive=(vi?"Ổ đĩa: ":"Drive: ")+snap.DriveThermalName+"\n"+drive;
-        var worst=new[]{(Part:"CPU",Trend:snap.CpuThermal),(Part:"GPU",Trend:snap.GpuThermal),(Part:"drive",Trend:snap.DriveThermal)}.Where(x=>x.Trend?.Valid==true).OrderByDescending(x=>x.Trend!.Level).FirstOrDefault();
-        string advice=(vi?"Khuyến nghị: ":"Recommendation: ")+ThermalAdviser.Recommendation(worst.Trend,vi,worst.Part??"",fresh);
-        string key=cpu+"\n"+gpu+"\n"+drive+"\n"+advice;
-        if(key==_lastThermalText)return;
-        _lastThermalText=key;_thermalCpu.Text=cpu;_thermalGpu.Text=gpu;_thermalDrive.Text=drive;_thermalGuidance.Text=advice;
+        var selected=new[]{snap.CpuThermal,snap.GpuThermal,snap.DriveThermal}[Math.Clamp(_thermalComponentIndex,0,2)];
+        string component=new[]{"CPU","GPU","drive"}[Math.Clamp(_thermalComponentIndex,0,2)];
+        string metrics=ThermalAdviser.WindowMetrics(selected,minutes,vi,f);
+        if(selected?.WarningThresholdC>0)metrics+="\n"+(vi?"Ngưỡng vàng / đỏ: ":"Yellow / red thresholds: ")+FormattingHelper.FormatTemp(selected.WarningThresholdC,f)+" / "+FormattingHelper.FormatTemp(selected.CriticalThresholdC,f);
+        if(component=="drive"&&!string.IsNullOrWhiteSpace(snap.DriveThermalName))metrics=snap.DriveThermalName+" · "+metrics;
+        string advice=(vi?"Khuyến nghị: ":"Recommendation: ")+ThermalAdviser.Recommendation(selected,vi,component,fresh);
+        string key=cpu+"\n"+gpu+"\n"+drive+"\n"+metrics+"\n"+advice;
+        if(key!=_lastThermalText){_lastThermalText=key;_thermalCpu.Text=cpu;_thermalGpu.Text=gpu;_thermalDrive.Text=drive;_thermalMetrics.Text=metrics;_thermalGuidance.Text=advice;}
+        _thermalGraph.SetData(selected,minutes,vi,f,now);
     }
 
     private Panel BuildMaintenanceCard(bool vi)

@@ -4,6 +4,10 @@ namespace SysPulseMonitor.Services;
 /// <summary>Describe measured evidence and next steps without estimating service life or asserting a hardware failure.</summary>
 public static class ThermalAdviser
 {
+    public static bool CanConnect(ThermalMinutePoint older,ThermalMinutePoint newer)=>
+        older.Samples>0&&newer.Samples>0&&newer.AtUtc-older.AtUtc==TimeSpan.FromMinutes(1)&&
+        older.Gaps==0&&newer.Gaps==0&&older.CoveredSeconds>=30&&newer.CoveredSeconds>=30;
+
     public static string Status(ThermalObservation? trend,bool vi,bool fresh=true)
     {
         if(!fresh||trend?.Valid!=true)return vi?"Chưa có số đo hiện tại":"Current reading unavailable";

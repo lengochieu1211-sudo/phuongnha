@@ -255,8 +255,21 @@ public sealed class ThermalWindowSummary
     public float? AverageC { get; set; } // Mean of valid measured samples, no interpolation over gaps
     public float? MaxC { get; set; }
 }
+public sealed class ThermalMinutePoint
+{
+    public DateTime AtUtc {get;set;}
+    public int Samples {get;set;}
+    public double CoveredSeconds {get;set;}
+    public int Gaps {get;set;}
+    public float MinC {get;set;}
+    public float MeanC {get;set;}
+    public float MaxC {get;set;}
+}
 public sealed class ThermalObservation
 {
+    public ThermalMinutePoint[] MinutePoints {get;set;} = Array.Empty<ThermalMinutePoint>();
+    public float WarningThresholdC {get;set;}
+    public float CriticalThresholdC {get;set;}
     public bool Valid { get; set; }
     public int Level { get; set; } // 0 normal, 1 monitor, 2 warning, 3 critical
     public double HotSeconds { get; set; }

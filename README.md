@@ -123,6 +123,12 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
 - Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.
 
+### 1.4.36 TEST — biểu đồ xu hướng nhiệt gọn nhẹ
+
+- Chọn CPU/GPU/ổ nóng nhất, 15 phút / 1 giờ / 24 giờ; điểm theo trung bình phút thực đo, thanh thấp/cao, ngưỡng vàng/đỏ theo cấu hình. Khoảng không đo, mẫu thưa hoặc gián đoạn không nối đường.
+- Tóm tắt một lượt qua bộ đệm; giữ mảng điểm 10 giây, chỉ cập nhật thẻ đang mở mỗi 3 giây. Không giả số liệu hoặc kết luận cải thiện tốc độ khi chưa đo.
+- UI gọn: trạng thái ba thành phần, biểu đồ và chi tiết thành phần đang chọn; đo lại WinForms cả hai ngôn ngữ và bốn giao diện. TEST, không PROD.
+
 ### 1.4.35 TEST — đánh giá bảo trì RAM, bo mạch, ổ cứng, pin và quạt
 
 - Dữ liệu SMART trạng thái từ truy vấn nền đọc lại theo chu kỳ; bỏ giá trị cache quá 90 giây và xác minh định danh duy nhất. Không báo Healthy khi WMI trả null.

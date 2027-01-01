@@ -21,6 +21,8 @@ public sealed class ThermalTrendTracker
     private string _source="";
     private float _previousWarn,_previousCritical;
     private ThermalObservation _lastResult=new();
+    private ThermalMinutePoint[] _minutePoints=Array.Empty<ThermalMinutePoint>();
+    private DateTime _lastPointRefresh=DateTime.MinValue;
 
     private void ResetContinuous()
     {
@@ -32,7 +34,7 @@ public sealed class ThermalTrendTracker
     {
         _history.Clear();_episodes.Clear();ResetContinuous();_lastValid=_lastNotice=null;
         _notifiedSeverity=0;_inGap=false;_source=source;_previousWarn=warning;_previousCritical=critical;
-        _lastResult=new();
+        _lastResult=new();_minutePoints=Array.Empty<ThermalMinutePoint>();_lastPointRefresh=DateTime.MinValue;
     }
     private static DateTime Minute(DateTime t)=>new(t.Ticks-t.Ticks%TimeSpan.TicksPerMinute,DateTimeKind.Utc);
     private Bucket GetBucket(DateTime utc)
@@ -74,30 +76,44 @@ public sealed class ThermalTrendTracker
         }
         if(hot&&low)_episodeLowSeconds+=(to-from).TotalSeconds;
     }
+    private sealed class WindowAccumulator(int minutes,DateTime lower)
+    {
+        internal readonly DateTime Lower=lower;
+        private int _samples,_gaps;
+        private double _covered,_warm,_critical,_load,_low,_high,_sum;
+        private float _min=float.PositiveInfinity,_max=float.NegativeInfinity;
+        internal void Add(Bucket b)
+        {
+            _samples+=b.Samples;_gaps+=b.Gaps;_covered+=b.Covered;_warm+=b.Warm;_critical+=b.Critical;
+            _load+=b.LoadKnown;_low+=b.LowWarm;_high+=b.HighWarm;_sum+=b.Sum;
+            if(b.Samples>0){_min=Math.Min(_min,b.Min);_max=Math.Max(_max,b.Max);}
+        }
+        internal ThermalWindowSummary Build()=>new(){Minutes=minutes,Samples=_samples,Gaps=_gaps,CoveredSeconds=Math.Min(minutes*60,_covered),
+            WarmSeconds=_warm,CriticalSeconds=_critical,LoadKnownSeconds=_load,LowLoadWarmSeconds=_low,HighLoadWarmSeconds=_high,
+            MinC=_samples==0?null:_min,AverageC=_samples==0?null:(float)(_sum/_samples),MaxC=_samples==0?null:_max};
+    }
     private List<ThermalWindowSummary> Summaries(DateTime now)
     {
-        Prune(now);
-        var windows=new List<ThermalWindowSummary>(3);
-        foreach(int minutes in new[]{15,60,1440})
-        {
-            var lower=Minute(now).AddMinutes(1-minutes);
-            var rows=_history.Values.Where(b=>b.At>=lower).ToArray();
-            int count=rows.Sum(b=>b.Samples);
-            windows.Add(new ThermalWindowSummary{Minutes=minutes,Samples=count,
-                CoveredSeconds=Math.Min(minutes*60,rows.Sum(b=>b.Covered)),
-                WarmSeconds=rows.Sum(b=>b.Warm),CriticalSeconds=rows.Sum(b=>b.Critical),
-                LoadKnownSeconds=rows.Sum(b=>b.LoadKnown),LowLoadWarmSeconds=rows.Sum(b=>b.LowWarm),HighLoadWarmSeconds=rows.Sum(b=>b.HighWarm),
-                Gaps=rows.Sum(b=>b.Gaps),MinC=count==0?null:rows.Where(b=>b.Samples>0).Min(b=>b.Min),
-                AverageC=count==0?null:(float)(rows.Sum(b=>b.Sum)/count),
-                MaxC=count==0?null:rows.Where(b=>b.Samples>0).Max(b=>b.Max)});
-        }
-        return windows;
+        Prune(now);var current=Minute(now);
+        var accum=new[]{new WindowAccumulator(15,current.AddMinutes(-14)),new WindowAccumulator(60,current.AddMinutes(-59)),new WindowAccumulator(1440,current.AddMinutes(-1439))};
+        foreach(var b in _history.Values)
+            foreach(var w in accum)if(b.At>=w.Lower)w.Add(b);
+        return accum.Select(w=>w.Build()).ToList();
+    }
+    private ThermalMinutePoint[] GraphPoints(DateTime now)
+    {
+        // Reuse immutable point snapshots across sensor ticks; the graph is minute-resolution.
+        if(_lastPointRefresh!=DateTime.MinValue&&now>=_lastPointRefresh&&now-_lastPointRefresh<TimeSpan.FromSeconds(10))return _minutePoints;
+        _lastPointRefresh=now;
+        _minutePoints=_history.Values.Where(b=>b.Samples>0).Select(b=>new ThermalMinutePoint{AtUtc=b.At,Samples=b.Samples,CoveredSeconds=b.Covered,Gaps=b.Gaps,
+            MinC=b.Min,MeanC=(float)(b.Sum/b.Samples),MaxC=b.Max}).ToArray();
+        return _minutePoints;
     }
     private ThermalObservation Result(DateTime now,bool valid,int severity=0,double hot=0,double warm=0,double lowWarm=0,double recovery=0,bool newWarning=false,bool newCritical=false)
     {
         var windows=Summaries(now);
         var recent=windows[0];
-        _lastResult=new ThermalObservation{Valid=valid,Level=severity,HotSeconds=hot,WarmSeconds=warm,LowLoadWarmSeconds=lowWarm,
+        _lastResult=new ThermalObservation{MinutePoints=GraphPoints(now),WarningThresholdC=_previousWarn,CriticalThresholdC=_previousCritical,Valid=valid,Level=severity,HotSeconds=hot,WarmSeconds=warm,LowLoadWarmSeconds=lowWarm,
             RecoverySeconds=recovery,LastValidSampleUtc=_lastValid,Windows=windows,Episodes=_episodes.Count,
             LowLoadEpisodes=_episodes.Count(e=>e.LowLoad),PeakC=recent.MaxC??0,Samples=recent.Samples,
             NewWarning=newWarning,NewCritical=newCritical};

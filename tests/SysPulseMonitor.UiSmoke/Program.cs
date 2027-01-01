@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.35 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.36 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -296,13 +296,16 @@ internal static class Program
                 diagPanel.ScrollControlIntoView(card);Application.DoEvents();
                 var range=Descendants(card).OfType<ComboBox>().Single(x=>x.Name=="ThermalHistoryWindow");
                 var cpu=Descendants(card).OfType<Label>().Single(x=>x.Name=="ThermalHistoryCPU");
+                var metrics=Descendants(card).OfType<Label>().Single(x=>x.Name=="ThermalHistoryMetrics");
+                var graph=Descendants(card).OfType<ThermalHistoryGraph>().Single();
+                var component=Descendants(card).OfType<ComboBox>().Single(x=>x.Name=="ThermalHistoryComponent");
                 var gpu=Descendants(card).OfType<Label>().Single(x=>x.Name=="ThermalHistoryGPU");
                 bool vi=lang=="vi";
                 for(int window=0;window<3;window++)
                 {
-                    range.SelectedIndex=window;diagPanel.UpdateThermalHistory(snap);Application.DoEvents();
+                    range.SelectedIndex=window;component.SelectedIndex=0;diagPanel.UpdateThermalHistory(snap);Application.DoEvents();
                     int minutes=new[]{15,60,1440}[window];
-                    if(!cpu.Text.Contains($"/ {minutes} "+(vi?"phút":"min")) ||
+                    if(!metrics.Text.Contains($"/ {minutes} "+(vi?"phút":"min")) ||
                        !cpu.Text.Contains(vi?"tải thấp":"low load") ||
                        !gpu.Text.Contains(vi?"Chưa có số đo hiện tại":"Current reading unavailable"))
                         throw new Exception("Thermal card window or uncertain-data status incorrect");
@@ -313,10 +316,17 @@ internal static class Program
                     }
                     using var shot=new Bitmap(card.Width,card.Height);card.DrawToBitmap(shot,new Rectangle(Point.Empty,card.Size));
                     shot.Save(Path.Combine("ui-evidence",$"thermal-maintenance-{skin}-{lang}-{minutes}.png"));
+                    if(graph.LastRenderPointCount==0)throw new Exception("Measured CPU chart did not render minute points");
+                    component.SelectedIndex=1;Application.DoEvents();
+                    using(var noData=new Bitmap(card.Width,card.Height)){card.DrawToBitmap(noData,new Rectangle(Point.Empty,card.Size));}
+                    if(graph.LastRenderPointCount!=0||!metrics.Text.Contains(vi?"Chưa có":"No valid"))throw new Exception("Unavailable GPU drew fabricated points");
+                    component.SelectedIndex=2;Application.DoEvents();
+                    using(var storageGraph=new Bitmap(card.Width,card.Height)){card.DrawToBitmap(storageGraph,new Rectangle(Point.Empty,card.Size));}
+                    if(graph.LastRenderPointCount==0||!metrics.Text.Contains("Fixture SSD"))throw new Exception("Storage chart did not show measured source");
                 }
             }
         }
-        Console.WriteLine("Native thermal maintenance card: 4 themes × 2 languages × 3 windows, no stale/missing claims PASS");
+        Console.WriteLine("Native selectable thermal graph: 4 themes × 2 languages × 3 windows × 3 components PASS");
         snap.Memory=new MemoryInfo{TotalGb=8,UsedGb=7.5,LoadPercent=94};
         snap.MemoryPressure=new MemoryPressureObservation{Valid=true,ContinuousHighSeconds=128,ObservedSeconds=128,HighSeconds=128};
         snap.Drives=new(){new(){Name="Fixture SMART SSD",HealthStatus="Pred Fail",HealthStatusSource="Fixture provider",HealthStatusObservedUtc=DateTime.UtcNow}};
