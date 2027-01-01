@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; media-src 'none'">
+<title>SysPulse Connect | Web TEST</title><link rel="stylesheet" href="style.css"><script src="connect.js" defer></script>
+</head>
+<body><main>
+<header><div><h1>SysPulse Connect</h1><p class="sub">Truyền file trực tiếp · Web TEST 0.1</p></div><button id="stop" class="danger" disabled>Dừng phiên</button></header>
+<p id="notice" role="status">Mở trang TEST tin cậy trên cả hai thiết bị cùng mạng. Không qua máy chủ trung chuyển.</p>
+<section><h2>1. Ghép thiết bị</h2><div class="row"><button id="offer" class="primary">Tạo mã kết nối</button><button id="answer">Nhập mã từ máy kia</button></div>
+<label for="incoming">Mã nhận được</label><textarea id="incoming" rows="3" spellcheck="false" autocomplete="off" placeholder="Dán mã từ thiết bị bên kia"></textarea>
+<button id="apply" disabled>Xác nhận mã nhận được</button>
+<label for="outgoing">Mã của thiết bị này</label><textarea id="outgoing" rows="3" readonly placeholder="Mã xuất hiện sau khi tạo hoặc nhận mã"></textarea>
+<button id="copy" disabled>Sao chép mã</button></section>
+<section><h2>2. Xác thực hai thiết bị</h2><p>So sánh mã xác minh trực tiếp với máy bên kia. Chỉ tiếp tục khi <strong>toàn bộ 16 ký tự</strong> trùng khớp.</p><output id="fingerprint">Chưa ghép</output>
+<label class="check"><input type="checkbox" id="match" disabled> Tôi đã đối chiếu mã trên cả hai máy</label>
+<button id="confirm" class="primary" disabled>Xác nhận thiết bị</button></section>
+<section><h2>3. Gửi / nhận file</h2><p>Giới hạn TEST: 32 MiB, một file mỗi phiên. File chỉ truyền khi hai bên xác nhận.</p>
+<input id="file" type="file" disabled><button id="send" class="primary" disabled>Gửi file</button>
+<div id="receive-panel" hidden><p id="receive-label"></p><div class="row"><button id="accept" class="primary">Nhận file</button><button id="decline">Từ chối</button></div></div>
+<progress id="progress" value="0" max="100"></progress><button id="download" disabled>Tải file đã xác minh</button>
+<p id="file-status" aria-live="polite"></p></section>
+<footer>Web TEST độc lập · Không phải mã SP1 của ứng dụng PC/APK · Không tự truyền hay lưu file.</footer>
+</main></body></html>
