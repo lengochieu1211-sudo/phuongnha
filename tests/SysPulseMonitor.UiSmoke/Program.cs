@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.30 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.31 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -174,7 +174,7 @@ internal static class Program
         var settingsPanel = pages[9] as SettingsPanel ?? throw new Exception("Settings tab not found");
         switchTab.Invoke(form, new object[] { 9 });
         Application.DoEvents();
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 8; i++)
         {
             settingsPanel.ExpandSection(i);
             Application.DoEvents();
@@ -258,6 +258,47 @@ internal static class Program
                 using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"compact-thresholds-{skin}-{lang}.png"));}
             }
         }
+        // Compact report/logging controls live only inside Settings. Capture actual WinForms in all themes.
+        var csvStatus=Descendants(form).OfType<Label>().Single(l=>l.Name=="CsvRecordingStatus");
+        if(csvStatus.Visible)throw new Exception("Inactive CSV recording status should be hidden");
+        var exportOriginal=settingsPanel.ExportReportRequested;
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            settings.Language="vi";form.RefreshLanguage();
+            form.Size=new Size(1200,750);switchTab.Invoke(form,new object[]{9});Application.DoEvents();
+            settingsPanel.OpenMonitoringLog();Application.DoEvents();
+            var toggle=Descendants(settingsPanel).OfType<Button>().Single(b=>b.Name=="MonitoringCsvToggle");
+            var export=Descendants(settingsPanel).OfType<Button>().Single(b=>b.Name=="MonitoringExportReport");
+            var format=Descendants(settingsPanel).OfType<ComboBox>().Single(b=>b.Name=="MonitoringReportFormat");
+            if(!toggle.Visible||!export.Visible||!format.Visible||toggle.Text!="Bắt đầu ghi CSV")
+                throw new Exception("Monitoring log controls unavailable");
+            var calls=new List<bool>();settingsPanel.ExportReportRequested=calls.Add;
+            format.SelectedIndex=0;export.PerformClick();format.SelectedIndex=1;export.PerformClick();
+            if(!calls.SequenceEqual(new[]{false,true}))throw new Exception("TXT/JSON export routing failed");
+            format.SelectedIndex=0;settingsPanel.ExportReportRequested=exportOriginal;
+            using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"monitoring-settings-{skin}.png"));}
+            var path=Path.Combine(Path.GetTempPath(),"syspulse-log-ui-"+Guid.NewGuid()+".csv");
+            try
+            {
+                logger.Start(path);form.UpdateCsvButtonState();Application.DoEvents();
+                if(!csvStatus.Visible||toggle.Text!="Dừng ghi CSV")throw new Exception("Recording indicator not synced");
+                switchTab.Invoke(form,new object[]{0});Application.DoEvents();
+                if(toggle.Visible||export.Visible||!csvStatus.Visible)throw new Exception("Logging/report buttons leaked to overview");
+                using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"monitoring-overview-active-{skin}.png"));}
+                switchTab.Invoke(form,new object[]{9});settingsPanel.OpenMonitoringLog();Application.DoEvents();
+                toggle.PerformClick();Application.DoEvents();
+                if(logger.IsLogging||csvStatus.Visible||toggle.Text!="Bắt đầu ghi CSV")throw new Exception("Stopping log did not update UI");
+            }
+            finally{logger.Stop();form.UpdateCsvButtonState();File.Delete(path);}
+            switchTab.Invoke(form,new object[]{0});Application.DoEvents();
+            using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"monitoring-overview-{skin}.png"));}
+        }
+        settings.Language="en";form.RefreshLanguage();form.Size=form.MinimumSize;
+        switchTab.Invoke(form,new object[]{9});settingsPanel.OpenMonitoringLog();Application.DoEvents();
+        if(!Descendants(settingsPanel).OfType<Button>().Any(b=>b.Visible&&b.Text=="Start CSV"))throw new Exception("English monitoring log localization");
+        switchTab.Invoke(form,new object[]{9});settingsPanel.ExpandSection(0);Application.DoEvents();
+        Console.WriteLine("Monitoring settings TXT/JSON routing, active CSV-only footer, stop and four native themes PASS");
         // Actual native setting event: enforcing coupled bounds saves/notifies once.
         var thresholdGroup=Descendants(settingsPanel).OfType<FlowLayoutPanel>().Single(c=>c.Name=="TemperatureThresholds");
         var warning=thresholdGroup.Controls.OfType<FlowLayoutPanel>().Single(c=>c.Name=="ThresholdWarning").Controls.OfType<NumericUpDown>().Single();

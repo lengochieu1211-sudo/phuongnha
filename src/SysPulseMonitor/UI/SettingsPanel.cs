@@ -21,6 +21,22 @@ internal sealed class SettingsPanel : Panel
     private Label? _lblJarvisVoiceStatus;
     private bool _loading;
     public Action? SystemToolsRequested { get; set; }
+    internal Func<bool>? IsLogging { get; set; }
+    internal Action? ToggleLoggingRequested { get; set; }
+    internal Action<bool>? ExportReportRequested { get; set; }
+    private Button? _btnLogCsv;
+    private const int MonitoringLogSection = 7;
+    internal void OpenMonitoringLog() => ExpandSection(MonitoringLogSection);
+
+    internal void SyncLoggingState()
+    {
+        if (_btnLogCsv is not { IsDisposed: false } button) return;
+        bool vi = _settings.IsVietnamese;
+        bool active = IsLogging?.Invoke() == true;
+        button.Text = active ? (vi ? "Dừng ghi CSV" : "Stop CSV") : (vi ? "Bắt đầu ghi CSV" : "Start CSV");
+        if (active) ThemePalette.StyleDangerButton(button);
+        else ThemePalette.StyleNeutralButton(button);
+    }
     private readonly ToolTip _tips = new();
     private sealed class SettingsSection
     {
@@ -152,6 +168,7 @@ internal sealed class SettingsPanel : Panel
         _cmbJarvisLang = null;
         _cmbVietnameseVoice = null;
         _lblJarvisVoiceStatus = null;
+        _btnLogCsv = null;
         foreach (var c in oldControls)
             c.Dispose();
 
@@ -178,6 +195,7 @@ internal sealed class SettingsPanel : Panel
         AddSection(vi ? "Biểu tượng khay hệ thống" : "System Tray Icons", () => BuildTrayCard(vi));
         AddSection(vi ? "Âm lịch, Nhắc nhở & Cảnh báo" : "Lunar, Reminders & Alerts", () => BuildRemindersCard(vi));
         AddSection(vi ? "Sao lưu & Khôi phục" : "Backup & Restore", () => BuildBackupCard(vi));
+        AddSection(vi ? "Nhật ký theo dõi & Xuất báo cáo" : "Monitoring Log & Reports", () => BuildMonitoringLogCard(vi));
         ExpandSection(Math.Clamp(_expandedSection, 0, _sections.Count - 1));
         AdjustCardWidths();
 
@@ -216,7 +234,7 @@ internal sealed class SettingsPanel : Panel
     }
 
     // Lazy initialize the controls of a group only when it is selected.
-    // Only one group is visible, with all seven destinations always reachable.
+    // Only one group is visible, with all eight destinations always reachable.
     // Already-created groups keep their controls and entered preferences.
     internal void ExpandSection(int index)
     {
@@ -907,6 +925,41 @@ internal sealed class SettingsPanel : Panel
         return card;
     }
 
+    private Panel BuildMonitoringLogCard(bool vi)
+    {
+        var card = CreateCard(vi ? "Nhật ký theo dõi & Xuất báo cáo" : "Monitoring Log & Reports");
+        var grid = CreateFormTable(2);
+        var log = new Button
+        {
+            Name = "MonitoringCsvToggle", Width = 174, Height = 32,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold), Cursor = Cursors.Hand
+        };
+        _btnLogCsv = log;
+        SyncLoggingState();
+        log.Click += (_, _) => { ToggleLoggingRequested?.Invoke(); SyncLoggingState(); };
+        _tips.SetToolTip(log, vi ? "Ghi liên tục cảm biến vào thư mục Nhật ký (CSV)." : "Record sensor readings to the Logs folder (CSV).");
+        AddRow(grid, vi ? "Ghi nhật ký cảm biến (CSV)" : "Sensor telemetry (CSV)", log);
+
+        var flow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Color.Transparent, Padding = Padding.Empty };
+        var format = CreateComboBox(new[] { "TXT", "JSON" }, 0);
+        format.Name = "MonitoringReportFormat";
+        format.Width = 87;
+        format.Margin = new Padding(0, 4, 8, 0);
+        var export = new Button
+        {
+            Name = "MonitoringExportReport", Text = vi ? "Xuất báo cáo" : "Export report",
+            Width = 140, Height = 32, Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Margin = Padding.Empty, Cursor = Cursors.Hand
+        };
+        ThemePalette.StylePrimaryButton(export);
+        export.Click += (_, _) => ExportReportRequested?.Invoke(format.SelectedIndex == 1);
+        flow.Controls.Add(format);
+        flow.Controls.Add(export);
+        AddRow(grid, vi ? "Báo cáo phần cứng" : "Hardware report", flow);
+        card.Controls.Add(grid);
+        return card;
+    }
+
     private Panel BuildBackupCard(bool vi)
     {
         var card = CreateCard(vi ? "Sao lưu & Khôi phục cấu hình + Nhắc nhở" : "Backup & Restore Configuration + Reminders");
@@ -1126,6 +1179,7 @@ internal sealed class SettingsPanel : Panel
             if (section.Body != null) ApplyOpaqueFormSurface(section.Body);
         SyncThemeSelector();
         SyncJarvisLanguageSelector();
+        SyncLoggingState();
     }
 
     private static Panel CreateCard(string title)

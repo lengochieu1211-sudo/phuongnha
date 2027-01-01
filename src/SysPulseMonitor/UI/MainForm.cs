@@ -53,9 +53,7 @@ internal sealed class MainForm : Form
     private Label _lblStatusAdmin = null!;
     private string _sensorAccessNotice = "";
     private Label _lblStatusInfo = null!;
-    private Button _btnCsvLog = null!;
-    private Button _btnExportTxt = null!;
-    private Button _btnExportJson = null!;
+    private Label _lblCsvStatus = null!;
     private Button _btnCpuDriver = null!;
 
     // Section headers (for dynamic VI/EN localization)
@@ -358,8 +356,6 @@ internal sealed class MainForm : Form
             ThemePalette.StyleNeutralButton(_btnLangSwitch, accentText: true);
             ThemePalette.StyleNeutralButton(_btnHeaderLunarPill, accentText: false);
             ThemePalette.StylePrimaryButton(_btnHeaderJarvis);
-            ThemePalette.StyleNeutralButton(_btnExportTxt);
-            ThemePalette.StyleNeutralButton(_btnExportJson);
             ThemePalette.StyleNeutralButton(_btnResetMinMax);
 
             _btnThemeSwitch.BackColor = ThemePalette.IsLiquidGlass
@@ -451,8 +447,6 @@ internal sealed class MainForm : Form
         SetHeaders(_dgvSensors, vi ? new[] { "Phần cứng", "Loại", "Cảm biến", "Hiện tại", "Min", "Max" }
                                    : new[] { "Hardware", "Type", "Sensor", "Current", "Min", "Max" });
 
-        _btnExportTxt.Text = vi ? "Xuất TXT" : "Export TXT";
-        _btnExportJson.Text = vi ? "Xuất JSON" : "Export JSON";
         UpdateQuickToggleButtons();
         UpdateCsvButtonState();
     }
@@ -572,17 +566,13 @@ internal sealed class MainForm : Form
     internal void UpdateCsvButtonState()
     {
         bool vi = _settings.IsVietnamese;
-        if (_csvLogger.IsLogging)
-        {
-            _btnCsvLog.Text = vi ? "■ Dừng CSV" : "■ Stop CSV";
-            ThemePalette.StyleDangerButton(_btnCsvLog);
-        }
-        else
-        {
-            _btnCsvLog.Text = vi ? "● Ghi CSV" : "● Log CSV";
-            ThemePalette.StyleNeutralButton(_btnCsvLog);
-            _btnCsvLog.ForeColor = ThemePalette.AccentEmerald;
-        }
+        bool active = _csvLogger.IsLogging;
+        _lblCsvStatus.Text = "● CSV";
+        _lblCsvStatus.ForeColor = ThemePalette.AccentEmerald;
+        _lblCsvStatus.AccessibleName = vi ? "Đang ghi CSV" : "Recording CSV";
+        _headerTip.SetToolTip(_lblCsvStatus, vi ? "Đang ghi CSV · Mở nhật ký theo dõi" : "Recording CSV · Open monitoring log");
+        _lblCsvStatus.Visible = active;
+        _settingsPanel?.SyncLoggingState();
     }
 
     public void UpdateQuickToggleButtons()
@@ -659,24 +649,22 @@ internal sealed class MainForm : Form
             Padding = new Padding(8, 9, 0, 0)
         };
 
-        _btnExportJson = CreateMiniButton("Export JSON");
-        _btnExportJson.Dock = DockStyle.Right;
-        _btnExportJson.Click += (_, _) => ExportReport(asJson: true);
-
-        _btnExportTxt = CreateMiniButton("Export TXT");
-        _btnExportTxt.Dock = DockStyle.Right;
-        _btnExportTxt.Click += (_, _) => ExportReport(asJson: false);
-
-        _btnCsvLog = CreateMiniButton("● Log CSV");
-        _btnCsvLog.Width = 104;
-        _btnCsvLog.Dock = DockStyle.Right;
-        _btnCsvLog.Click += (_, _) => ToggleCsvLogging();
+        _lblCsvStatus = new Label
+        {
+            Name = "CsvRecordingStatus",
+            AutoSize = true,
+            Dock = DockStyle.Right,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            Padding = new Padding(6, 9, 0, 0),
+            ForeColor = ThemePalette.AccentEmerald,
+            Cursor = Cursors.Hand,
+            Visible = false
+        };
+        _lblCsvStatus.Click += (_, _) => { SwitchTab(9); _settingsPanel.OpenMonitoringLog(); };
 
         _statusBar.Controls.Add(_lblStatusInfo);
         _statusBar.Controls.Add(_lblStatusAdmin);
-        _statusBar.Controls.Add(_btnCsvLog);
-        _statusBar.Controls.Add(_btnExportTxt);
-        _statusBar.Controls.Add(_btnExportJson);
+        _statusBar.Controls.Add(_lblCsvStatus);
 
         // Left Sidebar with Minimalist Logo Header
         _sidebar = new Panel
@@ -934,6 +922,9 @@ internal sealed class MainForm : Form
                 _lunarPanel.RefreshCalendarAndList();
             });
         _settingsPanel.SystemToolsRequested = ()=>SystemToolsRequested?.Invoke();
+        _settingsPanel.IsLogging = () => _csvLogger.IsLogging;
+        _settingsPanel.ToggleLoggingRequested = ToggleCsvLogging;
+        _settingsPanel.ExportReportRequested = ExportReport;
         _pages[9] = _settingsPanel;
 
         foreach (var p in _pages)
