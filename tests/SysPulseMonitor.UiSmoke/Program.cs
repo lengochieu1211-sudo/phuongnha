@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.45 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.46 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -284,6 +284,8 @@ internal static class Program
                 using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"localization-overview-{skin}-{lang}.png"));}
                 switchTab.Invoke(form,new object[]{5});Application.DoEvents();
                 locFilter.Text=vi?"quạt":"fan";Application.DoEvents();
+                var resetSensor=(Button)typeof(MainForm).GetField("_btnResetMinMax",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+                if(resetSensor.Text!=(vi?"Đặt lại cực trị":"Reset Min/Max")||TextRenderer.MeasureText(resetSensor.Text,resetSensor.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width>resetSensor.ClientSize.Width-resetSensor.Padding.Horizontal-8)throw new Exception("Sensor reset label does not fit painted text area");
                 if(!sensorsGrid.Rows.Cast<DataGridViewRow>().Any(r=>r.Cells[1].Value?.ToString()==(vi?"Quạt":"Fan")&&r.Cells[2].Value?.ToString()=="Fixture fan tachometer"))
                     throw new Exception("Localized sensor category filter lost device identifier");
                 using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"localization-sensors-{skin}-{lang}.png"));}
@@ -477,7 +479,7 @@ internal static class Program
                 typeof(SoftwareInstallerPanel).GetMethod("SwitchSubMode",flags)!.Invoke(software,new object[]{2});
                 var inventoryNav=(Button)typeof(SoftwareInstallerPanel).GetField("_btnModeInventory",flags)!.GetValue(software)!;
                 if(inventoryNav.Text!=(lang=="vi"?"Trình điều khiển & kích hoạt":"Drivers & Licensing"))throw new Exception("Driver navigation language mismatch: "+inventoryNav.Text);
-                if(TextRenderer.MeasureText(inventoryNav.Text,inventoryNav.Font).Width>inventoryNav.ClientSize.Width-12)throw new Exception("Driver/activation navigation text clipped");
+                if(TextRenderer.MeasureText(inventoryNav.Text,inventoryNav.Font).Width>inventoryNav.ClientSize.Width-inventoryNav.Padding.Horizontal-12)throw new Exception("Driver/activation navigation text clipped");
                 long gen=read.Begin(SoftwareCatalogService.ReadKind.Upgrades);read.Complete(gen,Array.Empty<WingetSearchItem>());
                 typeof(SoftwareInstallerPanel).GetMethod("RenderManageRead",flags)!.Invoke(software,null);Application.DoEvents();
                 var grid=(DataGridView)typeof(SoftwareInstallerPanel).GetField("_dgvManage",flags)!.GetValue(software)!;

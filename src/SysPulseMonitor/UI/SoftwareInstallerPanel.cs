@@ -118,12 +118,12 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnModeManage = MakeButton(vi ? "Cập nhật, gỡ cài đặt & sao lưu" : "Updates, Uninstall & Backup", 178, _activeSubMode == 2);
         _btnModeManage.Click += (_, _) => SwitchSubMode(2);
 
-        _btnModeInventory = MakeButton(vi ? "Trình điều khiển & kích hoạt" : "Drivers & Licensing", 145, _activeSubMode == 3);
+        _btnModeInventory = MakeButton(vi ? "Trình điều khiển & kích hoạt" : "Drivers & Licensing", vi?230:168, _activeSubMode == 3);
         _btnModeInventory.AccessibleName=vi?"Trình điều khiển và trạng thái kích hoạt":"Drivers and activation status";
         _btnModeInventory.Click += (_, _) => SwitchSubMode(3);
         modeFlow.Controls.AddRange(new Control[] { _btnModeCatalog, _btnModeSearch, _btnModeManage, _btnModeInventory });
 
-        _btnGetWinget = MakeButton(vi ? "Cài Trình cài đặt ứng dụng" : "Get App Installer", 126, accent: false);
+        _btnGetWinget = MakeButton(vi ? "Cài Trình cài đặt ứng dụng" : "Get App Installer", vi?205:126, accent: false);
         _btnGetWinget.Dock = DockStyle.Right;
         _btnGetWinget.Visible = false;
         _btnGetWinget.Click += (_, _) =>

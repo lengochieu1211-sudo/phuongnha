@@ -451,7 +451,8 @@ internal sealed class MainForm : Form
         SetHeaders(_dgvBatteryDetails, vi ? new[] { "Thông số pin", "Giá trị" } : new[] { "Battery Metric", "Value" });
 
         _txtSensorFilter.PlaceholderText = vi ? "Tìm cảm biến (CPU, nhiệt độ, quạt, pin…)" : "Filter sensors (CPU, temperature, fan, battery…)";
-        _btnResetMinMax.Text = vi ? "Đặt lại nhỏ nhất/lớn nhất" : "Reset Min/Max";
+        _btnResetMinMax.Text = vi ? "Đặt lại cực trị" : "Reset Min/Max";
+        _headerTip.SetToolTip(_btnResetMinMax,vi?"Đặt lại giá trị nhỏ nhất và lớn nhất của cảm biến":"Reset minimum and maximum sensor readings");
         SetHeaders(_dgvSensors, vi ? new[] { "Phần cứng", "Loại", "Cảm biến", "Hiện tại", "Nhỏ nhất", "Lớn nhất" }
                                    : new[] { "Hardware", "Type", "Sensor", "Current", "Min", "Max" });
 
@@ -1067,10 +1068,11 @@ internal sealed class MainForm : Form
         _dgvTopProcs = CreateGrid("Process", "CPU", "RAM");
         _dgvTopProcs.Columns[0].FillWeight = 50;
         _dgvTopProcs.Columns[1].FillWeight = 23;
-        _dgvTopProcs.Columns[1].MinimumWidth = 48;
+        _dgvTopProcs.Columns[1].MinimumWidth = 64;
         _dgvTopProcs.Columns[1].SortMode = DataGridViewColumnSortMode.NotSortable;
         _dgvTopProcs.Columns[2].FillWeight = 27;
-        _dgvTopProcs.Columns[2].MinimumWidth = 48;
+        _dgvTopProcs.Columns[2].MinimumWidth = 64;
+        _dgvTopProcs.ColumnHeadersDefaultCellStyle.Padding = new Padding(4,0,4,0);
         _dgvTopProcs.Columns[2].SortMode = DataGridViewColumnSortMode.NotSortable;
         var topProcBox = WrapSection("Top 5 Processes", _dgvTopProcs, out _secTopProcs);
         topProcBox.Margin = Padding.Empty;
@@ -1259,7 +1261,7 @@ internal sealed class MainForm : Form
         _txtSensorFilter.TextChanged += (_, _) => PopulateSensorsGrid(_lastSnapshot);
 
         _btnResetMinMax = CreateMiniButton("Reset Min/Max");
-        _btnResetMinMax.Width = 114;
+        _btnResetMinMax.Width = 148;
         _btnResetMinMax.Location = new Point(312, 4);
         _btnResetMinMax.Height = 26;
         _btnResetMinMax.Click += (_, _) =>

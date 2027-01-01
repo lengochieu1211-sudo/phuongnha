@@ -31,13 +31,16 @@ internal sealed class SystemInventoryPanel : Panel
         _status=new Label{Dock=DockStyle.Top,Height=68,Text=vi?"Quét khi cần. Không tự cài hay sửa trình điều khiển hoặc thay đổi kích hoạt.":"Scan on demand. No driver installation or activation changes.",ForeColor=ThemePalette.TextSecondary,TextAlign=ContentAlignment.MiddleLeft};
         _grid=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect};
         _grid.Columns.Add("name",vi?"Thiết bị / Sản phẩm":"Device / Product");
-        _grid.Columns.Add("kind",vi?"Nhà cung cấp / Kênh":"Provider / Channel");
+        _grid.Columns.Add("kind",vi?"Nguồn / Kênh":"Source / Channel");
         _grid.Columns.Add("version",vi?"Đang cài":"Installed version");
         _grid.Columns.Add("offer",vi?"Gói / chữ ký":"Offered package / signature");
         _grid.Columns.Add("status",vi?"Trạng thái":"Status");
         _grid.Columns[0].FillWeight=145; _grid.Columns[1].FillWeight=110;
         _grid.BackgroundColor=ThemePalette.BgCard; _grid.ForeColor=ThemePalette.TextPrimary;
         ThemePalette.StyleDataGridView(_grid);
+        _grid.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        _grid.ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.True;
+        _grid.ColumnHeadersDefaultCellStyle.Padding=new Padding(5,0,5,0);
         Controls.Add(_grid);Controls.Add(_status);Controls.Add(header);
     }
     private async Task Scan(Func<bool,InventoryResult> scan,SemaphoreSlim gate)
