@@ -128,19 +128,32 @@ final class TransferProtocol {
             gen.generateKeyPair();
             SSLServerSocket ss=null;
             try{
-                X509Certificate cert=(X509Certificate)store.getCertificate(alias);PrivateKey key=(PrivateKey)store.getKey(alias,null);
+                X509Certificate cert=(X509Certificate)store.getCertificate(alias);
+                cert.checkValidity();cert.verify(cert.getPublicKey());
+                // Let Android's JSSE provider select the appropriate TLS signing key.
+                KeyManagerFactory kmf=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+                kmf.init(store,null);
+                X509KeyManager delegate=null;
+                for(KeyManager manager:kmf.getKeyManagers())if(manager instanceof X509KeyManager){delegate=(X509KeyManager)manager;break;}
+                if(delegate==null)throw new GeneralSecurityException("No JSSE key manager");
+                final X509KeyManager platform=delegate;
                 X509ExtendedKeyManager km=new X509ExtendedKeyManager(){
+                    private boolean supported(String keyType,Principal[] issuers){
+                        String[] candidates=platform.getServerAliases(keyType,issuers);
+                        return candidates!=null&&Arrays.asList(candidates).contains(alias);
+                    }
                     public String[] getClientAliases(String a,Principal[] b){return null;}
-                    public String chooseClientAlias(String[] a,Principal[] b,Socket s){return null;}
-                    public String[] getServerAliases(String a,Principal[] b){return new String[]{alias};}
-                    public String chooseServerAlias(String a,Principal[] b,Socket s){return a!=null&&a.toUpperCase(Locale.ROOT).contains("EC")?alias:null;}
+                    public String chooseClientAlias(String[] a,Principal[] b,Socket socket){return null;}
+                    public String[] getServerAliases(String a,Principal[] b){return supported(a,b)?new String[]{alias}:null;}
+                    public String chooseServerAlias(String a,Principal[] b,Socket socket){return supported(a,b)?alias:null;}
                     public String chooseEngineServerAlias(String a,Principal[] b,SSLEngine e){return chooseServerAlias(a,b,null);}
-                    public X509Certificate[] getCertificateChain(String a){return alias.equals(a)?new X509Certificate[]{cert}:null;}
-                    public PrivateKey getPrivateKey(String a){return alias.equals(a)?key:null;}
+                    public X509Certificate[] getCertificateChain(String a){return alias.equals(a)?platform.getCertificateChain(a):null;}
+                    public PrivateKey getPrivateKey(String a){return alias.equals(a)?platform.getPrivateKey(a):null;}
                 };
+                if(km.getPrivateKey(alias)==null||km.getCertificateChain(alias)==null)throw new GeneralSecurityException("Session key unavailable");
                 SSLContext context=SSLContext.getInstance("TLS");context.init(new KeyManager[]{km},null,RNG);
                 ss=(SSLServerSocket)context.getServerSocketFactory().createServerSocket();ss.bind(new InetSocketAddress(local,0),1);ss.setSoTimeout(300000);
-                List<String> ps=new ArrayList<>();for(String p:ss.getSupportedProtocols())if(p.equals("TLSv1.2")||p.equals("TLSv1.3"))ps.add(p);ss.setEnabledProtocols(ps.toArray(new String[0]));ss.setNeedClientAuth(false);
+                List<String> ps=new ArrayList<>();for(String p:ss.getSupportedProtocols())if(p.equals("TLSv1.2")||p.equals("TLSv1.3"))ps.add(p);ss.setEnabledProtocols(ps.toArray(new String[0]));ss.setUseClientMode(false);ss.setNeedClientAuth(false);
                 server=ss;ticket=new Ticket(local.getHostAddress(),server.getLocalPort(),hex(digest(cert.getEncoded())),token);
             }catch(Exception e){if(ss!=null)ss.close();store.deleteEntry(alias);throw e;}
         }
@@ -149,10 +162,10 @@ final class TransferProtocol {
             if(!used.compareAndSet(false,true))throw new IOException("One session");
             cancel.add(server);File temp=null;
             try(SSLSocket socket=(SSLSocket)server.accept()){
-                server.close();cancel.remove(server);cancel.add(socket);
+                cancel.add(socket);
                 try{
                     if(!privateIp(socket.getInetAddress(),fixture))throw new IOException("Not LAN");
-                    socket.setSoTimeout(15000);socketTls(socket);socket.startHandshake();
+                    socket.setUseClientMode(false);socket.setSoTimeout(15000);socketTls(socket);socket.startHandshake();server.close();cancel.remove(server);
                     DataInputStream in=new DataInputStream(socket.getInputStream());DataOutputStream out=new DataOutputStream(socket.getOutputStream());
                     JSONObject j=frame(in);Offer o=new Offer(j.getString("Name"),j.getLong("Size"),j.getString("Sha256"),j.getString("Token"));
                     boolean full=hexOk(o.token,32)&&equalsHex(token,o.token);
