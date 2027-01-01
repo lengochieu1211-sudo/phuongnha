@@ -325,7 +325,7 @@ internal sealed class SettingsPanel : Panel
         AddRow(grid,vi?"Tiết kiệm tài nguyên":"Resource saving",eco);
 
         // Thresholds
-        var threshFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
+        var threshFlow = new FlowLayoutPanel { Name="TemperatureThresholds", AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
         var numWarn = CreateNumeric(45, 100, (decimal)_settings.TempWarningC);
         var numCrit = CreateNumeric(55, 110, (decimal)_settings.TempCriticalC);
         var numDisk = CreateNumeric(40, 95, (decimal)_settings.DiskTempAlertC);
@@ -336,7 +336,8 @@ internal sealed class SettingsPanel : Panel
             if (numCrit.Value < numWarn.Value + 5)
             {
                 decimal nextCrit = Math.Min(numCrit.Maximum, numWarn.Value + 5);
-                numCrit.Value = nextCrit;
+                _loading=true;
+                try{numCrit.Value = nextCrit;}finally{_loading=false;}
                 _settings.TempCriticalC = (float)nextCrit;
             }
             SaveAndNotify();
@@ -348,18 +349,25 @@ internal sealed class SettingsPanel : Panel
             if (numWarn.Value > numCrit.Value - 5)
             {
                 decimal nextWarn = Math.Max(numWarn.Minimum, numCrit.Value - 5);
-                numWarn.Value = nextWarn;
+                _loading=true;
+                try{numWarn.Value = nextWarn;}finally{_loading=false;}
                 _settings.TempWarningC = (float)nextWarn;
             }
             SaveAndNotify();
         };
         numDisk.ValueChanged += (_, _) => { if (!_loading) { _settings.DiskTempAlertC = (float)numDisk.Value; SaveAndNotify(); } };
-        threshFlow.Controls.Add(MakeInlineLabel(vi ? "Cảnh báo (°C):" : "Warn (°C):"));
-        threshFlow.Controls.Add(numWarn);
-        threshFlow.Controls.Add(MakeInlineLabel(vi ? "  Nguy hiểm (°C):" : "  Crit (°C):"));
-        threshFlow.Controls.Add(numCrit);
-        threshFlow.Controls.Add(MakeInlineLabel(vi ? "  Ổ cứng (°C):" : "  Disk (°C):"));
-        threshFlow.Controls.Add(numDisk);
+        // A label and value wrap together, never leave the value on its own line.
+        FlowLayoutPanel Pair(string name,string label,NumericUpDown value)
+        {
+            var pair=new FlowLayoutPanel{Name=name, AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
+                WrapContents=false,BackColor=Color.Transparent,Margin=new Padding(0,0,8,0),Padding=Padding.Empty};
+            value.AccessibleName=label;
+            pair.Controls.Add(MakeInlineLabel(label));pair.Controls.Add(value);
+            return pair;
+        }
+        threshFlow.Controls.Add(Pair("ThresholdWarning",vi?"Cảnh báo (°C):":"Warn (°C):",numWarn));
+        threshFlow.Controls.Add(Pair("ThresholdCritical",vi?"Nguy hiểm (°C):":"Crit (°C):",numCrit));
+        threshFlow.Controls.Add(Pair("ThresholdDisk",vi?"Ổ cứng (°C):":"Disk (°C):",numDisk));
         AddRow(grid, vi ? "Ngưỡng cảnh báo nhiệt độ" : "Temperature Thresholds", threshFlow);
 
         // Startup & Hotkeys

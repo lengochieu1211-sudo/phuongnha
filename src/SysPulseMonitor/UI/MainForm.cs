@@ -40,6 +40,10 @@ internal sealed class MainForm : Form
     private Panel _contentHost = null!;
     private readonly Panel[] _pages = new Panel[10];
     private Label _lblHeaderTitle = null!;
+    private Font[] _headerTitleFonts=Array.Empty<Font>();
+    private readonly ToolTip _headerTip=new();
+    private string _headerLunarFullText="",_headerLunarCompactText="";
+    private bool _layingOutHeader;
     private Button _btnHeaderJarvis = null!;
     private Button _btnHeaderLunarPill = null!;
     private Button _btnThemeSwitch = null!;
@@ -150,6 +154,7 @@ internal sealed class MainForm : Form
         DoubleBuffered = true;
 
         BuildLayout();
+        Disposed+=(_,_)=>{_headerTip.Dispose();foreach(var font in _headerTitleFonts)font.Dispose();};
         RoundedChrome.AttachTree(this);
         ApplyLocalizedText();
         SwitchTab(0);
@@ -474,12 +479,15 @@ internal sealed class MainForm : Form
         var now = DateTime.Now;
         var lunar = VietnameseLunarCalendar.FromSolar(now);
         string leap = lunar.IsLeapMonth ? (vi ? "N" : "L") : "";
-        string text = vi
-            ? $"{now:dd/MM/yyyy}  •  ÂL {lunar.Day}/{lunar.Month}{leap} ({lunar.YearCanChi})"
-            : $"{now:yyyy-MM-dd}  •  Lunar {lunar.Day}/{lunar.Month}{leap} ({lunar.YearCanChi})";
-        if (_btnHeaderLunarPill.Text != text)
+        string compact=vi ? $"{now:dd/MM/yyyy}  •  ÂL {lunar.Day}/{lunar.Month}{leap}"
+            : $"{now:yyyy-MM-dd}  •  Lunar {lunar.Day}/{lunar.Month}{leap}";
+        string text=$"{compact} ({lunar.YearCanChi})";
+        if (_headerLunarFullText != text)
         {
-            _btnHeaderLunarPill.Text = text;
+            _headerLunarFullText=text;
+            _headerLunarCompactText=compact;
+            _btnHeaderLunarPill.AccessibleDescription=text;
+            _headerTip.SetToolTip(_btnHeaderLunarPill,text);
             LayoutHeaderActions();
         }
         _btnHeaderLunarPill.ForeColor = lunar.IsMung1OrRam ? ThemePalette.AccentAmber : ThemePalette.TextPrimary;
@@ -487,17 +495,30 @@ internal sealed class MainForm : Form
 
     private void LayoutHeaderActions()
     {
-        if (_headerRightFlow == null || _btnLangSwitch == null || _btnThemeSwitch == null ||
+        if (_layingOutHeader || _headerRightFlow == null || _btnLangSwitch == null || _btnThemeSwitch == null ||
             _btnHeaderJarvis == null || _btnHeaderLunarPill == null) return;
         int Scale(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
         var buttons = new[] { _btnLangSwitch, _btnThemeSwitch, _btnHeaderJarvis, _btnHeaderLunarPill };
         var minWidths = new[] { 78, 86, 104, 160 };
         int height = Math.Max(Scale(32), buttons.Max(b => b.Font.Height) + Scale(12));
         int headerHeight = Math.Max(Scale(52), height + Scale(16));
+        _layingOutHeader=true;
         _headerRightFlow.SuspendLayout();
         try
         {
             if (_topHeader.Height != headerHeight) _topHeader.Height = headerHeight;
+            // Keep the four right-hand actions on one row and reserve the title.
+            // The full lunar date remains in the tooltip/accessibility description.
+            if(!string.IsNullOrEmpty(_headerLunarFullText))
+            {
+                int Needed(Button b,string text,int min)=>Math.Max(Scale(min),
+                    TextRenderer.MeasureText(text,b.Font,Size.Empty,TextFormatFlags.SingleLine).Width+b.Padding.Horizontal+Scale(26))+Scale(8);
+                int full=Needed(_btnHeaderLunarPill,_headerLunarFullText,160);
+                for(int i=0;i<3;i++)full+=Needed(buttons[i],buttons[i].Text,minWidths[i]);
+                string chosen=_topHeader.ClientSize.Width-_topHeader.Padding.Horizontal-full<Scale(190)
+                    ?_headerLunarCompactText:_headerLunarFullText;
+                if(_btnHeaderLunarPill.Text!=chosen)_btnHeaderLunarPill.Text=chosen;
+            }
             var flowPadding = new Padding(0, (headerHeight - height) / 2, 0, 0);
             if (_headerRightFlow.Padding != flowPadding) _headerRightFlow.Padding = flowPadding;
             for (int i = 0; i < buttons.Length; i++)
@@ -516,7 +537,18 @@ internal sealed class MainForm : Form
                 if (button.Size != new Size(width, height)) button.Size = new Size(width, height);
             }
         }
-        finally { _headerRightFlow.ResumeLayout(true); }
+        finally { _headerRightFlow.ResumeLayout(true);_layingOutHeader=false; }
+        FitHeaderTitle();
+    }
+
+    private void FitHeaderTitle()
+    {
+        if(_lblHeaderTitle==null||_headerTitleFonts.Length==0||_lblHeaderTitle.Width<=0)return;
+        int width=Math.Max(1,_lblHeaderTitle.ClientSize.Width-_lblHeaderTitle.Padding.Horizontal);
+        var font=_headerTitleFonts.FirstOrDefault(f=>TextRenderer.MeasureText(_lblHeaderTitle.Text,f,Size.Empty,
+            TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width<=width)??_headerTitleFonts[^1];
+        if(!ReferenceEquals(_lblHeaderTitle.Font,font))_lblHeaderTitle.Font=font;
+        _headerTip.SetToolTip(_lblHeaderTitle,_lblHeaderTitle.Text);
     }
 
     internal void UpdateCsvButtonState()
@@ -751,13 +783,14 @@ internal sealed class MainForm : Form
             e.Graphics.DrawLine(pen, 0, _topHeader.Height - 1, _topHeader.Width, _topHeader.Height - 1);
         };
 
+        _headerTitleFonts=new[]{13f,12f,11f,10f,9f}.Select(size=>new Font("Segoe UI",size,FontStyle.Bold)).ToArray();
         _lblHeaderTitle = new Label
         {
             Dock = DockStyle.Fill,
             AutoSize = false,
             AutoEllipsis = true,
             TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            Font = _headerTitleFonts[0],
             ForeColor = ThemePalette.TextPrimary,
             Tag = "primary",
             Padding = new Padding(0, 0, 8, 0)
@@ -836,6 +869,9 @@ internal sealed class MainForm : Form
 
         _topHeader.Controls.Add(_lblHeaderTitle);
         _topHeader.Controls.Add(_headerRightFlow);
+        _topHeader.SizeChanged+=(_,_)=>LayoutHeaderActions();
+        _lblHeaderTitle.SizeChanged+=(_,_)=>FitHeaderTitle();
+        _lblHeaderTitle.TextChanged+=(_,_)=>FitHeaderTitle();
 
         _contentHost = new Panel
         {

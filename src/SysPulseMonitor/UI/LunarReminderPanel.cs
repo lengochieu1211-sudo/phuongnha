@@ -32,6 +32,7 @@ internal sealed class LunarReminderPanel : Panel
     private Label _lblDateCap = null!;
     private Label _lblTimeCap = null!;
     private Label _lblEarlyCap = null!;
+    private FlowLayoutPanel _earlyFlow = null!;
     private Label _lblNoteCap = null!;
     private TextBox _txtTitle = null!;
     private ComboBox _cmbType = null!;
@@ -259,16 +260,18 @@ internal sealed class LunarReminderPanel : Panel
         var timeFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, Height = 28, WrapContents = false, BackColor = Color.Transparent, Margin = Padding.Empty };
         _numHour = MakeNum(0, 23, 8, 50);
         _numMinute = MakeNum(0, 59, 0, 50);
-        _lblEarlyCap = new Label { AutoSize = true, ForeColor = ThemePalette.TextSecondary, Tag = "secondary", Padding = new Padding(10, 5, 4, 0), Font = new Font("Segoe UI", 8.5f) };
+        _lblEarlyCap = MakeCap();
         _numDaysBefore = MakeNum(0, 7, 1, 46);
         _lblEarlySuffix = new Label { AutoSize = true, ForeColor = ThemePalette.TextSecondary, Tag = "secondary", Padding = new Padding(4, 5, 0, 0), Font = new Font("Segoe UI", 8.5f) };
         timeFlow.Controls.Add(_numHour);
         timeFlow.Controls.Add(new Label { Text = ":", AutoSize = true, ForeColor = ThemePalette.TextSecondary, Tag = "secondary", Padding = new Padding(2, 4, 2, 0), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) });
         timeFlow.Controls.Add(_numMinute);
-        timeFlow.Controls.Add(_lblEarlyCap);
-        timeFlow.Controls.Add(_numDaysBefore);
-        timeFlow.Controls.Add(_lblEarlySuffix);
         AddFormRow(formTbl, _lblTimeCap, timeFlow);
+        _earlyFlow=new FlowLayoutPanel{Name="ReminderEarlyRow",Dock=DockStyle.Fill,Height=28,WrapContents=false,
+            BackColor=Color.Transparent,Margin=Padding.Empty};
+        _earlyFlow.Controls.Add(_numDaysBefore);
+        _earlyFlow.Controls.Add(_lblEarlySuffix);
+        AddFormRow(formTbl,_lblEarlyCap,_earlyFlow);
 
         _lblNoteCap = MakeCap();
         _txtNote = MakeTextBox();
@@ -332,9 +335,10 @@ internal sealed class LunarReminderPanel : Panel
         _dgvReminders.Columns.Add("Status", "");
         _dgvReminders.Columns.Add("Title", "");
         _dgvReminders.Columns.Add("Schedule", "");
-        _dgvReminders.Columns[0].FillWeight = 16;
+        _dgvReminders.Columns[0].FillWeight = 23;
+        _dgvReminders.Columns[0].MinimumWidth=72;
         _dgvReminders.Columns[1].FillWeight = 34;
-        _dgvReminders.Columns[2].FillWeight = 50;
+        _dgvReminders.Columns[2].FillWeight = 43;
         _dgvReminders.CellDoubleClick += (_, e) =>
         {
             if (e.RowIndex >= 0 && _dgvReminders.Rows[e.RowIndex].Tag is string id)
@@ -445,6 +449,8 @@ internal sealed class LunarReminderPanel : Panel
         _numHour.Enabled = !isInterval;
         _numMinute.Enabled = !isInterval;
         _numDaysBefore.Enabled = !isInterval && !isDaily;
+        _lblEarlyCap.Visible = !isInterval && !isDaily;
+        _earlyFlow.Visible = !isInterval && !isDaily;
     }
 
     private void LoadReminderForEdit(string id)

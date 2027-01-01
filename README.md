@@ -117,3 +117,8 @@ Nguồn: https://support.microsoft.com/vi-vn/windows/apps/solve-pc-problems-remo
 - Hộp xổ native dùng chung bảng màu và một bộ vẽ, không mất chức năng nhập model.
 - Đổi model không gửi lịch sử cũ; hủy/lỗi giữ nguyên chat. Đổi key/nhà cung cấp tách ngữ cảnh, vẫn giữ lịch sử để xem.
 - Vùng trạng thái AI tự xuống dòng; giữ cơ chế xác nhận trước khi gửi.
+
+### 1.4.29 TEST — bố cục hẹp và ngưỡng nhiệt
+- Thanh tiêu đề giữ một dòng; ngày âm compact vẫn có đầy đủ trong tooltip.
+- Báo trước thành dòng riêng, ẩn khi lịch hàng ngày/định kỳ không áp dụng.
+- Nhãn/ngưỡng nhiệt đi cùng nhau; thay đổi ràng buộc CPU chỉ lưu một lần.

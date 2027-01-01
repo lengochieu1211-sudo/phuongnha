@@ -19,8 +19,8 @@ internal static class Program
         using var logger = new CsvLoggerService();
         using var voice = new JarvisVoiceService();
         var reminders = new ReminderService(Path.Combine(Path.GetTempPath(), "syspulse-smoke-" + Guid.NewGuid() + ".json"));
-        int pulseOpens=0;
-        using var form = new MainForm(settings, monitor, reminders, logger, voice, () => {}, () => {}, _ => {}, () => pulseOpens++, () => {}, () => {});
+        int pulseOpens=0,settingsChanges=0;
+        using var form = new MainForm(settings, monitor, reminders, logger, voice, () => settingsChanges++, () => {}, _ => {}, () => pulseOpens++, () => {}, () => {});
         form.Show();
         Application.DoEvents();
         form.Size = new Size(1200, 750);
@@ -31,7 +31,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.28 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.29 TEST · Compact Update") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -221,6 +221,60 @@ internal static class Program
         Console.WriteLine("Header alignment: all 4 controls share top/bottom in all theme/tab passes and English/compact width.");
         durations.Sort();
         Console.WriteLine($"UI PASS: {durations.Count} real tab transitions, p95={durations[(int)Math.Ceiling(durations.Count * .95) - 1]:F1}ms (CI synthetic, includes event pump).");
+        // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();
+                form.Size=form.MinimumSize;Application.DoEvents();
+                switchTab.Invoke(form,new object[]{8});Application.DoEvents();CheckHeader(form);
+                var lunar=pages[8];
+                var type=(ComboBox)typeof(LunarReminderPanel).GetField("_cmbType",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(lunar)!;
+                var early=(FlowLayoutPanel)typeof(LunarReminderPanel).GetField("_earlyFlow",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(lunar)!;
+                var days=(NumericUpDown)typeof(LunarReminderPanel).GetField("_numDaysBefore",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(lunar)!;
+                foreach(var schedule in new[]{ReminderScheduleType.SolarOnce,ReminderScheduleType.SolarDaily,ReminderScheduleType.LunarOnce,ReminderScheduleType.IntervalMinutes})
+                {
+                    type.SelectedIndex=(int)schedule;Application.DoEvents();
+                    bool applicable=schedule is ReminderScheduleType.SolarOnce or ReminderScheduleType.LunarOnce;
+                    if(early.Visible!=applicable||days.Enabled!=applicable)throw new Exception("Early reminder applicability wrong: "+schedule);
+                    if(applicable)
+                    {
+                        CheckAncestorBounds(days,lunar);
+                        foreach(var c in early.Controls.Cast<Control>().Where(c=>c.Visible))CheckAncestorBounds(c,lunar);
+                    }
+                }
+                type.SelectedIndex=(int)ReminderScheduleType.SolarOnce;Application.DoEvents();
+                using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"compact-lunar-{skin}-{lang}.png"));}
+                switchTab.Invoke(form,new object[]{9});Application.DoEvents();settingsPanel.ExpandSection(0);Application.DoEvents();CheckHeader(form);
+                var thresholds=Descendants(settingsPanel).OfType<FlowLayoutPanel>().Single(c=>c.Name=="TemperatureThresholds");
+                foreach(var pair in thresholds.Controls.OfType<FlowLayoutPanel>())
+                {
+                    var label=pair.Controls.OfType<Label>().Single();var input=pair.Controls.OfType<NumericUpDown>().Single();
+                    if(input.Left<label.Right||pair.Right>thresholds.ClientSize.Width+1)throw new Exception("Temperature label/value split or clipped: "+pair.Name);
+                    CheckAncestorBounds(input,settingsPanel);CheckAncestorBounds(label,settingsPanel);
+                }
+                using(var shot=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(shot,new Rectangle(Point.Empty,form.Size));shot.Save(Path.Combine("ui-evidence",$"compact-thresholds-{skin}-{lang}.png"));}
+            }
+        }
+        // Actual native setting event: enforcing coupled bounds saves/notifies once.
+        var thresholdGroup=Descendants(settingsPanel).OfType<FlowLayoutPanel>().Single(c=>c.Name=="TemperatureThresholds");
+        var warning=thresholdGroup.Controls.OfType<FlowLayoutPanel>().Single(c=>c.Name=="ThresholdWarning").Controls.OfType<NumericUpDown>().Single();
+        var critical=thresholdGroup.Controls.OfType<FlowLayoutPanel>().Single(c=>c.Name=="ThresholdCritical").Controls.OfType<NumericUpDown>().Single();
+        var originalWarning=warning.Value;var originalCritical=critical.Value;
+        warning.Value=75;critical.Value=88;
+        int beforeChanges=settingsChanges;
+        warning.Value=95;
+        if(critical.Value!=100||settings.TempCriticalC!=100||settings.TempWarningC!=95||settingsChanges-beforeChanges!=1)
+            throw new Exception("Coupled temperature threshold correction should notify once");
+        beforeChanges=settingsChanges;
+        critical.Value=80;
+        if(warning.Value!=75||settings.TempWarningC!=75||settings.TempCriticalC!=80||settingsChanges-beforeChanges!=1)
+            throw new Exception("Reverse temperature threshold correction should notify once");
+        warning.Value=originalWarning;critical.Value=originalCritical;
+        Console.WriteLine("Compact title, early reminder visibility/geometry, paired thresholds and one save/notify PASS in four themes VI/EN");
+        settings.Language="vi";form.RefreshLanguage();
         foreach(var lang in new[]{"en","vi"})
         {
             settings.Language=lang;
@@ -539,6 +593,23 @@ internal static class Program
         for (int i = 1; i < buttons.Length; i++)
             if (buttons[i-1].Right > buttons[i].Left)
                 throw new Exception("Header actions overlap");
+        var title=(Label)typeof(MainForm).GetField("_lblHeaderTitle",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
+        var width=TextRenderer.MeasureText(title.Text,title.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width;
+        if(width>title.ClientSize.Width-title.Padding.Horizontal+1)
+            throw new Exception("Header title no longer fits one line: "+title.Text+" "+width+"/"+title.ClientSize.Width);
+    }
+
+    private static void CheckAncestorBounds(Control control,Control root)
+    {
+        var bounds=control.RectangleToScreen(control.ClientRectangle);
+        for(Control? ancestor=control.Parent;ancestor!=null;ancestor=ancestor.Parent)
+        {
+            var client=ancestor.RectangleToScreen(ancestor.ClientRectangle);
+            if(bounds.Left<client.Left-1||bounds.Right>client.Right+1||bounds.Top<client.Top-1||bounds.Bottom>client.Bottom+1)
+                throw new Exception("Compact field clipped: "+control.GetType().Name+" "+control.Name+" "+control.Text);
+            if(ancestor==root)return;
+        }
+        throw new Exception("Compact field not inside intended panel");
     }
 
     private static void CheckThemedDropdowns(Control root)
