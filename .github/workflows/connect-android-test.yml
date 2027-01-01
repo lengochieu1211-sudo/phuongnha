@@ -50,9 +50,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: SysPulseConnect-Android-0.1.0-evidence
+          name: SysPulseConnect-Android-0.1.1-evidence
           path: android-connect/evidence/
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseConnect-Android-0.1.0-TEST-APK
+          name: SysPulseConnect-Android-0.1.1-TEST-APK
           path: android-connect/app/build/outputs/apk/debug/app-debug.apk

@@ -36,6 +36,29 @@ public class ConnectInstrumentedTest {
         com.google.zxing.common.BitMatrix matrix=new com.google.zxing.MultiFormatWriter().encode(t.encode(),com.google.zxing.BarcodeFormat.QR_CODE,300,300);
         assertEquals(300,matrix.getWidth());assertTrue(matrix.getTopLeftOnBit()!=null);
     }
+    private android.widget.Button button(android.view.View v,String text){
+        if(v instanceof android.widget.Button&&text.contentEquals(((android.widget.Button)v).getText()))return (android.widget.Button)v;
+        if(v instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)v;for(int i=0;i<group.getChildCount();i++){android.widget.Button found=button(group.getChildAt(i),text);if(found!=null)return found;}}
+        return null;
+    }
+    @Test public void actualNativeUi()throws Exception{
+        android.app.Instrumentation ins=InstrumentationRegistry.getInstrumentation();
+        android.content.Intent intent=new android.content.Intent(ins.getTargetContext(),MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        android.app.Activity act=ins.startActivitySync(intent);
+        try{ins.waitForIdleSync();ins.runOnMainSync(()->{
+            android.view.View root=act.getWindow().getDecorView();
+            assertTrue(act.getApplicationInfo().icon!=0);
+            android.widget.Button nr=button(root,"Nhận file"),sg=button(root,"Gửi file");
+            assertNotNull(nr);assertNotNull(sg);assertTrue(nr.isSelected());
+            android.widget.Button receive=button(root,"Bắt đầu nhận"),copy=button(root,"Sao chép"),choose=button(root,"Chọn ảnh / file");
+            assertNotNull(receive);assertNotNull(copy);assertNotNull(choose);
+            assertTrue(receive.isShown());assertFalse(choose.isShown());assertFalse(copy.isEnabled());
+            assertNotNull(receive.getCompoundDrawablesRelative()[0]);
+            assertNotEquals(receive.getCurrentTextColor(),copy.getCurrentTextColor());
+            sg.performClick();assertTrue(sg.isSelected());assertTrue(choose.isShown());assertFalse(receive.isShown());assertTrue(button(root,"Dừng").isShown());
+            nr.performClick();assertTrue(receive.isShown());assertFalse(choose.isShown());
+        });}finally{ins.runOnMainSync(act::finish);}
+    }
     @Test public void actualAndroidTlsLoopback()throws Exception{
         File source=File.createTempFile("test-",".bin",cache());Files.write(source.toPath(),FIXTURE);ExecutorService pool=Executors.newSingleThreadExecutor();
         TransferProtocol.Cancel rCancel=new TransferProtocol.Cancel(),sCancel=new TransferProtocol.Cancel();

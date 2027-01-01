@@ -5,6 +5,16 @@ import android.content.*;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.ColorFilter;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -32,7 +42,11 @@ public final class MainActivity extends Activity {
     private volatile CompletableFuture<Uri> saveDecision;
     private AlertDialog activeDialog,qrDialog;
     private boolean picker,closing,addressesInitialized;
-    private int bg,card,fg,muted,accent,border;
+    private int bg,card,fg,muted,accent,border,buttonBg,inputBg,disabledBg,disabledFg,accentInk,danger;
+    private LinearLayout receiveCard,sendCard;
+    private Button receiveTab,sendTab;
+    private TextView receiveHint;
+    private boolean showingReceive=true;
     private Spinner ip; private TextView status,selectedFile,receiveCode,shortCode;
     private EditText sendCode;
     private Button receive,copy,qr,find,scan,choose,send,stop;
@@ -43,26 +57,46 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);worker.execute(TransferProtocol::cleanAbandonedKeys);boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        bg=Color.parseColor(dark?"#0A0F1C":"#EAF1F7");card=Color.parseColor(dark?"#142036":"#FFFFFF");fg=Color.parseColor(dark?"#F1F5F9":"#10263E");muted=Color.parseColor(dark?"#A5B9CD":"#526980");accent=Color.parseColor(dark?"#0E7490":"#087EA4");border=Color.parseColor(dark?"#314563":"#CEDCE9");
-        getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
+        bg=Color.parseColor(dark?"#0A0F1C":"#F1F5F9");card=Color.parseColor(dark?"#121C30":"#FFFFFF");fg=Color.parseColor(dark?"#F1F5F9":"#0F172A");muted=Color.parseColor(dark?"#94A3B8":"#475569");accent=Color.parseColor(dark?"#0E7490":"#0369A1");border=Color.parseColor(dark?"#22304A":"#CBD5E1");
+        buttonBg=Color.parseColor(dark?"#1C2B48":"#EEF2F7");inputBg=Color.parseColor(dark?"#0C1322":"#F8FAFC");disabledBg=Color.parseColor(dark?"#182235":"#E7ECF2");disabledFg=Color.parseColor(dark?"#74849B":"#718196");accentInk=Color.parseColor(dark?"#38BDF8":"#0369A1");danger=Color.parseColor(dark?"#F87171":"#B91C1C");
+        getWindow().setStatusBarColor(card);getWindow().setNavigationBarColor(card);
+        if(!dark)getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        LinearLayout root=column();root.setBackgroundColor(bg);
+        LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);header.setGravity(Gravity.CENTER_VERTICAL);header.setBackgroundColor(card);header.setPadding(dp(16),dp(10),dp(16),dp(10));
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.syspulse_logo);logo.setContentDescription("Logo SysPulse");
+        header.addView(logo,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout identity=column();LinearLayout.LayoutParams idp=new LinearLayout.LayoutParams(0,-2,1);idp.setMargins(dp(10),0,0,0);header.addView(identity,idp);
+        TextView title=label("SysPulse Connect",19);title.setTypeface(null,1);title.setPadding(0,0,0,0);identity.addView(title);
+        TextView subtitle=label("Kết nối LAN · v0.1.1",12);subtitle.setTextColor(muted);subtitle.setPadding(0,dp(2),0,0);identity.addView(subtitle);
+        TextView badge=label("TEST",10);badge.setTextColor(accentInk);badge.setTypeface(null,1);badge.setGravity(Gravity.CENTER);badge.setBackground(round(inputBg,border,6));badge.setPadding(dp(7),dp(4),dp(7),dp(4));header.addView(badge);
+        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(bg);
-        LinearLayout content=column();content.setPadding(dp(16),dp(12),dp(16),dp(18));scroll.addView(content);
-        TextView title=label("SysPulse Connect",22);title.setTypeface(null,1);content.addView(title);
-        TextView subtitle=label("TRUYỀN FILE LAN · TEST 0.1.0",12);subtitle.setTextColor(muted);content.addView(subtitle);
-        LinearLayout receiveCard=box(content,"Nhận file");
-        ip=new Spinner(this);receiveCard.addView(ip,new LinearLayout.LayoutParams(-1,dp(46)));
-        receiveCode=label("Chưa mở phiên nhận",12);receiveCode.setTextIsSelectable(false);receiveCard.addView(receiveCode);
-        shortCode=label("",15);shortCode.setTextIsSelectable(false);receiveCard.addView(shortCode);
-        LinearLayout row=row(receiveCard);receive=button(row,"Bắt đầu nhận",true);copy=button(row,"Sao chép",false);qr=button(row,"Mã QR",false);
-        LinearLayout sendCard=box(content,"Gửi file");
-        LinearLayout sr=row(sendCard);find=button(sr,"Tìm thiết bị",false);scan=button(sr,"Quét QR",false);
-        sendCode=new EditText(this);sendCode.setTextColor(fg);sendCode.setHintTextColor(muted);sendCode.setTextSize(14);sendCode.setHint("Mã SP1 hoặc mã ngắn của máy nhận");sendCode.setSingleLine(false);sendCode.setMinLines(2);sendCode.setMaxLines(4);sendCode.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1024)});sendCode.setBackground(round(card,border,6));sendCode.setPadding(dp(10),dp(8),dp(10),dp(8));sendCard.addView(sendCode,new LinearLayout.LayoutParams(-1,dp(82)));
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout content=column();content.setPadding(dp(14),dp(8),dp(14),dp(12));scroll.addView(content);
+        LinearLayout network=box(content,"Mạng kết nối","wifi");
+        ip=new Spinner(this);ip.setBackground(round(inputBg,border,6));ip.setPadding(dp(9),0,dp(3),0);ip.setContentDescription("Chọn địa chỉ IPv4 mạng LAN");network.addView(ip,new LinearLayout.LayoutParams(-1,dp(44)));
+        LinearLayout tabs=row(content);receiveTab=button(tabs,"Nhận file",false,"receive");sendTab=button(tabs,"Gửi file",false,"send");
+        receiveCard=box(content,"Nhận file","receive");
+        receiveHint=label("Mở phiên nhận để máy kia tìm thấy thiết bị.",13);receiveHint.setTextColor(muted);receiveCard.addView(receiveHint);
+        receiveCode=label("Chưa mở phiên nhận",12);receiveCode.setVisibility(View.GONE);receiveCard.addView(receiveCode);
+        shortCode=label("",16);shortCode.setTypeface(android.graphics.Typeface.MONOSPACE,1);shortCode.setTextIsSelectable(false);shortCode.setGravity(Gravity.CENTER);shortCode.setBackground(round(inputBg,border,6));shortCode.setVisibility(View.GONE);receiveCard.addView(shortCode,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout r1=row(receiveCard);receive=button(r1,"Bắt đầu nhận",true,"receive");
+        LinearLayout rCopy=row(receiveCard);copy=button(rCopy,"Sao chép",false,"copy");qr=button(rCopy,"Mã QR",false,"qr");
+        sendCard=box(content,"Gửi file","send");
+        LinearLayout sr=row(sendCard);find=button(sr,"Tìm thiết bị",false,"search");scan=button(sr,"Quét QR",false,"scan");
+        TextView codeLabel=label("Mã ghép thiết bị",13);codeLabel.setTextColor(muted);sendCard.addView(codeLabel);
+        sendCode=new EditText(this);sendCode.setTextColor(fg);sendCode.setHintTextColor(muted);sendCode.setTextSize(14);sendCode.setHint("Nhập mã ngắn hoặc mã SP1");sendCode.setSingleLine(false);sendCode.setMinLines(2);sendCode.setMaxLines(4);sendCode.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1024)});sendCode.setBackground(round(inputBg,border,6));sendCode.setPadding(dp(10),dp(8),dp(10),dp(8));sendCard.addView(sendCode,new LinearLayout.LayoutParams(-1,dp(70)));
         selectedFile=label("Chưa chọn file",13);selectedFile.setTextColor(muted);sendCard.addView(selectedFile);
-        LinearLayout r2=row(sendCard);choose=button(r2,"Chọn ảnh / file",false);send=button(r2,"Gửi file",true);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));content.addView(progress,new LinearLayout.LayoutParams(-1,dp(14)));
-        status=label("Chỉ truyền trong mạng riêng. Không chạy nền.",13);status.setPadding(0,dp(5),0,dp(5));content.addView(status);
-        LinearLayout end=row(content);stop=button(end,"Dừng",false);
-        setContentView(scroll);
+        LinearLayout select=row(sendCard);choose=button(select,"Chọn ảnh / file",false,"folder");
+        LinearLayout sendRow=row(sendCard);send=button(sendRow,"Gửi file",true,"send");
+        LinearLayout footer=column();footer.setBackgroundColor(card);footer.setPadding(dp(14),dp(6),dp(14),dp(7));
+        LinearLayout footerRow=new LinearLayout(this);footerRow.setOrientation(LinearLayout.HORIZONTAL);footerRow.setGravity(Gravity.CENTER_VERTICAL);footer.addView(footerRow);
+        status=label("Sẵn sàng · Chỉ truyền trong LAN",12);status.setTextColor(muted);status.setPadding(0,dp(4),dp(5),dp(4));footerRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        stop=makeButton("Dừng",false,"stop");stop.setTextColor(stateText(danger));footerRow.addView(stop,new LinearLayout.LayoutParams(dp(94),dp(44)));
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(accent));footer.addView(progress,new LinearLayout.LayoutParams(-1,dp(8)));
+        root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
+        setContentView(root);
+        receiveTab.setOnClickListener(v->showPanel(true));sendTab.setOnClickListener(v->showPanel(false));showPanel(true);
         refreshAddresses();setBusy(false);
         receive.setOnClickListener(v->startReceive());copy.setOnClickListener(v->{String s=receiveCode.getText().toString();if(session!=null&&s.startsWith("SP1:")){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("SysPulse pairing",s));status.setText("Chỉ chia sẻ mã với thiết bị tin cậy.");}});
         qr.setOnClickListener(v->showQr());find.setOnClickListener(v->findPeers());
@@ -74,9 +108,45 @@ public final class MainActivity extends Activity {
     private LinearLayout column(){LinearLayout p=new LinearLayout(this);p.setOrientation(LinearLayout.VERTICAL);return p;}
     private TextView label(String s,int sp){TextView t=new TextView(this);t.setText(s);t.setTextColor(fg);t.setTextSize(sp);t.setPadding(0,dp(5),0,dp(5));return t;}
     private GradientDrawable round(int color,int line,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));d.setStroke(dp(1),line);return d;}
-    private LinearLayout box(LinearLayout parent,String title){LinearLayout b=column();b.setBackground(round(card,border,8));b.setPadding(dp(12),dp(9),dp(12),dp(10));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(10),0,dp(8));parent.addView(b,p);TextView t=label(title,17);t.setTypeface(null,1);b.addView(t);return b;}
+    private LinearLayout box(LinearLayout parent,String title,String icon){LinearLayout b=column();b.setBackground(round(card,border,8));b.setPadding(dp(12),dp(10),dp(12),dp(10));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(6),0,dp(6));parent.addView(b,p);TextView t=label(title,16);t.setTypeface(null,1);t.setCompoundDrawablePadding(dp(7));t.setCompoundDrawablesRelativeWithIntrinsicBounds(new Glyph(icon,ColorStateList.valueOf(accentInk)),null,null,null);b.addView(t);return b;}
     private LinearLayout row(LinearLayout p){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);p.addView(r,new LinearLayout.LayoutParams(-1,-2));return r;}
-    private Button button(LinearLayout row,String text,boolean primary){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(12);b.setTextColor(primary?Color.WHITE:fg);b.setBackground(round(primary?accent:card,border,6));b.setPadding(dp(4),dp(5),dp(4),dp(5));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(46),1);p.setMargins(dp(2),dp(6),dp(2),dp(6));row.addView(b,p);return b;}
+    private ColorStateList stateText(int normal){return new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_selected},new int[]{}},new int[]{disabledFg,Color.WHITE,normal});}
+    private Drawable buttonBackground(boolean primary){
+        StateListDrawable states=new StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled},round(disabledBg,border,6));
+        states.addState(new int[]{android.R.attr.state_selected},round(accent,accent,6));
+        states.addState(new int[]{},round(primary?accent:buttonBg,primary?accent:border,6));
+        return new RippleDrawable(ColorStateList.valueOf(0x2538BDF8),states,null);
+    }
+    private Button makeButton(String text,boolean primary,String icon){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(13);b.setTypeface(null,1);b.setTextColor(stateText(primary?Color.WHITE:fg));b.setBackground(buttonBackground(primary));b.setStateListAnimator(null);b.setElevation(0);b.setMinHeight(0);b.setMinimumHeight(0);b.setMinWidth(0);b.setMinimumWidth(0);b.setGravity(Gravity.CENTER);b.setPadding(dp(8),dp(5),dp(8),dp(5));b.setCompoundDrawablePadding(dp(6));b.setCompoundDrawablesRelativeWithIntrinsicBounds(new Glyph(icon,stateText(primary?Color.WHITE:fg)),null,null,null);return b;}
+    private Button button(LinearLayout row,String text,boolean primary,String icon){Button b=makeButton(text,primary,icon);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(46),1);p.setMargins(dp(2),dp(4),dp(2),dp(4));row.addView(b,p);return b;}
+    private void showPanel(boolean receiveMode){showingReceive=receiveMode;receiveCard.setVisibility(receiveMode?View.VISIBLE:View.GONE);sendCard.setVisibility(receiveMode?View.GONE:View.VISIBLE);receiveTab.setSelected(receiveMode);sendTab.setSelected(!receiveMode);}
+    private final class Glyph extends Drawable{
+        final String type;final ColorStateList colors;final Paint paint=new Paint(3);
+        Glyph(String type,ColorStateList colors){this.type=type;this.colors=colors;}
+        @Override public int getIntrinsicWidth(){return dp(18);}
+        @Override public int getIntrinsicHeight(){return dp(18);}
+        @Override public boolean isStateful(){return colors.isStateful();}
+        @Override protected boolean onStateChange(int[] state){invalidateSelf();return true;}
+        @Override public void setAlpha(int alpha){paint.setAlpha(alpha);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);invalidateSelf();}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        void stroke(Canvas c,float... a){Path p=new Path();p.moveTo(a[0],a[1]);for(int i=2;i<a.length;i+=2)p.lineTo(a[i],a[i+1]);c.drawPath(p,paint);}
+        @Override public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/24f,getBounds().height()/24f);
+            paint.setColor(colors.getColorForState(getState(),colors.getDefaultColor()));paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.8f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+            switch(type){
+                case "receive":stroke(c,12,3,12,15);stroke(c,7,10,12,15,17,10);stroke(c,4,15,4,21,20,21,20,15);break;
+                case "send":stroke(c,3,11,21,3,14,21,10,14,3,11);stroke(c,10,14,21,3);break;
+                case "copy":c.drawRoundRect(new RectF(8,8,20,21),2,2,paint);stroke(c,15,8,15,3,4,3,4,16,8,16);break;
+                case "qr":for(int[] q:new int[][]{{3,3},{15,3},{3,15}}){c.drawRect(q[0],q[1],q[0]+6,q[1]+6,paint);c.drawPoint(q[0]+3,q[1]+3,paint);}stroke(c,15,15,18,15,18,21);stroke(c,21,15,21,18);stroke(c,15,19,15,21);break;
+                case "scan":stroke(c,8,3,3,3,3,8);stroke(c,16,3,21,3,21,8);stroke(c,3,16,3,21,8,21);stroke(c,16,21,21,21,21,16);stroke(c,5,12,19,12);break;
+                case "search":c.drawCircle(10.5f,10.5f,6.5f,paint);stroke(c,15.5f,15.5f,21,21);break;
+                case "folder":stroke(c,3,20,3,5,10,5,13,8,21,8,21,20,3,20);break;
+                case "wifi":c.drawArc(new RectF(1,3,23,21),218,104,false,paint);c.drawArc(new RectF(5,7,19,21),218,104,false,paint);c.drawArc(new RectF(9,11,15,21),218,104,false,paint);c.drawPoint(12,20,paint);break;
+                case "chevron":stroke(c,6,9,12,15,18,9);break;
+                case "stop":c.drawRoundRect(new RectF(5,5,19,19),2,2,paint);break;
+            }c.restore();}
+    }
     static int addressSelection(List<InetAddress> current,InetAddress previous,boolean initial){
         if(previous!=null){int n=current.indexOf(previous);return n<0?0:n+1;}
         return initial&&current.size()==1?1:0;
@@ -87,10 +157,13 @@ public final class MainActivity extends Activity {
         addressesInitialized=true;addresses=current;
         List<String> labels=new ArrayList<>();labels.add(addresses.isEmpty()?"Chưa có IPv4 LAN":"Chọn IPv4 LAN");
         for(InetAddress a:addresses)labels.add(a.getHostAddress());
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);ip.setAdapter(adapter);ip.setSelection(selection);
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
+            @Override public View getView(int pos,View view,android.view.ViewGroup parent){TextView t=(TextView)super.getView(pos,view,parent);t.setTextColor(fg);t.setTextSize(14);t.setCompoundDrawablePadding(dp(7));t.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,new Glyph("chevron",ColorStateList.valueOf(muted)),null);return t;}
+            @Override public View getDropDownView(int pos,View view,android.view.ViewGroup parent){TextView t=(TextView)super.getDropDownView(pos,view,parent);t.setTextColor(fg);t.setBackgroundColor(card);return t;}
+        };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);ip.setAdapter(adapter);ip.setSelection(selection);
     }
     private InetAddress local(){int n=ip.getSelectedItemPosition()-1;return n>=0&&n<addresses.size()?addresses.get(n):null;}
-    private void setBusy(boolean busy){receive.setEnabled(!busy);find.setEnabled(!busy);scan.setEnabled(!busy);choose.setEnabled(!busy);send.setEnabled(!busy);ip.setEnabled(!busy);sendCode.setEnabled(!busy);stop.setEnabled(busy);boolean code=busy&&receiveCode.getText().toString().startsWith("SP1:");copy.setEnabled(code);qr.setEnabled(code);}
+    private void setBusy(boolean busy){receiveTab.setEnabled(!busy);sendTab.setEnabled(!busy);receive.setEnabled(!busy);find.setEnabled(!busy);scan.setEnabled(!busy);choose.setEnabled(!busy);send.setEnabled(!busy);ip.setEnabled(!busy);sendCode.setEnabled(!busy);stop.setEnabled(busy);boolean code=busy&&receiveCode.getText().toString().startsWith("SP1:");copy.setEnabled(code);qr.setEnabled(code);shortCode.setVisibility(code?View.VISIBLE:View.GONE);receiveHint.setText(code?"Đang chờ kết nối · Mã dùng một lần":"Mở phiên nhận để máy kia tìm thấy thiết bị.");}
     private void confirm(String msg,Runnable yes){new AlertDialog.Builder(this).setTitle("Xác nhận").setMessage(msg).setNegativeButton("Hủy",null).setPositiveButton("Đồng ý",(d,w)->yes.run()).show();}
     private interface Work{String go(TransferProtocol.Cancel c)throws Exception;}
     private void run(Work work){
