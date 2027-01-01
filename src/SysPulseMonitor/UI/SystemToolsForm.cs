@@ -41,7 +41,7 @@ internal sealed class SystemToolsForm : Form
         var headers=Vi?new[]{"Ứng dụng / PID","CPU","RAM","Loại"}:new[]{"App / PID","CPU","RAM","Type"};
         for(int i=0;i<_processGrid.Columns.Count;i++)_processGrid.Columns[i].HeaderText=headers[i];
         foreach(DataGridViewRow row in _processGrid.Rows)if(row.Tag is TopProcessInfo item)row.Cells[3].Value=item.HasWindow?(Vi?"Có cửa sổ":"Window"):(Vi?"Không có cửa sổ":"No window");
-        RefreshAdvice(_adviceProfile);UpdatePlanText();_tabs.Invalidate();ResumeLayout(true);
+        RefreshAdvice(_adviceProfile);UpdatePlanText();ActionRowLayout.RefreshTree(this);_tabs.Invalidate();ResumeLayout(true);
     }
 
     internal SystemToolsForm(AppSettings settings,Func<HardwareSnapshot> snapshot,Action<string,string,bool> notify)
@@ -107,13 +107,13 @@ internal sealed class SystemToolsForm : Form
         var scheduleActions=Flow();
         _start.Text=T("Đặt hẹn giờ","Schedule");_start.AutoSize=true;_start.Height=30;ThemePalette.StylePrimaryButton(_start);_start.Click+=(_,_)=>Schedule();
         _cancel.Text=T("Hủy lịch","Cancel timer");_cancel.AutoSize=true;_cancel.Height=30;ThemePalette.StyleNeutralButton(_cancel);_cancel.Click+=(_,_)=>{_plan.Cancel();UpdatePlanText();};
-        scheduleActions.Controls.AddRange(new Control[]{_start,_cancel});
+        scheduleActions.Controls.AddRange(new Control[]{_start,_cancel});ActionRowLayout.Apply(scheduleActions,30);
         var immediate=Flow();
         immediate.Controls.Add(Btn(T("Tắt máy ngay","Shut down now"),()=>ConfirmImmediate(LocalPowerAction.Shutdown)));
         immediate.Controls.Add(Btn(T("Khởi động lại ngay","Restart now"),()=>ConfirmImmediate(LocalPowerAction.Restart)));
         immediate.Controls.Add(Btn(T("Ngủ","Sleep"),()=>ConfirmImmediate(LocalPowerAction.Sleep)));
-        immediate.Controls.Add(Btn(T("Khóa màn hình","Lock"),()=>ConfirmImmediate(LocalPowerAction.Lock)));
-        page.Controls.Add(immediate);page.Controls.Add(_status);page.Controls.Add(scheduleActions);page.Controls.Add(timing);page.Controls.Add(intro);
+        immediate.Controls.Add(Btn(T("Khóa màn hình","Lock"),()=>ConfirmImmediate(LocalPowerAction.Lock)));ActionRowLayout.Apply(immediate,30);
+        ActionRowLayout.Apply(timing,30);page.Controls.Add(immediate);page.Controls.Add(_status);page.Controls.Add(scheduleActions);page.Controls.Add(timing);page.Controls.Add(intro);
         page.Controls.Add(new Label{Text=T("Không thể tự bật nguồn máy đã tắt hẳn; cần hỗ trợ đánh thức từ phần cứng/thiết bị khác.","A powered-off PC cannot start itself through this app; supported hardware/external wake is required."),Dock=DockStyle.Bottom,Height=46});
     }
 
@@ -196,7 +196,7 @@ internal sealed class SystemToolsForm : Form
         closeActions.Controls.Add(Btn(T("Buộc dừng ứng dụng treo","Force close hung app"),()=>CloseSelected(true)));
         foreach(string col in (Vi?new[]{"Ứng dụng / PID","CPU","RAM","Loại"}:new[]{"App / PID","CPU","RAM","Type"})) _processGrid.Columns.Add(col,col);
         ThemePalette.StyleDataGridView(_processGrid);
-        page.Controls.Add(_processGrid);page.Controls.Add(closeActions);page.Controls.Add(actions);
+        ActionRowLayout.Apply(actions,30);ActionRowLayout.Apply(closeActions,30);page.Controls.Add(_processGrid);page.Controls.Add(closeActions);page.Controls.Add(actions);
         page.Controls.Add(new Label{Text=T("Không tự dừng tiến trình hệ thống. Yêu cầu đóng chỉ dùng với cửa sổ ứng dụng đã xác minh. Tác vụ nền hoặc treo cứng: xem Task Manager.","No automatic system-process termination. Close request only for a verified app window. Use Task Manager for background or unresponsive processes."),Height=57,Dock=DockStyle.Bottom});
     }
     private void RefreshProcesses()
@@ -248,7 +248,7 @@ internal sealed class SystemToolsForm : Form
         buttons.Controls.Add(Btn("Windows 11",()=>OpenWindowsTool("https://learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements")));
         buttons.Controls.Add(Btn(T("Yêu cầu AutoCAD","AutoCAD requirements"),()=>OpenWindowsTool("https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Which-hardware-components-are-significant-for-the-use-of-AutoCAD.html")));
         _advice.BackColor=ThemePalette.BgCard;_advice.ForeColor=ThemePalette.TextPrimary;
-        page.Controls.Add(_advice);page.Controls.Add(buttons);
+        ActionRowLayout.Apply(buttons,30);page.Controls.Add(_advice);page.Controls.Add(buttons);
     }
     private void RefreshAdvice(string profile){_adviceProfile=profile;_advice.Text=WorkloadAdviceService.Describe(_snapshot(),Vi,profile);}
 }

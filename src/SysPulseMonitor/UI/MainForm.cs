@@ -392,6 +392,7 @@ internal sealed class MainForm : Form
         _softwarePanel.RebuildUi();
         _lunarPanel.RefreshLanguage();
         _settingsPanel.RebuildUi();
+        ActionRowLayout.RefreshTree(this);
         UpdateSnapshot(_lastSnapshot);
         _onSettingsChanged();
     }

@@ -88,6 +88,8 @@ internal sealed class SoftwareInstallerPanel : Panel
 
     public void RebuildUi()
     {
+        int savedCategory=_cmbCategory!=null&&!_cmbCategory.IsDisposed?Math.Max(0,_cmbCategory.SelectedIndex):0;
+        string savedFilter=_txtFilter!=null&&!_txtFilter.IsDisposed?_txtFilter.Text:"";
         if (_txtLog != null && !_txtLog.IsDisposed)
         {
             string cur = _txtLog.Text;
@@ -104,9 +106,9 @@ internal sealed class SoftwareInstallerPanel : Panel
         bool vi = _settings.IsVietnamese;
 
         // 1. Top Status + Mode Switch Bar
-        var topBar = new Panel { Dock = DockStyle.Top, Height = 78, BackColor = ThemePalette.BgCard, Tag = "card", Padding = new Padding(12, 7, 12, 7) };
+        var topBar = new Panel { Dock = DockStyle.Top, Height = 86, BackColor = ThemePalette.BgCard, Tag = "card", Padding = new Padding(12, 7, 12, 7) };
 
-        var modeFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, BackColor = Color.Transparent };
+        var modeFlow = new FlowLayoutPanel { Name="SoftwareModeActions",Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, BackColor = Color.Transparent };
         _btnModeCatalog = MakeButton(vi ? $"Kho Phần mềm ({SoftwareCatalogService.Catalog.Count})" : $"Curated Catalog ({SoftwareCatalogService.Catalog.Count})", 164, _activeSubMode == 0);
         _btnModeCatalog.Click += (_, _) => SwitchSubMode(0);
 
@@ -144,6 +146,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         topBar.Controls.Add(modeFlow);
         topBar.Controls.Add(_lblWingetStatus);
         topBar.Controls.Add(_btnGetWinget);
+        ActionRowLayout.Apply(modeFlow,30,heightOwner:topBar);
 
         // 2. Bottom Live Progress & Log Console
         var logCard = new Panel { Dock = DockStyle.Bottom, Height = 152, BackColor = ThemePalette.BgCard, Tag = "card", Padding = new Padding(12, 8, 12, 10) };
@@ -208,6 +211,8 @@ internal sealed class SoftwareInstallerPanel : Panel
 
         UpdateWingetBanner();
         SwitchSubMode(_activeSubMode);
+        _cmbCategory.SelectedIndex=Math.Clamp(savedCategory,0,_cmbCategory.Items.Count-1);
+        _txtFilter.Text=savedFilter;
         PopulateCatalogGrid();
         SetActionButtonsEnabled(!_isBusy);
         ResumeLayout(true);
@@ -262,7 +267,8 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnInstallSelected.Height = 29;
         _btnInstallSelected.Click += async (_, _) => await InstallSelectedCatalogAsync();
 
-        row1.Controls.AddRange(new Control[] { _cmbCategory, _txtFilter, _btnInstallSelected, _lblSelectedCount });
+        row1.Name="SoftwareFilterActions";row1.Controls.AddRange(new Control[] { _cmbCategory, _txtFilter, _btnInstallSelected, _lblSelectedCount });
+        ActionRowLayout.Apply(row1,30);
 
         // Row 2: One-click preset packs
         var row2 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Color.Transparent, Padding = new Padding(0, 2, 0, 2) };
@@ -274,7 +280,8 @@ internal sealed class SoftwareInstallerPanel : Panel
         var bDev = MakeMiniPreset(vi ? "Lập trình viên" : "Developer Pack", () => SelectPreset(p => p.RecommendedDev));
         var bClear = MakeMiniPreset(vi ? "Bỏ chọn hết" : "Clear Selection", () => { _selectedIds.Clear(); PopulateCatalogGrid(); });
 
-        row2.Controls.AddRange(new Control[] { lblPreset, bOffice, bFresh, bTech, bDev, bClear });
+        row2.Name="SoftwarePresetActions";row2.Controls.AddRange(new Control[] { lblPreset, bOffice, bFresh, bTech, bDev, bClear });
+        ActionRowLayout.Apply(row2,28);
 
         filterCard.Controls.Add(row2);
         filterCard.Controls.Add(row1);
@@ -366,7 +373,8 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnInstallOnline.Height = 29;
         _btnInstallOnline.Click += async (_, _) => await InstallSelectedOnlineRowAsync();
 
-        bar.Controls.AddRange(new Control[] { _txtOnlineQuery, _btnOnlineSearch, _btnInstallOnline });
+        bar.Name="SoftwareSearchActions";bar.Controls.AddRange(new Control[] { _txtOnlineQuery, _btnOnlineSearch, _btnInstallOnline });
+        ActionRowLayout.Apply(bar,30);
 
         _dgvOnline = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvOnline);
@@ -414,7 +422,8 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnImportList.Height = 29;
         _btnImportList.Click += async (_, _) => await ImportAppsJsonAsync();
 
-        bar.Controls.AddRange(new Control[] { _btnCheckUpgrades, _btnUpgradeAll, _btnLoadInstalled, _btnActionSelected, _btnExportList, _btnImportList });
+        bar.Name="SoftwareManageActions";bar.Controls.AddRange(new Control[] { _btnCheckUpgrades, _btnUpgradeAll, _btnLoadInstalled, _btnActionSelected, _btnExportList, _btnImportList });
+        ActionRowLayout.Apply(bar,30);
 
         _dgvManage = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvManage);
@@ -631,6 +640,7 @@ internal sealed class SoftwareInstallerPanel : Panel
         bool vi=_settings.IsVietnamese;
         _manageShowingUpgrades=_manageRead.Kind!=SoftwareCatalogService.ReadKind.Installed;
         _btnActionSelected.Text=_manageShowingUpgrades?(vi?"Cập nhật dòng chọn":"Upgrade selected"):(vi?"Gỡ cài đặt dòng chọn":"Uninstall selected");
+        if(_btnActionSelected.Parent is FlowLayoutPanel actionRow)ActionRowLayout.Apply(actionRow,30);
         _dgvManage.Rows.Clear();
         foreach(var item in _manageRead.Rows)
         {
@@ -851,7 +861,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             Height = 30,
             Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
             Cursor = Cursors.Hand,
-            Margin = new Padding(0, 0, 8, 0)
+            Margin = new Padding(0, 3, 8, 3)
         };
         if (accent) ThemePalette.StylePrimaryButton(b);
         else ThemePalette.StyleNeutralButton(b);
@@ -868,7 +878,7 @@ internal sealed class SoftwareInstallerPanel : Panel
             Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
             Cursor = Cursors.Hand,
             Padding = new Padding(6, 0, 6, 0),
-            Margin = new Padding(0, 1, 6, 0)
+            Margin = new Padding(0, 3, 8, 3)
         };
         ThemePalette.StyleNeutralButton(b, accentText: true);
         b.Click += (_, _) => onClick();

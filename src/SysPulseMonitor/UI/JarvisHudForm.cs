@@ -580,7 +580,7 @@ internal sealed class JarvisHudForm : Form
                 Height = 26,
                 Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
                 Padding = new Padding(4, 0, 4, 0),
-                Margin = new Padding(0, 2, 5, 2),
+                Margin = new Padding(0, 3, 8, 3),
                 Cursor = Cursors.Hand
             };
             b.Width = Math.Max(68, TextRenderer.MeasureText(label, b.Font).Width + b.Padding.Horizontal + 22);
@@ -877,7 +877,7 @@ internal sealed class JarvisHudForm : Form
                     Height = 27,
                     Font = new Font("Segoe UI", 7.9f, FontStyle.Bold),
                     Padding = new Padding(6, 0, 6, 0),
-                    Margin = new Padding(0, 0, 6, 4),
+                    Margin = new Padding(0, 3, 8, 3),
                     Cursor = Cursors.Hand
                 };
                 ThemePalette.StyleNeutralButton(btn, accentText: true);

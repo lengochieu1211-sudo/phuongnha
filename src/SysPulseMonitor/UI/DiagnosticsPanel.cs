@@ -223,6 +223,7 @@ internal sealed class DiagnosticsPanel : Panel
 
         btnPanel.Controls.Add(_btnExportDiag);
         btnPanel.Controls.Add(_btnRunHealth);
+        ActionRowLayout.Apply(btnPanel,32);
 
         top.Controls.Add(_lblHealthSummary);
         top.Controls.Add(btnPanel);
@@ -247,7 +248,7 @@ internal sealed class DiagnosticsPanel : Panel
     {
         var card=CreateCard(vi?"Xu hướng nhiệt và bảo trì":"Thermal trends and maintenance");
         card.Name="thermalHistoryCard";
-        var select=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false,BackColor=Color.Transparent};
+        var select=new FlowLayoutPanel{Name="ThermalSelectors",Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=Color.Transparent};
         select.Controls.Add(MakeCaption(vi?"Khoảng:":"Window:"));
         _thermalWindow=MakeCombo(vi?new[]{"15 phút","1 giờ","24 giờ"}:new[]{"15 min","1 hour","24 hours"},Math.Clamp(_thermalWindowIndex,0,2),106);
         _thermalWindow.Name="ThermalHistoryWindow";
@@ -256,6 +257,7 @@ internal sealed class DiagnosticsPanel : Panel
         _thermalComponent=MakeCombo(vi?new[]{"CPU","GPU","Ổ nóng nhất"}:new[]{"CPU","GPU","Hottest drive"},Math.Clamp(_thermalComponentIndex,0,2),118);
         _thermalComponent.Name="ThermalHistoryComponent";
         select.Controls.Add(_thermalComponent);
+        ActionRowLayout.Apply(select,30);
         _thermalWindow.SelectedIndexChanged+=(_,_)=>{_thermalWindowIndex=_thermalWindow.SelectedIndex;_lastThermalUi=DateTime.MinValue;UpdateThermalHistory(_getSnapshot());};
         _thermalComponent.SelectedIndexChanged+=(_,_)=>{_thermalComponentIndex=_thermalComponent.SelectedIndex;_lastThermalUi=DateTime.MinValue;UpdateThermalHistory(_getSnapshot());};
         var note=new Label{Text=vi?"Số đo theo phút trong phiên; đường ngắt tại khoảng thiếu mẫu. Vạch vàng/đỏ: ngưỡng cài đặt.":"Minute samples from this session; gaps break lines. Yellow/red: configured thresholds.",
@@ -378,7 +380,7 @@ internal sealed class DiagnosticsPanel : Panel
     {
         var card=CreateCard(vi?"Theo dõi thay đổi phần cứng":"Hardware change watch");
         card.Name="HardwareBaselineCard";
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Top,Height=40,WrapContents=true,BackColor=Color.Transparent};
+        var buttons=new FlowLayoutPanel{Name="HardwareBaselineActions",Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=Color.Transparent};
         _baselineScan=MakeButton(vi?"Quét thiết bị":"Scan devices",122,true);
         _baselineSave=MakeButton(vi?"Lưu / cập nhật mốc":"Save / update baseline",162,false);
         _baselineAck=MakeButton(vi?"Đánh dấu đã xem":"Acknowledge",132,false);
@@ -390,6 +392,7 @@ internal sealed class DiagnosticsPanel : Panel
                 "SysPulse",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)_baseline!.SaveCurrentBaseline();};
         _baselineAck.Click+=(_,_)=>_baseline!.Acknowledge();
         buttons.Controls.AddRange(new Control[]{_baselineScan,_baselineSave,_baselineAck});
+        ActionRowLayout.Apply(buttons,32);
         var note=new Label{Dock=DockStyle.Top,Height=40,ForeColor=ThemePalette.TextSecondary,Tag="secondary",
             Text=vi?"Lưu mốc một lần để tự kiểm tra khi mở máy. Chỉ cảnh báo thay đổi được xác minh qua hai lần quét; không theo dõi USB mặc định, không kết luận mất cắp.":"Save a baseline once for automatic checks at startup. Changes require two scans; USB excluded by default, no theft verdict."};
         _baselineStatus=new Label{Name="BaselineStatus",Dock=DockStyle.Top,Height=62,ForeColor=ThemePalette.TextPrimary,Tag="primary"};
@@ -560,6 +563,7 @@ internal sealed class DiagnosticsPanel : Panel
 
         flow.Controls.AddRange(new Control[] { btnPixel, btnKb, btnMouse, btnLeft, btnRight, btnSweep, btnBatReport, btnSmartDeep });
         card.Controls.Add(flow);
+        ActionRowLayout.Apply(flow,32);
         card.Resize += (_, _) => LayoutHardwareButtons(card);
         LayoutHardwareButtons(card);
         return card;
@@ -628,6 +632,7 @@ internal sealed class DiagnosticsPanel : Panel
         bar.Controls.Add(_numCutoffTemp);
         bar.Controls.Add(_btnCpuStart);
         bar.Controls.Add(_btnCpuStop);
+        ActionRowLayout.Apply(bar,32);
 
         _pbCpu = new ProgressBar { Dock = DockStyle.Top, Height = 10, Maximum = 100, Style = ProgressBarStyle.Continuous };
         _lblCpuResult = new Label
@@ -676,6 +681,7 @@ internal sealed class DiagnosticsPanel : Panel
         _btnStopDisk=MakeButton(vi?"Dừng":"Stop",70,accent:false);_btnStopDisk.Enabled=false;
         _btnStopDisk.Click+=(_,_)=>_benchCts?.Cancel();
         dBar.Controls.Add(_btnStopDisk);
+        ActionRowLayout.Apply(dBar,32);
 
         _lblDiskResult = new Label
         {
@@ -706,6 +712,7 @@ internal sealed class DiagnosticsPanel : Panel
         _btnStopRam=MakeButton(vi?"Dừng":"Stop",70,accent:false);_btnStopRam.Enabled=false;
         _btnStopRam.Click+=(_,_)=>_benchCts?.Cancel();
         rBar.Controls.Add(_btnStopRam);
+        ActionRowLayout.Apply(rBar,32);
 
         _lblRamResult = new Label
         {
@@ -1268,7 +1275,7 @@ internal sealed class DiagnosticsPanel : Panel
             Height = 32,
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
             Cursor = Cursors.Hand,
-            Margin = new Padding(0, 2, 8, 4)
+            Margin = new Padding(0, 3, 8, 3)
         };
         if (accent) ThemePalette.StylePrimaryButton(b);
         else ThemePalette.StyleNeutralButton(b);

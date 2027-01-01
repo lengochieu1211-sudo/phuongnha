@@ -15,7 +15,7 @@ internal sealed class SystemInventoryPanel : Panel
     public SystemInventoryPanel(bool vi)
     {
         _vi=vi; Dock=DockStyle.Fill; BackColor=ThemePalette.BgCard; Tag="card"; Padding=new Padding(10);
-        var header=new FlowLayoutPanel{Dock=DockStyle.Top,Height=41,WrapContents=true,BackColor=Color.Transparent};
+        var header=new FlowLayoutPanel{Name="InventoryActions",Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=Color.Transparent};
         Button Make(string text,Func<bool,InventoryResult> scan,bool update=false) {
             var b=new Button{Text=text,AutoSize=true,Height=32,MinimumSize=new Size(125,32),Margin=new Padding(0,0,6,4)};
             ThemePalette.StyleNeutralButton(b);
@@ -27,6 +27,7 @@ internal sealed class SystemInventoryPanel : Panel
         ThemePalette.StyleNeutralButton(_cancel);
         _cancel.Click+=(_,_)=>_waitCts?.Cancel();
         header.Controls.Add(_cancel);
+        ActionRowLayout.Apply(header,32);
         _status=new Label{Dock=DockStyle.Top,Height=68,Text=vi?"Quét khi cần. Không tự cài hay sửa trình điều khiển hoặc thay đổi kích hoạt.":"Scan on demand. No driver installation or activation changes.",ForeColor=ThemePalette.TextSecondary,TextAlign=ContentAlignment.MiddleLeft};
         _grid=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect};
         _grid.Columns.Add("name",vi?"Thiết bị / Sản phẩm":"Device / Product");

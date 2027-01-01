@@ -187,3 +187,6 @@ A failed or older-than-30-minute scan is explicitly historical/unverified in Pul
 
 ### TEST 1.4.43 – Finish bilingual display
 Shortened the Vietnamese Driver/activation navigation label to fit the existing layout, retaining the full accessible label. Historical hardware comparison column and detail use Last scan; Current is reserved for fresh evidence. Native width and label assertions follow the actual text.
+
+### TEST 1.4.44 – Consistent action rows
+Shared native spacing for common wrapped action toolbars (8 logical px horizontally, 6 px vertically), adaptive mode/inventory/baseline height, consistent action height and measured text fit, aligned inputs and preserved catalog filter. Rounded corners remain 5/6 DIP. Native geometry across four themes, both languages and desktop/minimum widths; scaled-control fixtures at 96/120/144 equivalent coordinates do not assert physical display-DPI switching.

@@ -42,7 +42,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.43 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.44 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -496,6 +496,65 @@ internal static class Program
             }
         }
         Console.WriteLine("Native winget successful-empty vs failed, verified rows and language state: 8 theme-language combinations PASS");
+        // Actual WinForms action row geometry at desktop and minimum supported widths.
+        // All app-manager submodes plus diagnostics baseline, settings & reminders; no actions invoked.
+        int spacedRows=0;
+        foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+        {
+            settings.ThemeMode=skin;ThemePalette.ApplyTheme(skin);form.ApplyCurrentTheme();
+            foreach(var lang in new[]{"vi","en"})
+            {
+                settings.Language=lang;form.RefreshLanguage();Application.DoEvents();
+                foreach(var width in new[]{1200,form.MinimumSize.Width})
+                {
+                    form.Size=new Size(width,Math.Max(750,form.MinimumSize.Height));Application.DoEvents();
+                    switchTab.Invoke(form,new object[]{7});Application.DoEvents();
+                    var software=(SoftwareInstallerPanel)pages[7];var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                    for(int sub=0;sub<4;sub++)
+                    {
+                        typeof(SoftwareInstallerPanel).GetMethod("SwitchSubMode",flags)!.Invoke(software,new object[]{sub});Application.DoEvents();
+                        spacedRows+=CheckManagedActionRows(software);
+                        if(sub is 0 or 2 or 3)
+                        {
+                            using var shot=new Bitmap(software.Width,software.Height);software.DrawToBitmap(shot,new Rectangle(Point.Empty,software.Size));
+                            shot.Save(Path.Combine("ui-evidence",$"software-spaced-{sub}-{skin}-{lang}-{width}.png"));
+                        }
+                    }
+                    // Changing language rebuilds visible controls without dropping the user's catalog filter/selection.
+                    var cat=(ComboBox)typeof(SoftwareInstallerPanel).GetField("_cmbCategory",flags)!.GetValue(software)!;
+                    var filter=(TextBox)typeof(SoftwareInstallerPanel).GetField("_txtFilter",flags)!.GetValue(software)!;
+                    cat.SelectedIndex=Math.Min(2,cat.Items.Count-1);filter.Text="fixture";int previousCategory=cat.SelectedIndex;
+                    form.RefreshLanguage();Application.DoEvents();
+                    cat=(ComboBox)typeof(SoftwareInstallerPanel).GetField("_cmbCategory",flags)!.GetValue(software)!;
+                    filter=(TextBox)typeof(SoftwareInstallerPanel).GetField("_txtFilter",flags)!.GetValue(software)!;
+                    if(cat.SelectedIndex!=previousCategory||filter.Text!="fixture")throw new Exception("Catalog filter lost on language/layout rebuild");
+                    filter.Clear();cat.SelectedIndex=0;
+                    switchTab.Invoke(form,new object[]{6});Application.DoEvents();
+                    var diag=(DiagnosticsPanel)pages[6];var baselineCard=Descendants(diag).OfType<Panel>().Single(x=>x.Name=="HardwareBaselineCard");
+                    diag.ScrollControlIntoView(baselineCard);Application.DoEvents();spacedRows+=CheckManagedActionRows(diag);
+                    using(var shot=new Bitmap(baselineCard.Width,baselineCard.Height)){baselineCard.DrawToBitmap(shot,new Rectangle(Point.Empty,baselineCard.Size));shot.Save(Path.Combine("ui-evidence",$"baseline-spaced-{skin}-{lang}-{width}.png"));}
+                    foreach(int tab in new[]{8,9}){switchTab.Invoke(form,new object[]{tab});Application.DoEvents();spacedRows+=CheckManagedActionRows(pages[tab]);}
+                }
+            }
+        }
+        // Native scaled-control geometry fixtures at 96/120/144 DPI-equivalent coordinates. This
+        // does not claim that the runner changed physical display DPI.
+        foreach(int dpi in new[]{96,120,144})
+        {
+            int Px(int v)=>(int)Math.Round(v*dpi/96d);
+            using var sample=new Form{ClientSize=new Size(Px(320),Px(150)),StartPosition=FormStartPosition.Manual,Location=new Point(10,10)};
+            var row=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(Px(4))};sample.Controls.Add(row);
+            foreach(string title in new[]{"Quét thiết bị","Lưu mốc","Đánh dấu đã xem","Check updates"})
+            {
+                var button=new Button{Text=title,Width=Px(125),Height=Px(30),Font=new Font("Segoe UI",9f*dpi/96f)};
+                ThemePalette.StyleNeutralButton(button);row.Controls.Add(button);
+            }
+            ActionRowLayout.Space(row,30,true,dpi);RoundedChrome.AttachTree(sample);sample.Show();Application.DoEvents();
+            CheckActionRow(row,Math.Max(1,Px(6)-1),Math.Max(1,Px(6)-1)); 
+            if(row.Controls.Cast<Control>().Select(c=>c.Top).Distinct().Count()<2)throw new Exception("Scaled toolbar did not wrap");
+            using var shot=new Bitmap(sample.Width,sample.Height);sample.DrawToBitmap(shot,new Rectangle(Point.Empty,sample.Size));shot.Save(Path.Combine("ui-evidence",$"toolbar-scaled-{dpi}.png"));
+        }
+        Console.WriteLine($"Native action row geometry: {spacedRows} managed row checks, four themes × VI/EN × two widths, plus 96/120/144 scaled-control fixtures PASS");
         // Compact layouts: field geometry and schedule-specific visibility in every theme/language.
         foreach(var skin in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
         {
@@ -1026,6 +1085,47 @@ internal static class Program
         if(size.Height>label.ClientSize.Height+3)throw new Exception("Label clipped: "+label.Text+" "+size+" / "+label.ClientSize);
     }
 
+    private static int CheckManagedActionRows(Control root)
+    {
+        int count=0;
+        foreach(var row in Descendants(root).OfType<FlowLayoutPanel>().Where(r=>r.Visible&&ActionRowLayout.IsManaged(r)))
+        {
+            int gap=Math.Max(1,(int)Math.Round(6*row.DeviceDpi/96d)-1);
+            CheckActionRow(row,gap,gap);count++;
+        }
+        return count;
+    }
+    private static void CheckActionRow(FlowLayoutPanel row,int hGap,int vGap)
+    {
+        var items=row.Controls.Cast<Control>().Where(c=>c.Visible&&(c is Button or TextBoxBase or ComboBox or NumericUpDown or DateTimePicker)).ToArray();
+        foreach(var c in items)
+        {
+            if(c.Left<0||c.Top<0||c.Right>row.ClientSize.Width+1||c.Bottom>row.ClientSize.Height+1)
+                throw new Exception($"Action row {row.Name} clipped '{c.Text}' bounds={c.Bounds} row={row.ClientSize}");
+            if(c is Button b)
+            {
+                var text=TextRenderer.MeasureText(b.Text,b.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+                if(text.Width>b.ClientSize.Width-4||text.Height>b.ClientSize.Height)throw new Exception("Action label clipped: "+b.Text);
+            }
+        }
+        for(int i=0;i<items.Length;i++)for(int j=i+1;j<items.Length;j++)
+        {
+            var a=items[i];var b=items[j];var overlap=Rectangle.Intersect(a.Bounds,b.Bounds);
+            if(overlap.Width>0&&overlap.Height>0)throw new Exception($"Action controls overlap in {row.Name}: {a.Text} / {b.Text}");
+            bool sameLine=a.Bottom>b.Top&&b.Bottom>a.Top;
+            if(sameLine)
+            {
+                int gap=Math.Max(a.Left,b.Left)-Math.Min(a.Right,b.Right);
+                if(gap<hGap)throw new Exception($"Action horizontal gap {gap}<{hGap} in {row.Name}: {a.Text} / {b.Text}");
+                if(a is Button&&b is Button&&Math.Abs(a.Top-b.Top)>2)throw new Exception("Action buttons not aligned: "+row.Name);
+            }
+            else if(a.Right>b.Left&&b.Right>a.Left)
+            {
+                int gap=Math.Max(a.Top,b.Top)-Math.Min(a.Bottom,b.Bottom);
+                if(gap<vGap)throw new Exception($"Action vertical gap {gap}<{vGap} in {row.Name}: {a.Text} / {b.Text}");
+            }
+        }
+    }
     private static void CheckDialogGeometry(Control root)
     {
         foreach(var control in Descendants(root).Where(c=>c.Visible&&(c is Button or Label)))

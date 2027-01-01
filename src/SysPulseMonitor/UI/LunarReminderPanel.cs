@@ -303,6 +303,7 @@ internal sealed class LunarReminderPanel : Panel
                 vi ? $"Hôm nay: {DateTime.Now:dd/MM/yyyy} • {lunar.FullLabel(true)}" : $"Today: {DateTime.Now:yyyy-MM-dd} • {lunar.FullLabel(false)}"));
         };
         actionRow.Controls.AddRange(new Control[] { _btnAdd, _btnPresetLunar, _btnPresetEye, _btnTestToast });
+        ActionRowLayout.Apply(actionRow,28);
 
         editorCard.Controls.Add(formTbl);
         editorCard.Controls.Add(_lblFormHeader);
@@ -319,7 +320,7 @@ internal sealed class LunarReminderPanel : Panel
         var listToolbar = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 34,
+            AutoSize = true,
             FlowDirection = FlowDirection.RightToLeft,
             BackColor = Color.Transparent,
             Padding = new Padding(0, 4, 0, 0)
@@ -330,6 +331,7 @@ internal sealed class LunarReminderPanel : Panel
         _btnToggleEnable.Click += (_, _) => ToggleSelectedReminder();
         listToolbar.Controls.Add(_btnDelete);
         listToolbar.Controls.Add(_btnToggleEnable);
+        ActionRowLayout.Apply(listToolbar,28);
 
         _dgvReminders = new DataGridView { Dock = DockStyle.Fill };
         ThemePalette.StyleDataGridView(_dgvReminders);
@@ -742,7 +744,7 @@ internal sealed class LunarReminderPanel : Panel
     private static NumericUpDown MakeNum(decimal min, decimal max, decimal val, int w) => new() { Minimum = min, Maximum = max, Value = Math.Clamp(val, min, max), Width = w, BackColor = ThemePalette.BgInput, ForeColor = ThemePalette.TextPrimary, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 8.8f) };
     private static Button MakeSmallBtn(string text, int w)
     {
-        var b = new Button { Text = text, Width = w, Height = 26, Font = new Font("Segoe UI", 8.2f, FontStyle.Bold), Cursor = Cursors.Hand, Margin = new Padding(0, 0, 6, 4) };
+        var b = new Button { Text = text, Width = w, Height = 26, Font = new Font("Segoe UI", 8.2f, FontStyle.Bold), Cursor = Cursors.Hand, Margin = new Padding(0, 3, 8, 3) };
         ThemePalette.StyleNeutralButton(b);
         return b;
     }

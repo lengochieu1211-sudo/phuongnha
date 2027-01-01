@@ -633,6 +633,7 @@ internal sealed class SettingsPanel : Panel
         viBtnRow.Controls.Add(btnTestVoice);
         viBtnRow.Controls.Add(btnInstallLocal);
         viBtnRow.Controls.Add(btnInstallViVoice);
+        ActionRowLayout.Apply(viBtnRow,30);
         viVoiceCol.Controls.Add(_lblJarvisVoiceStatus);
         viVoiceCol.Controls.Add(viBtnRow);
         AddRow(grid, vi ? "Giọng tiếng Việt" : "Vietnamese Voice", viVoiceCol);
@@ -1049,6 +1050,7 @@ internal sealed class SettingsPanel : Panel
 
         flow.Controls.Add(btnExport);
         flow.Controls.Add(btnImport);
+        ActionRowLayout.Apply(flow,30);
         card.Controls.Add(flow);
         return card;
     }
