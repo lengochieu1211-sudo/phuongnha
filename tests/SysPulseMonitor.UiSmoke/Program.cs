@@ -50,7 +50,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.50 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.51 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -95,6 +95,18 @@ internal static class Program
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-process-review.png"));}
             tools.OpenTools(2);Application.DoEvents();CheckRoundedControls(tools);
             using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-workload-advice.png"));}
+            // Native screen exercises the actual habits button and privacy-safe fixture.
+            snap.UsageHabit=new UsageHabitView(true,true,true,3900,new[]{new UsageDay(DateTime.Today,14400,1800,900,12000,3900,2)},false);
+            var habitButton=Descendants(tools).OfType<Button>().Single(b=>b.Text=="Thói quen");
+            habitButton.PerformClick();Application.DoEvents();CheckRoundedControls(tools);
+            if(!Descendants(tools).OfType<TextBox>().Any(t=>t.Text.Contains("THÓI QUEN SỬ DỤNG")&&t.Text.Contains("4h 0m")))
+                throw new Exception("Usage habit panel content unavailable");
+            using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-usage-habits-vi.png"));}
+            settings.Language="en";tools.RefreshLanguage();tools.ShowUsageHabits();Application.DoEvents();
+            if(!Descendants(tools).OfType<TextBox>().Any(t=>t.Text.Contains("USAGE HABITS")))throw new Exception("Usage habits localization unavailable");
+            using(var shot=new Bitmap(tools.Width,tools.Height)){tools.DrawToBitmap(shot,new Rectangle(Point.Empty,tools.Size));shot.Save(Path.Combine("ui-evidence","system-usage-habits-en.png"));}
+            settings.Language="vi";tools.RefreshLanguage();
+            Console.WriteLine("Native usage habits VI/EN panel PASS (synthetic usage totals)");
             // Language toggle on the existing window preserves the selected time and active test-only schedule.
             var minutesControl=(NumericUpDown)typeof(SystemToolsForm).GetField("_minutes",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(tools)!;
             var activePlan=(PowerScheduleState)typeof(SystemToolsForm).GetField("_plan",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(tools)!;
