@@ -117,7 +117,7 @@ internal static class VectorIcons
         var color=b.Enabled?b.ForeColor:ThemePalette.TextSecondary;
         string key=$"{s.Key}|{px}|{color.ToArgb()}|{b.BackColor.ToArgb()}";
         if(key==s.RenderKey)return;
-        var old=s.Bitmap;s.Bitmap=Render(s.Key,px,color,b.BackColor);s.RenderKey=key;b.Image=s.Bitmap;old?.Dispose();
+        var old=s.Bitmap;s.Bitmap=Render(s.Key,px,color,b.BackColor);s.RenderKey=key;b.Image=s.Bitmap;old?.Dispose();RoundedChrome.RefreshButton(b);
     }
     internal static int ExtraWidth(Button b)=>b.Image==null?0:b.Image.Width+4;
     internal static string Clean(string label)

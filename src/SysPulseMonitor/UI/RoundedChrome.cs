@@ -22,7 +22,13 @@ internal static class RoundedChrome
 
     private static readonly ConditionalWeakTable<Control, State> Tracked = new();
 
-    internal static bool IsFullButtonPainted(Control control) => control is Button b && b.FlatStyle == FlatStyle.Flat && b.Image == null && Tracked.TryGetValue(control, out _);
+    private static bool OwnsButton(Button b)=>b.FlatStyle==FlatStyle.Flat&&(b.Image==null||VectorIcons.Kind(b)!=null);
+    internal static bool IsFullButtonPainted(Control control) => !SystemInformation.HighContrast && control is Button b && OwnsButton(b) && Tracked.TryGetValue(control, out _);
+    internal static void RefreshButton(Button button)
+    {
+        if(Tracked.TryGetValue(button,out var state))Apply(button,state);
+        button.Invalidate();
+    }
 
     internal static bool IsInteractive(Control control) =>
         control is Button or TextBoxBase or ComboBox or NumericUpDown or DateTimePicker;
@@ -92,7 +98,7 @@ internal static class RoundedChrome
         if (control.IsDisposed || control.Width < 12 || control.Height < 12) return;
         // A clipped HWND cannot paint its corner pixels when DrawToBitmap calls WM_PRINT.
         // Flat buttons paint their entire parent-colored surface instead; native inputs retain the region.
-        if (IsFullButtonPainted(control))
+        if (SystemInformation.HighContrast || IsFullButtonPainted(control))
         {
             var previous=control.Region;
             if(previous!=null){control.Region=null;previous.Dispose();}
@@ -123,7 +129,7 @@ internal static class RoundedChrome
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (_control.IsDisposed || Handle == IntPtr.Zero || _control.Width < 12 || _control.Height < 12) return;
+            if (SystemInformation.HighContrast || _control.IsDisposed || Handle == IntPtr.Zero || _control.Width < 12 || _control.Height < 12) return;
             if (m.Msg != 0x000F && m.Msg != 0x0085 && m.Msg != 0x0317) return;
             bool print = m.Msg == 0x0317;
             IntPtr dc = print ? m.WParam : GetWindowDC(Handle);
@@ -147,11 +153,20 @@ internal static class RoundedChrome
         }
     }
 
+    private static GraphicsPath RoundedPath(RectangleF b,float radius)
+    {
+        var path=new GraphicsPath();float d=Math.Min(radius*2,Math.Min(b.Width,b.Height));
+        if(d<=0)return path;
+        path.AddArc(b.X,b.Y,d,d,180,90);path.AddArc(b.Right-d,b.Y,d,d,270,90);
+        path.AddArc(b.Right-d,b.Bottom-d,d,d,0,90);path.AddArc(b.X,b.Bottom-d,d,d,90,90);
+        path.CloseFigure();return path;
+    }
+
     // Paint the entire surface, not just the native rectangular border.
     // WinForms still owns focus, keyboard/click handling and UI Automation roles.
     private static void DrawButtonCornerBorder(Button button, Graphics graphics, State state)
     {
-        if (button.Width < 12 || button.Height < 12 || button.FlatStyle != FlatStyle.Flat || button.Image != null) return;
+        if (SystemInformation.HighContrast || button.Width < 12 || button.Height < 12 || !OwnsButton(button)) return;
         var saved=graphics.Save();
         try
         {
@@ -159,8 +174,12 @@ internal static class RoundedChrome
             using(var background=new SolidBrush(ThemePalette.ResolveOpaqueSurface(button.Parent)))
                 graphics.FillRectangle(background,button.ClientRectangle);
             graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode=PixelOffsetMode.HighQuality;
             int radius=Radius(button);
-            using var curve=ThemePalette.CreateRoundedRect(new Rectangle(0,0,button.Width-1,button.Height-1),radius);
+            float stroke=Math.Max(1f,button.DeviceDpi/96f);
+            // Keep the full antialiased outline inside the client rectangle rather than clipping half the pen.
+            float inset=stroke/2f+.25f;
+            using var curve=RoundedPath(new RectangleF(inset,inset,button.Width-2*inset,button.Height-2*inset),radius);
             Color fill=button.BackColor;
             if(button.Enabled && state.Pressed && button.FlatAppearance.MouseDownBackColor.A==255)fill=button.FlatAppearance.MouseDownBackColor;
             else if(button.Enabled && state.Hovered && button.FlatAppearance.MouseOverBackColor.A==255)fill=button.FlatAppearance.MouseOverBackColor;
@@ -169,7 +188,7 @@ internal static class RoundedChrome
             if(button.FlatAppearance.BorderSize>0)
             {
                 Color border=button.FlatAppearance.BorderColor.IsEmpty?ThemePalette.BorderSubtle:button.FlatAppearance.BorderColor;
-                using var pen=new Pen(border);
+                using var pen=new Pen(border,stroke);
                 graphics.DrawPath(pen,curve);
             }
             var textRect=Rectangle.FromLTRB(button.Padding.Left+3,button.Padding.Top+1,
@@ -181,7 +200,22 @@ internal static class RoundedChrome
                 button.TextAlign is ContentAlignment.TopRight or ContentAlignment.MiddleRight or ContentAlignment.BottomRight?TextFormatFlags.Right:TextFormatFlags.HorizontalCenter;
             flags|=button.TextAlign is ContentAlignment.TopLeft or ContentAlignment.TopCenter or ContentAlignment.TopRight?TextFormatFlags.Top:
                 button.TextAlign is ContentAlignment.BottomLeft or ContentAlignment.BottomCenter or ContentAlignment.BottomRight?TextFormatFlags.Bottom:TextFormatFlags.VerticalCenter;
-            TextRenderer.DrawText(graphics,button.Text,button.Font,textRect,button.Enabled?button.ForeColor:ThemePalette.TextMuted,flags);
+            if(button.Image!=null&&VectorIcons.Kind(button)!=null)
+            {
+                // Image-bearing buttons must use the same complete rounded surface.
+                // Preserve the existing centered layout and separate glyph from caption by four logical pixels.
+                int gap=string.IsNullOrEmpty(button.Text)?0:Math.Max(1,(int)Math.Round(4*button.DeviceDpi/96.0));
+                int iw=Math.Min(button.Image.Width,textRect.Width),ih=Math.Min(button.Image.Height,textRect.Height);
+                int tw=string.IsNullOrEmpty(button.Text)?0:Math.Min(Math.Max(0,textRect.Width-iw-gap),
+                    TextRenderer.MeasureText(graphics,button.Text,button.Font,Size.Empty,TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width+2);
+                int groupWidth=iw+gap+tw;
+                int x=textRect.Left+Math.Max(0,(textRect.Width-groupWidth)/2);
+                int y=textRect.Top+Math.Max(0,(textRect.Height-ih)/2);
+                if(iw>0&&ih>0){if(iw==button.Image.Width&&ih==button.Image.Height)graphics.DrawImageUnscaled(button.Image,x,y);else graphics.DrawImage(button.Image,new Rectangle(x,y,iw,ih));}
+                if(tw>0)TextRenderer.DrawText(graphics,button.Text,button.Font,new Rectangle(x+iw+gap,textRect.Top,tw,textRect.Height),button.Enabled?button.ForeColor:ThemePalette.TextMuted,
+                    TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+            }
+            else TextRenderer.DrawText(graphics,button.Text,button.Font,textRect,button.Enabled?button.ForeColor:ThemePalette.TextMuted,flags);
             if(button.Focused && button.Enabled)
             {
                 using var focusPath=ThemePalette.CreateRoundedRect(new Rectangle(2,2,button.Width-5,button.Height-5),Math.Max(2,radius-2));

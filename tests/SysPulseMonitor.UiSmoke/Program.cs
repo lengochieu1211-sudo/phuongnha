@@ -50,7 +50,7 @@ internal static class Program
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.49 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.50 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -197,6 +197,43 @@ internal static class Program
                     throw new Exception($"Unpainted square button corner {pt}: {color}");
             }
             Console.WriteLine("Four native rendered button corner pixels PASS");
+            foreach(var mode in new[]{AppThemeMode.Dark,AppThemeMode.Light,AppThemeMode.LiquidGlass,AppThemeMode.LiquidGlassDark})
+            {
+                ThemePalette.ApplyTheme(mode);surface.BackColor=ThemePalette.BgWindow;
+                foreach(var kind in new[]{"pulse","mic","send"})
+                foreach(bool enabled in new[]{true,false})
+                {
+                    sample.Text=kind=="mic"?"":"Gửi";sample.Enabled=enabled;
+                    ThemePalette.StyleNeutralButton(sample);VectorIcons.Set(sample,kind,18);Application.DoEvents();
+                    if(!RoundedChrome.IsFullButtonPainted(sample)||sample.Region!=null||sample.Image==null)
+                        throw new Exception("Icon button did not use common full rounded renderer "+kind+" "+mode);
+                    using var shot=new Bitmap(sample.Width,sample.Height);
+                    sample.DrawToBitmap(shot,new Rectangle(Point.Empty,sample.Size));
+                    var points=new[]{new Point(0,0),new Point(sample.Width-1,0),new Point(0,sample.Height-1),new Point(sample.Width-1,sample.Height-1)};
+                    foreach(var pt in points)
+                    {
+                        var actual=shot.GetPixel(pt.X,pt.Y);var expected=surface.BackColor;
+                        int delta=Math.Abs(actual.R-expected.R)+Math.Abs(actual.G-expected.G)+Math.Abs(actual.B-expected.B);
+                        if(actual.A<235||delta>45)throw new Exception($"Icon button square/transparent corner {kind} {mode} {enabled} {pt} {actual} expected {expected}");
+                    }
+                    shot.Save(Path.Combine("ui-evidence",$"rounded-icon-{mode}-{kind}-{enabled}.png"));
+                    // A nearest-neighbour magnification of the four actual corner pixel crops, not a mockup.
+                    using var zoom=new Bitmap(192,192);
+                    using(var gz=Graphics.FromImage(zoom))
+                    {
+                        gz.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                        gz.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        for(int k=0;k<4;k++)
+                        {
+                            var src=new Rectangle(k%2==0?0:shot.Width-12,k<2?0:shot.Height-12,12,12);
+                            gz.DrawImage(shot,new Rectangle(k%2*96,k/2*96,96,96),src,GraphicsUnit.Pixel);
+                        }
+                    }
+                    zoom.Save(Path.Combine("ui-evidence",$"rounded-corners-8x-{mode}-{kind}-{enabled}.png"));
+                }
+            }
+            ThemePalette.ApplyTheme(AppThemeMode.LiquidGlass);
+            Console.WriteLine("24 native icon button states: 4 corner pixels, shared unclipped renderer PASS");
         }
         using var bmp = new Bitmap(620, 420);
         using var g = Graphics.FromImage(bmp);
