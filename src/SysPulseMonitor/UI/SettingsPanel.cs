@@ -434,10 +434,10 @@ internal sealed class SettingsPanel : Panel
         chkWrap.Controls.AddRange(new Control[] { chkStartup, chkStartMin, chkSensorAuto, chkMinClose, chkHotkeys });
         AddRow(grid, vi ? "Khởi động & Phím tắt" : "Startup & Hotkeys", chkWrap);
         var btnTools=new Button{Text=vi?"Mở hẹn giờ và tư vấn máy":"Open power timer and PC review",AutoSize=true,Height=30};
-        ThemePalette.StyleNeutralButton(btnTools);
+        ThemePalette.StyleNeutralButton(btnTools);VectorIcons.Set(btnTools,"power");
         btnTools.Click+=(_,_)=>SystemToolsRequested?.Invoke();
         AddRow(grid,vi?"Nguồn điện & kiểm tra máy":"Power & PC review",btnTools);
-        var btnConnect=new Button{Text=vi?"Mở kết nối":"Open Connect",AutoSize=true,Height=30};ThemePalette.StyleNeutralButton(btnConnect);
+        var btnConnect=new Button{Text=vi?"Mở kết nối":"Open Connect",AutoSize=true,Height=30};ThemePalette.StyleNeutralButton(btnConnect);VectorIcons.Set(btnConnect,"network");
         btnConnect.Click+=(_,_)=>{using var connect=new LanTransferForm(vi);connect.ShowDialog(FindForm());};
         AddRow(grid,vi?"SysPulse Connect · LAN":"SysPulse Connect · LAN",btnConnect);
 
@@ -527,7 +527,7 @@ internal sealed class SettingsPanel : Panel
         };
         var btnTestVoice = new Button
         {
-            Text = vi ? "🔊 Nghe thử giọng tiếng Việt" : "🔊 Test Pulse Voice",
+            Text = vi ? "Nghe thử giọng tiếng Việt" : "Test Pulse Voice",
             AutoSize = true,
             Height = 30,
             Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
@@ -535,7 +535,7 @@ internal sealed class SettingsPanel : Panel
             Margin = new Padding(0, 0, 10, 4),
             Cursor = Cursors.Hand
         };
-        ThemePalette.StylePrimaryButton(btnTestVoice);
+        ThemePalette.StylePrimaryButton(btnTestVoice);VectorIcons.Set(btnTestVoice,"volume");
         btnTestVoice.Click += (_, _) =>
         {
             bool local = _settings.JarvisVietnameseVoiceMode == "local";
@@ -554,7 +554,7 @@ internal sealed class SettingsPanel : Panel
 
         var btnInstallViVoice = new Button
         {
-            Text = vi ? "⬇ Cài giọng tiếng Việt (Windows)" : "⬇ Install Vietnamese Voice (Windows)",
+            Text = vi ? "Cài giọng tiếng Việt (Windows)" : "Install Vietnamese Voice (Windows)",
             AutoSize = true,
             Height = 30,
             Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
@@ -562,13 +562,13 @@ internal sealed class SettingsPanel : Panel
             Margin = new Padding(0, 0, 0, 4),
             Cursor = Cursors.Hand
         };
-        ThemePalette.StyleNeutralButton(btnInstallViVoice);
+        ThemePalette.StyleNeutralButton(btnInstallViVoice);VectorIcons.Set(btnInstallViVoice,"download");
         btnInstallViVoice.Click += (_, _) =>
         {
             JarvisVoiceService.OpenWindowsVietnameseVoiceSettings();
             MessageBox.Show(this,
-                vi ? "Đã mở Cài đặt Giọng nói Windows (Cài đặt → Thời gian & ngôn ngữ → Giọng nói).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Quản lý giọng nói' → bấm 'Thêm giọng nói'\n2. Tìm 'Tiếng Việt' → tích chọn → bấm 'Thêm'\n3. Đợi Windows tải xong rồi bấm lại '🔊 Nghe thử giọng tiếng Việt' tại đây!"
-                   : "Opened Windows Speech Settings (Settings → Time & language → Speech).\n\nTo install native Vietnamese voice (Microsoft An):\n1. Scroll to 'Manage voices' → click 'Add voices'\n2. Search 'Vietnamese' → check it → click 'Add'\n3. Once installed, click '🔊 Test Pulse Voice' here!",
+                vi ? "Đã mở Cài đặt Giọng nói Windows (Cài đặt → Thời gian & ngôn ngữ → Giọng nói).\n\nCách cài giọng Tiếng Việt bản địa (Microsoft An):\n1. Kéo xuống mục 'Quản lý giọng nói' → bấm 'Thêm giọng nói'\n2. Tìm 'Tiếng Việt' → tích chọn → bấm 'Thêm'\n3. Đợi Windows tải xong rồi bấm lại 'Nghe thử giọng tiếng Việt' tại đây!"
+                   : "Opened Windows Speech Settings (Settings → Time & language → Speech).\n\nTo install native Vietnamese voice (Microsoft An):\n1. Scroll to 'Manage voices' → click 'Add voices'\n2. Search 'Vietnamese' → check it → click 'Add'\n3. Once installed, click 'Test Pulse Voice' here!",
                 "Pulse — Tiếng Việt",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);

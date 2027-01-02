@@ -15,6 +15,14 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         var settings = new AppSettings { Language = "vi", EnableGlobalHotkeys = false, JarvisVoiceEnabled = false, ThemeMode = AppThemeMode.Dark };
         ThemePalette.ApplyTheme(settings.ThemeMode);
+        foreach(var name in VectorIcons.Names)foreach(int sz in new[]{16,20,24,32})
+        {
+            using var icon=VectorIcons.Render(name,sz,Color.White,Color.Black);
+            int visible=0;for(int y=0;y<sz;y++)for(int x=0;x<sz;x++)if(icon.GetPixel(x,y).A>32)visible++;
+            if(visible<4||visible>sz*sz*.95)throw new Exception("Invalid vector rendering: "+name+" "+sz);
+        }
+        Console.WriteLine("Approved native vector icon render at 16/20/24/32px PASS");
+
         using var monitor = new HardwareMonitorService(); // Do not open hardware or drivers.
         using var logger = new CsvLoggerService();
         using var voice = new JarvisVoiceService();
@@ -36,13 +44,13 @@ internal static class Program
         Application.DoEvents();
         form.Size = new Size(1200, 750);
         var pulseButton=(Button)typeof(MainForm).GetField("_btnHeaderJarvis",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(form)!;
-        if(!pulseButton.Visible || !pulseButton.Enabled || !pulseButton.Text.Contains("Pulse"))throw new Exception("Pulse header button is not usable");
+        if(!pulseButton.Visible || !pulseButton.Enabled || !pulseButton.Text.Contains("Pulse")||VectorIcons.Kind(pulseButton)!="pulse"||pulseButton.Image==null)throw new Exception("Pulse header button is not usable");
         pulseButton.PerformClick();Application.DoEvents();
         if(pulseOpens!=1)throw new Exception("Pulse button click did not invoke its action");
         Console.WriteLine("Pulse header button click PASS");
         var pages = (Panel[])typeof(MainForm).GetField("_pages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         var switchTab = typeof(MainForm).GetMethod("SwitchTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        if(form.Text!="SysPulse Monitor 1.4.47 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
+        if(form.Text!="SysPulse Monitor 1.4.48 TEST · Bản cập nhật gọn") throw new Exception("Stale native title: "+form.Text);
         if(!PawnIoInstaller.VerifyEmbedded()) throw new Exception("Official offline PawnIO package missing or corrupt");
         if(PawnIoInstaller.InstallAsync(false).GetAwaiter().GetResult().Status!=PawnIoInstallStatus.Declined)
             throw new Exception("Declining PawnIO unexpectedly requested installation");
@@ -718,6 +726,7 @@ internal static class Program
                        tip.GetToolTip(HudField<Button>("_btnLang"))!=(vi?"Chuyển sang tiếng Anh":"Switch to Vietnamese") ||
                        tip.GetToolTip(HudField<Button>("_btnMic"))!=(vi?"Nhận dạng giọng nói":"Speech recognition"))
                         throw new Exception("Pulse tooltip/accessibility text not localized");
+                    foreach(var n in new[]{"_btnBrief","_btnCloudAi","_btnMute","_btnMic","_btnSend","_btnClose"}){var v=HudField<Button>(n);if(v.Image==null||string.IsNullOrWhiteSpace(v.AccessibleName)||v.Image.Width>v.Width-4||v.Image.Height>v.Height-4)throw new Exception("Pulse icon clipped or inaccessible: "+n);}
                     using(var shot=new Bitmap(hud.Width,hud.Height)){hud.DrawToBitmap(shot,new Rectangle(Point.Empty,hud.Size));shot.Save(Path.Combine("ui-evidence",$"localization-pulse-{mode}-{lang}.png"));}
                 }
                 settings.JarvisVoiceLanguage="vi";hud.RefreshLocalizedChrome();Application.DoEvents();

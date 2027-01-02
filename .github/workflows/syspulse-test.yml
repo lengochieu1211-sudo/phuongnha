@@ -87,7 +87,7 @@ jobs:
         run: Get-FileHash portable/SysPulseMonitor.TEST.exe -Algorithm SHA256 | Format-List | Out-File portable/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-TEST-compact-update-portable
+          name: SysPulseMonitor-1.4.48-TEST-compact-update-portable
           path: |
             portable/SysPulseMonitor.TEST.exe
             portable/SHA256.txt
@@ -114,99 +114,99 @@ jobs:
           } finally { $inputFile.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-part-0
+          name: SysPulseMonitor-1.4.48-part-0
           path: parts/part-0.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-part-1
+          name: SysPulseMonitor-1.4.48-part-1
           path: parts/part-1.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-part-2
+          name: SysPulseMonitor-1.4.48-part-2
           path: parts/part-2.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-part-3
+          name: SysPulseMonitor-1.4.48-part-3
           path: parts/part-3.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-4.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-4
+          name: SysPulseMonitor-1.4.48-part-4
           path: parts/part-4.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-5.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-5
+          name: SysPulseMonitor-1.4.48-part-5
           path: parts/part-5.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-6.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-6
+          name: SysPulseMonitor-1.4.48-part-6
           path: parts/part-6.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-7.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-7
+          name: SysPulseMonitor-1.4.48-part-7
           path: parts/part-7.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-8.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-8
+          name: SysPulseMonitor-1.4.48-part-8
           path: parts/part-8.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-9.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-9
+          name: SysPulseMonitor-1.4.48-part-9
           path: parts/part-9.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-10.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-10
+          name: SysPulseMonitor-1.4.48-part-10
           path: parts/part-10.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-11.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-11
+          name: SysPulseMonitor-1.4.48-part-11
           path: parts/part-11.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-12.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-12
+          name: SysPulseMonitor-1.4.48-part-12
           path: parts/part-12.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-13.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-13
+          name: SysPulseMonitor-1.4.48-part-13
           path: parts/part-13.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-14.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-14
+          name: SysPulseMonitor-1.4.48-part-14
           path: parts/part-14.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('parts/part-15.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-part-15
+          name: SysPulseMonitor-1.4.48-part-15
           path: parts/part-15.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-evidence
+          name: SysPulseMonitor-1.4.48-evidence
           path: |
             portable/SHA256.txt
             regression.log
@@ -228,7 +228,7 @@ jobs:
             choco install nsis -y --no-progress
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          $output = Join-Path (Resolve-Path dist).Path "SysPulseMonitor-Compact-Update-1.4.47-win-x64.exe"
+          $output = Join-Path (Resolve-Path dist).Path "SysPulseMonitor-Compact-Update-1.4.48-win-x64.exe"
           Push-Location installer
           try { & $nsis "/DOUTPUT_FILE=$output" SysPulseMonitor.nsi; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
           finally { Pop-Location }
@@ -238,7 +238,7 @@ jobs:
           $driverKeys = @("HKLM:\SYSTEM\CurrentControlSet\Services\PawnIO", "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")
           $before = $driverKeys | ForEach-Object { Test-Path $_ }
           $installDir = Join-Path $env:RUNNER_TEMP "SysPulse-Test-Install"
-          $setup = (Resolve-Path dist/SysPulseMonitor-Compact-Update-1.4.47-win-x64.exe).Path
+          $setup = (Resolve-Path dist/SysPulseMonitor-Compact-Update-1.4.48-win-x64.exe).Path
           if ((Get-Item $setup).Length -ge 100MB) { throw "Compact Setup exceeds 100 MiB" }
           $registered = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
           $p = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
@@ -274,7 +274,7 @@ jobs:
           $p = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Compact update exit $($p.ExitCode)" }
           $meta = Get-ItemProperty $registered
-          if ($meta.DisplayVersion -ne "1.4.47" -or $meta.InstallLocation -ne $installDir) { throw "Compact installer registry mismatch" }
+          if ($meta.DisplayVersion -ne "1.4.48" -or $meta.InstallLocation -ne $installDir) { throw "Compact installer registry mismatch" }
           if ((Get-FileHash $installed).Hash -ne (Get-FileHash publish/installer-payload/SysPulseMonitor.TEST.exe).Hash) { throw "Updated exact payload hash mismatch" }
           $v = Start-Process -FilePath $installed -ArgumentList "--verify-driver-package" -Wait -PassThru
           if ($v.ExitCode -ne 0) { throw "Installed embedded driver verification exit $($v.ExitCode)" }
@@ -283,7 +283,7 @@ jobs:
           $v = Start-Process -FilePath $installed -ArgumentList "--verify-voice-offline" -Wait -PassThru
           if ($v.ExitCode -ne 0) { throw "Installed existing R2 inference exit $($v.ExitCode)" }
           if ((Get-FileHash $settings).Hash -ne $settingsHash -or (Get-FileHash (Join-Path $r1 "user-sentinel.txt")).Hash -ne $r1Hash -or (Get-FileHash $config).Hash -ne $configHash -or (Get-FileHash $model).Hash -ne $modelHash) { throw "Update or cached inference modified existing user data" }
-          "Actual 1.4.15 to 1.4.47 upgrade, exact payload, cached offline R2, R1 selected/mute/access and both caches untouched PASS" | Tee-Object -FilePath installer-smoke.log -Append
+          "Actual 1.4.15 to 1.4.48 upgrade, exact payload, cached offline R2, R1 selected/mute/access and both caches untouched PASS" | Tee-Object -FilePath installer-smoke.log -Append
           $original = [IO.File]::ReadAllBytes($config)
           Add-Content -Path $config -Value " "
           $tamperedHash=(Get-FileHash $config).Hash
@@ -304,16 +304,16 @@ jobs:
           Get-FileHash $setup -Algorithm SHA256 | Format-List | Out-File dist/SETUP_SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-TEST-compact-update-setup
+          name: SysPulseMonitor-1.4.48-TEST-compact-update-setup
           path: |
-            dist/SysPulseMonitor-Compact-Update-1.4.47-win-x64.exe
+            dist/SysPulseMonitor-Compact-Update-1.4.48-win-x64.exe
             dist/SETUP_SHA256.txt
             installer-smoke.log
       - name: Split setup EXE into transferable chunks
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force setup-parts | Out-Null
-          $inputFile = [IO.File]::OpenRead((Resolve-Path dist/SysPulseMonitor-Compact-Update-1.4.47-win-x64.exe))
+          $inputFile = [IO.File]::OpenRead((Resolve-Path dist/SysPulseMonitor-Compact-Update-1.4.48-win-x64.exe))
           try {
             $buffer = New-Object byte[] (20MB)
             $i = 0
@@ -326,104 +326,104 @@ jobs:
           } finally { $inputFile.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
-          name: SysPulseMonitor-1.4.47-setup-evidence
+          name: SysPulseMonitor-1.4.48-setup-evidence
           path: |
             dist/SETUP_SHA256.txt
             installer-smoke.log
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-0.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-0
+          name: SysPulseMonitor-1.4.48-setup-part-0
           path: setup-parts/part-0.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-1.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-1
+          name: SysPulseMonitor-1.4.48-setup-part-1
           path: setup-parts/part-1.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-2.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-2
+          name: SysPulseMonitor-1.4.48-setup-part-2
           path: setup-parts/part-2.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-3.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-3
+          name: SysPulseMonitor-1.4.48-setup-part-3
           path: setup-parts/part-3.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-4.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-4
+          name: SysPulseMonitor-1.4.48-setup-part-4
           path: setup-parts/part-4.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-5.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-5
+          name: SysPulseMonitor-1.4.48-setup-part-5
           path: setup-parts/part-5.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-6.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-6
+          name: SysPulseMonitor-1.4.48-setup-part-6
           path: setup-parts/part-6.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-7.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-7
+          name: SysPulseMonitor-1.4.48-setup-part-7
           path: setup-parts/part-7.bin
           compression-level: 0
 
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-8.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-8
+          name: SysPulseMonitor-1.4.48-setup-part-8
           path: setup-parts/part-8.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-9.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-9
+          name: SysPulseMonitor-1.4.48-setup-part-9
           path: setup-parts/part-9.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-10.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-10
+          name: SysPulseMonitor-1.4.48-setup-part-10
           path: setup-parts/part-10.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-11.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-11
+          name: SysPulseMonitor-1.4.48-setup-part-11
           path: setup-parts/part-11.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-12.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-12
+          name: SysPulseMonitor-1.4.48-setup-part-12
           path: setup-parts/part-12.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-13.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-13
+          name: SysPulseMonitor-1.4.48-setup-part-13
           path: setup-parts/part-13.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-14.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-14
+          name: SysPulseMonitor-1.4.48-setup-part-14
           path: setup-parts/part-14.bin
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('setup-parts/part-15.bin') != '' }}
         with:
-          name: SysPulseMonitor-1.4.47-setup-part-15
+          name: SysPulseMonitor-1.4.48-setup-part-15
           path: setup-parts/part-15.bin
           compression-level: 0

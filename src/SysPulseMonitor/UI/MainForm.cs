@@ -358,6 +358,7 @@ internal sealed class MainForm : Form
             ThemePalette.StyleNeutralButton(_btnLangSwitch, accentText: true);
             ThemePalette.StyleNeutralButton(_btnHeaderLunarPill, accentText: false);
             ThemePalette.StylePrimaryButton(_btnHeaderJarvis);
+        VectorIcons.Set(_btnHeaderJarvis,"pulse",18);
             ThemePalette.StyleNeutralButton(_btnResetMinMax);
 
             _btnThemeSwitch.BackColor = ThemePalette.IsLiquidGlass
@@ -465,14 +466,15 @@ internal sealed class MainForm : Form
         bool vi = _settings.IsVietnamese;
         var text = _settings.ThemeMode switch
         {
-            AppThemeMode.LiquidGlass => vi ? "💧 Kính sáng" : "💧 Liquid Glass",
-            AppThemeMode.LiquidGlassDark => vi ? "🌌 Kính tối" : "🌌 Glass Dark",
-            AppThemeMode.Light => vi ? "☀ Sáng" : "☀ Light",
-            AppThemeMode.SystemAuto => ThemePalette.IsLightMode ? "☀ Auto" : "☾ Auto",
-            _ => vi ? "☾ Tối" : "☾ Dark"
+            AppThemeMode.LiquidGlass => vi ? "Kính sáng" : "Liquid Glass",
+            AppThemeMode.LiquidGlassDark => vi ? "Kính tối" : "Glass Dark",
+            AppThemeMode.Light => vi ? "Sáng" : "Light",
+            AppThemeMode.SystemAuto => ThemePalette.IsLightMode ? "Auto" : "Auto",
+            _ => vi ? "Tối" : "Dark"
         };
         if (_btnThemeSwitch.Text != text)
             _btnThemeSwitch.Text = text;
+        VectorIcons.Set(_btnThemeSwitch,_settings.ThemeMode is AppThemeMode.LiquidGlass or AppThemeMode.LiquidGlassDark ? "glass" : ThemePalette.IsLightMode ? "sun" : "moon");
         LayoutHeaderActions();
     }
 
@@ -531,7 +533,7 @@ internal sealed class MainForm : Form
                     TextFormatFlags.SingleLine).Width;
                 // WinForms button text has internal drawing margins in addition to
                 // Padding. Reserve them explicitly so long lunar names never wrap.
-                int width = Math.Max(Scale(minWidths[i]),textWidth + button.Padding.Horizontal + Scale(26));
+                int width = Math.Max(Scale(minWidths[i]),textWidth + button.Padding.Horizontal + Math.Max(Scale(26),VectorIcons.ExtraWidth(button)+Scale(10)));
                 button.AutoSize = false;
                 button.AutoEllipsis = true;
                 var margin = new Padding(Scale(8), 0, 0, 0);
@@ -840,7 +842,7 @@ internal sealed class MainForm : Form
 
         _btnThemeSwitch = new Button
         {
-            Text = "☾ Tối",
+            Text = "Tối",
             AutoSize = false,
             Width = 86,
             Height = 32,
@@ -850,6 +852,7 @@ internal sealed class MainForm : Form
             Margin = new Padding(8, 0, 0, 0)
         };
         ThemePalette.StyleNeutralButton(_btnThemeSwitch);
+        VectorIcons.Set(_btnThemeSwitch,"moon");
         _btnThemeSwitch.Click += (_, _) => TriggerToggleTheme();
 
         _btnHeaderLunarPill = new Button
@@ -867,7 +870,7 @@ internal sealed class MainForm : Form
 
         _btnHeaderJarvis = new Button
         {
-            Text = "⚡ Pulse",
+            Text = "Pulse",
             Width = 104,
             Height = 32,
             Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
@@ -875,6 +878,7 @@ internal sealed class MainForm : Form
             Margin = new Padding(8, 0, 0, 0)
         };
         ThemePalette.StylePrimaryButton(_btnHeaderJarvis);
+        VectorIcons.Set(_btnHeaderJarvis,"pulse",18);
         _btnHeaderJarvis.Click += (_, _) => _onToggleJarvisHud();
 
         _headerRightFlow.Controls.Add(_btnLangSwitch);

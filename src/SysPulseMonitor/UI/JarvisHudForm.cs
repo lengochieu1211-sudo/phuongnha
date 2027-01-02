@@ -228,10 +228,12 @@ internal sealed class JarvisHudForm : Form
         _btnLang = MakeHeaderBtn("VI", 38);
         _btnLang.Click += (_, _) => ToggleJarvisLanguage();
 
-        _btnBrief = MakeHeaderBtn("📡", 32);
+        _btnBrief = MakeHeaderBtn("", 32);
+        VectorIcons.Set(_btnBrief,"report",18);
         _btnBrief.Click += (_, _) => SubmitUserQuery(_settings.UseJarvisVietnamese ? "Tình trạng máy" : "System status");
 
-        _btnMute = MakeHeaderBtn("🔊", 32);
+        _btnMute = MakeHeaderBtn("", 32);
+        VectorIcons.Set(_btnMute,"volume",18);
         _btnMute.Click += (_, _) =>
         {
             _settings.JarvisVoiceEnabled = !_settings.JarvisVoiceEnabled;
@@ -241,10 +243,12 @@ internal sealed class JarvisHudForm : Form
             _onSettingsChanged();
         };
 
-        _btnCloudAi = MakeHeaderBtn("AI", 34);
+        _btnCloudAi = MakeHeaderBtn("", 34);
+        VectorIcons.Set(_btnCloudAi,"cloud",18);
         _btnCloudAi.Click += (_, _) => { _voice.StopListening(); using var cloud = new CloudAiForm(_settings.UseJarvisVietnamese,_getSnapshot); if(cloud.ShowDialog(this)==DialogResult.OK&&LocalAiActionPlan.IsAllowed(cloud.ConfirmedPlan)) { var plan=cloud.ConfirmedPlan!; Hide(); _executeAction(plan.Action,plan.TabIndex); } };
         
-        _btnClose = MakeHeaderBtn("✕", 32);
+        _btnClose = MakeHeaderBtn("", 32);
+        VectorIcons.Set(_btnClose,"close",18);
         _btnClose.Click += (_, _) =>
         {
             _voice.StopListening();
@@ -329,7 +333,7 @@ internal sealed class JarvisHudForm : Form
         };
         _btnMic = new Button
         {
-            Text = "🎙",
+            Text = "",
             Width = 42,
             Height = 42,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
@@ -337,6 +341,7 @@ internal sealed class JarvisHudForm : Form
             Margin = new Padding(0, 0, 6, 0)
         };
         ThemePalette.StyleNeutralButton(_btnMic, accentText: true);
+        VectorIcons.Set(_btnMic,"mic",18);
         _btnMic.Click += (_, _) => ToggleMicListening();
 
         _btnSend = new Button
@@ -349,6 +354,7 @@ internal sealed class JarvisHudForm : Form
             Cursor = Cursors.Hand
         };
         ThemePalette.StylePrimaryButton(_btnSend);
+        VectorIcons.Set(_btnSend,"send",16);
         _btnSend.Click += (_, _) => SubmitCurrentInput();
         
         
@@ -484,8 +490,8 @@ internal sealed class JarvisHudForm : Form
         else if (nextVi && local && !_voice.LocalVoiceFilesPresent)
             actions.Add(new("Kiểm tra giọng Việt R1", JarvisActionType.OpenTab,9));
         else if (nextVi && !local && !bundled && !_voice.HasVietnameseVoice)
-            actions.Add(new("⬇ Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
-        actions.Add(new(nextVi ? "📊 Báo cáo nhanh" : "📊 System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
+            actions.Add(new("Cài gói giọng Tiếng Việt (Windows)", JarvisActionType.OpenWindowsSpeechSettings));
+        actions.Add(new(nextVi ? "Báo cáo nhanh" : "System Brief", JarvisActionType.SendFollowUp, -1, nextVi ? "Tình trạng máy" : "System status"));
 
         string voiceNoteVi = bundled ? (_voice.IsCompactVoiceUpdate ? (_voice.BundledVoiceFilesPresent ? "Giọng Việt R2 đã cài; xác minh khi phát." : "Bản cập nhật gọn chưa có R2; cần bộ cài đầy đủ cùng phiên bản hoặc mới hơn.") : "Giọng Việt AI R2 đã được tích hợp trong bộ cài; không cần mạng.") : local ? (_voice.LocalVoiceFilesPresent ? "Giọng Việt AI cũ (VAIS1000/Piper)." : "Gói giọng cũ chưa có; chọn giọng Windows hoặc R2 đã cài trong Tùy chọn.") : _voice.HasVietnameseVoice
             ? $"Đang dùng giọng Tiếng Việt bản địa: {_voice.ActiveVietnameseVoiceDisplayName}."
@@ -574,6 +580,8 @@ internal sealed class JarvisHudForm : Form
                 ("Check PC", "PC Diagnostics")
             };
 
+        int chipIndex=0;
+        string[] chipIcons={"grid","temp","battery","process","calendar","health"};
         foreach (var (label, query) in chips)
         {
             var b = new Button
@@ -589,6 +597,9 @@ internal sealed class JarvisHudForm : Form
             };
             b.Width = Math.Max(68, TextRenderer.MeasureText(label, b.Font).Width + b.Padding.Horizontal + 22);
             ThemePalette.StyleNeutralButton(b, accentText: true);
+            VectorIcons.Set(b,chipIcons[chipIndex++],16);
+            b.Width=Math.Max(b.Width,TextRenderer.MeasureText(label,b.Font).Width+b.Padding.Horizontal+VectorIcons.ExtraWidth(b)+12);
+            b.AccessibleName=label;
             string qCopy = query;
             b.Click += (_, _) => SubmitUserQuery(qCopy);
             _chipsFlow.Controls.Add(b);
@@ -888,7 +899,7 @@ internal sealed class JarvisHudForm : Form
             {
                 var btn = new Button
                 {
-                    Text = act.Label,
+                    Text = VectorIcons.Clean(act.Label),
                     AutoSize = false,
                     Height = 27,
                     Font = new Font("Segoe UI", 7.9f, FontStyle.Bold),
@@ -897,7 +908,10 @@ internal sealed class JarvisHudForm : Form
                     Cursor = Cursors.Hand
                 };
                 ThemePalette.StyleNeutralButton(btn, accentText: true);
-                btn.Width = Math.Min(cardW - 28, Math.Max(70, TextRenderer.MeasureText(btn.Text,btn.Font).Width + btn.Padding.Horizontal + 24));
+                VectorIcons.Set(btn,VectorIcons.Action(act),16);
+                btn.AccessibleName=btn.Text;
+                btn.AutoEllipsis=true;
+                btn.Width = Math.Min(cardW - 28, Math.Max(70, TextRenderer.MeasureText(btn.Text,btn.Font).Width + btn.Padding.Horizontal + VectorIcons.ExtraWidth(btn)+12));
                 _tips.SetToolTip(btn, btn.Text);
                 var captured = act;
                 btn.Click += (_, _) =>
@@ -974,7 +988,8 @@ internal sealed class JarvisHudForm : Form
     private void UpdateMuteButton()
     {
         ThemePalette.StyleNeutralButton(_btnMute, accentText: _settings.JarvisVoiceEnabled);
-        _btnMute.Text = _settings.JarvisVoiceEnabled ? "🔊" : "🔇";
+        _btnMute.Text = "";
+        VectorIcons.Set(_btnMute,_settings.JarvisVoiceEnabled?"volume":"mute",18);
         bool vi = _settings.UseJarvisVietnamese;
         string tip = _settings.JarvisVoiceEnabled ? (vi ? "Tắt giọng nói" : "Mute speech") : (vi ? "Bật giọng nói" : "Enable speech");
         _tips.SetToolTip(_btnMute, tip);
@@ -996,6 +1011,7 @@ internal sealed class JarvisHudForm : Form
         {
             ThemePalette.StyleNeutralButton(_btnMic, accentText: true);
         }
+        VectorIcons.Set(_btnMic,_isListening?"stop":"mic",18);
     }
 
     private void OnWavePanelPaint(object? sender, PaintEventArgs e)

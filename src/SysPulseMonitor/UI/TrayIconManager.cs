@@ -82,7 +82,7 @@ internal sealed class TrayIconManager : IDisposable
         bool vi = _settings.IsVietnamese;
         var menu = new ContextMenuStrip();
         menu.Items.Add(vi ? "Mở SysPulse Monitor" : "Open SysPulse Monitor", null, (_, _) => _onOpenMain());
-        menu.Items.Add(vi ? "⚡ Trợ lý ảo Pulse (Ctrl+Alt+J)" : "⚡ Pulse Assistant (Ctrl+Alt+J)", null, (_, _) => _onToggleJarvisHud());
+        menu.Items.Add(vi ? "Trợ lý ảo Pulse (Ctrl+Alt+J)" : "Pulse Assistant (Ctrl+Alt+J)", null, (_, _) => _onToggleJarvisHud());
         if(_onSystemTools!=null)menu.Items.Add(vi?"Nguồn điện & hẹn giờ":"Power & timer",null,(_,_)=>_onSystemTools());
         menu.Items.Add(vi ? "Xem nhanh lịch âm" : "Quick Lunar Calendar", null, (_, _) => _onOpenMiniLunar());
         menu.Items.Add(new ToolStripSeparator());
@@ -131,7 +131,7 @@ internal sealed class TrayIconManager : IDisposable
         {
             float val = FormattingHelper.ToDisplayTemp(snap.Cpu.PackageTempC.Value, _settings.UseFahrenheit);
             Color c = FormattingHelper.GetTemperatureColor(snap.Cpu.PackageTempC, _settings, ThemePalette.AccentCyan);
-            SetDynamicIcon(_mainTray, ref _mainDynamicIcon, ref _mainIconKey, $"{Math.Round(val):0}", c);
+            SetDynamicIcon(_mainTray, ref _mainDynamicIcon, ref _mainIconKey, "C", $"{Math.Round(val):0}", c);
         }
         else if (_mainIconKey != "__APP__")
         {
@@ -160,7 +160,7 @@ internal sealed class TrayIconManager : IDisposable
         {
             float v = FormattingHelper.ToDisplayTemp(snap.PrimaryGpu!.CoreTempC!.Value, _settings.UseFahrenheit);
             Color c = FormattingHelper.GetTemperatureColor(snap.PrimaryGpu.CoreTempC, _settings, ThemePalette.AccentEmerald);
-            SetDynamicIcon(_gpuTray, ref _gpuDynamicIcon, ref _gpuIconKey, $"{Math.Round(v):0}", c);
+            SetDynamicIcon(_gpuTray, ref _gpuDynamicIcon, ref _gpuIconKey, "G", $"{Math.Round(v):0}", c);
             _gpuTray.Text = $"GPU: {FormattingHelper.FormatTemp(snap.PrimaryGpu.CoreTempC, _settings.UseFahrenheit)} ({snap.PrimaryGpu.Name})".Truncate(127);
         }
 
@@ -170,7 +170,7 @@ internal sealed class TrayIconManager : IDisposable
         {
             float v = FormattingHelper.ToDisplayTemp(snap.HottestDriveTempC!.Value, _settings.UseFahrenheit);
             Color c = FormattingHelper.GetDiskTemperatureColor(snap.HottestDriveTempC, _settings, ThemePalette.AccentPurple);
-            SetDynamicIcon(_diskTray, ref _diskDynamicIcon, ref _diskIconKey, $"{Math.Round(v):0}", c);
+            SetDynamicIcon(_diskTray, ref _diskDynamicIcon, ref _diskIconKey, "D", $"{Math.Round(v):0}", c);
             _diskTray.Text = $"{FormattingHelper.HottestDriveLabel(snap,vi)}: {FormattingHelper.FormatTemp(snap.HottestDriveTempC, _settings.UseFahrenheit)}".Truncate(127);
         }
 
@@ -180,16 +180,16 @@ internal sealed class TrayIconManager : IDisposable
         {
             double wear = snap.Battery.WearLevelPercent!.Value;
             Color c = FormattingHelper.GetWearLevelColor(wear);
-            SetDynamicIcon(_wearTray, ref _wearDynamicIcon, ref _wearIconKey, $"{Math.Round(wear):0}", c);
+            SetDynamicIcon(_wearTray, ref _wearDynamicIcon, ref _wearIconKey, "B", $"{Math.Round(wear):0}", c);
             _wearTray.Text = (vi
                 ? $"Độ chai pin: {wear:0.#}% (Sức khỏe {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)})"
                 : $"Battery Wear: {wear:0.#}% (Health {FormattingHelper.FormatPercent(snap.Battery.HealthPercent)})").Truncate(127);
         }
     }
 
-    private static void SetDynamicIcon(NotifyIcon ni, ref Icon? slot, ref string lastKey, string text, Color color)
+    private static void SetDynamicIcon(NotifyIcon ni, ref Icon? slot, ref string lastKey, string badge,string text, Color color)
     {
-        string key = $"{text}|{color.ToArgb()}";
+        string key = $"{badge}|{text}|{color.ToArgb()}";
         if (string.Equals(lastKey, key, StringComparison.Ordinal))
             return;
         lastKey = key;
@@ -207,11 +207,14 @@ internal sealed class TrayIconManager : IDisposable
             g.FillPath(bg, path);
             g.DrawPath(pen, path);
 
-            float fontSize = text.Length >= 3 ? 11.5f : 14.5f;
+            float fontSize = text.Length >= 3 ? 11f : 13f;
+            using(var badgeFont=new Font("Segoe UI",9f,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var badgeBrush=new SolidBrush(Color.White))
+            using(var badgeFormat=new StringFormat{Alignment=StringAlignment.Center})g.DrawString(badge,badgeFont,badgeBrush,new RectangleF(2,1,28,11),badgeFormat);
             using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
             using var brush = new SolidBrush(color);
             using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString(text, font, brush, new RectangleF(0, 1, 32, 30), sf);
+            g.DrawString(text, font, brush, new RectangleF(0, 10, 32, 20), sf);
         }
 
         IntPtr hIcon = bmp.GetHicon();

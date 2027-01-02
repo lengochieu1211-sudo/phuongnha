@@ -38,7 +38,7 @@ internal static class ActionRowLayout
         {
             if(c is Button b)
             {
-                int minWidth=TextRenderer.MeasureText(b.Text,b.Font).Width+Px(14,dpi);
+                int minWidth=TextRenderer.MeasureText(b.Text,b.Font).Width+Px(14,dpi)+VectorIcons.ExtraWidth(b);
                 if(b.AutoSize)b.MinimumSize=new Size(Math.Max(b.MinimumSize.Width,minWidth),height);
                 else if(b.Width<minWidth)b.Width=minWidth;
                 if(b.Height!=height)b.Height=height;

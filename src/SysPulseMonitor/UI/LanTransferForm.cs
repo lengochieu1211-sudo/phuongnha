@@ -42,11 +42,11 @@ internal sealed class LanTransferForm : Form
         grid.Controls.Add(Caption(L("Mã bên nhận","Receiver code")),0,7);grid.Controls.Add(_sendCode,1,7);
         grid.Controls.Add(Caption(L("Tệp đã chọn","Selected file")),0,8);grid.Controls.Add(_file,1,8);
         var sendActions=Flow();ButtonStyle(_browse,L("Chọn tệp","Choose file"));ButtonStyle(_send,L("Gửi tệp","Send file"),true);ButtonStyle(_stop,L("Dừng","Stop"));
-        ButtonStyle(_find,L("Tìm thiết bị","Find devices"));
+        ButtonStyle(_find,L("Tìm thiết bị","Find devices"));VectorIcons.Set(_browse,"file");VectorIcons.Set(_send,"send");VectorIcons.Set(_stop,"stop");VectorIcons.Set(_find,"search");
         sendActions.Controls.AddRange(new Control[]{_browse,_send,_stop,_find});Span(grid,sendActions,9);
         Span(grid,_progress,10);Span(grid,ConnectDialogLayout.Footer(_status),11);
         var projectionActions=Flow();ButtonStyle(_projection,L("Chiếu màn hình","Project screen"));
-        ButtonStyle(_assistance,L("Hỗ trợ từ xa","Remote assistance"));
+        ButtonStyle(_assistance,L("Hỗ trợ từ xa","Remote assistance"));VectorIcons.Set(_projection,"monitor");VectorIcons.Set(_assistance,"shield");
         projectionActions.Controls.AddRange(new Control[]{_projection,_assistance});Span(grid,projectionActions,12);
         ThemePalette.StyleComboBox(_ip);
         _receive.Click+=async(_,_)=>await Receive();

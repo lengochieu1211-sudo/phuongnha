@@ -264,7 +264,8 @@ internal sealed class SoftwareInstallerPanel : Panel
             Padding = new Padding(4, 6, 8, 0)
         };
 
-        _btnInstallSelected = MakeButton(vi ? "⬇ Cài đặt đã chọn" : "⬇ Install Selected", 150, accent: true);
+        _btnInstallSelected = MakeButton(vi ? "Cài đặt đã chọn" : "Install Selected", 150, accent: true);
+        VectorIcons.Set(_btnInstallSelected,"download");
         _btnInstallSelected.Height = 29;
         _btnInstallSelected.Click += async (_, _) => await InstallSelectedCatalogAsync();
 
@@ -366,11 +367,13 @@ internal sealed class SoftwareInstallerPanel : Panel
             }
         };
 
-        _btnOnlineSearch = MakeButton(vi ? "🔍 Tìm trên kho winget" : "🔍 Search winget", 158, accent: true);
+        _btnOnlineSearch = MakeButton(vi ? "Tìm trên kho winget" : "Search winget", 158, accent: true);
+        VectorIcons.Set(_btnOnlineSearch,"search");
         _btnOnlineSearch.Height = 29;
         _btnOnlineSearch.Click += async (_, _) => await RunOnlineSearchAsync();
 
-        _btnInstallOnline = MakeButton(vi ? "⬇ Cài dòng đang chọn" : "⬇ Install Selected Row", 162, accent: false);
+        _btnInstallOnline = MakeButton(vi ? "Cài dòng đang chọn" : "Install Selected Row", 162, accent: false);
+        VectorIcons.Set(_btnInstallOnline,"download");
         _btnInstallOnline.Height = 29;
         _btnInstallOnline.Click += async (_, _) => await InstallSelectedOnlineRowAsync();
 
@@ -403,7 +406,8 @@ internal sealed class SoftwareInstallerPanel : Panel
         _btnCheckUpgrades.Height = 29;
         _btnCheckUpgrades.Click += async (_, _) => await LoadUpgradesAsync();
 
-        _btnUpgradeAll = MakeButton(vi ? "⬆ Cập nhật tất cả" : "⬆ Upgrade All", 136, accent: false);
+        _btnUpgradeAll = MakeButton(vi ? "Cập nhật tất cả" : "Upgrade All", 136, accent: false);
+        VectorIcons.Set(_btnUpgradeAll,"update");
         _btnUpgradeAll.Height = 29;
         _btnUpgradeAll.Click += async (_, _) => await RunUpgradeAllAsync();
 

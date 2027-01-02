@@ -54,13 +54,15 @@ internal sealed class CloudAiForm : Form
         Span(grid,actions,4);Span(grid,_history,5);
         var localTools=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=Padding.Empty,Tag="window"};
         ButtonStyle(_context,L("Thêm thông số máy","Add PC readings"));ButtonStyle(_localAction,L("Thao tác cục bộ","Local action"));
+        VectorIcons.Set(_context,"data");VectorIcons.Set(_localAction,"box");
         localTools.Controls.AddRange(new Control[]{_context,_localAction});Span(grid,localTools,6);
         Span(grid,new Label{Text=L("Tin nhắn","Message"),Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Tag="secondary"},7);
         Span(grid,_question,8);
         var footer=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Margin=Padding.Empty,Tag="window"};
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        foreach(int w in new[]{100,82,82})footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,w));
-        ButtonStyle(_newChat,L("Cuộc trò chuyện mới","New chat"));ButtonStyle(_stop,L("Dừng","Stop"));ButtonStyle(_send,L("Gửi","Send AI"),true);
+        foreach(int w in new[]{120,90,90})footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,w));
+        ButtonStyle(_newChat,L("Chat mới","New chat"));ButtonStyle(_stop,L("Dừng","Stop"));ButtonStyle(_send,L("Gửi","Send AI"),true);
+        VectorIcons.Set(_newChat,"new");VectorIcons.Set(_stop,"stop");VectorIcons.Set(_send,"send");
         Span(grid,ConnectDialogLayout.Footer(_status),9);
         footer.Controls.Add(_newChat,1,0);footer.Controls.Add(_stop,2,0);footer.Controls.Add(_send,3,0);
         Span(grid,footer,10);
