@@ -34,6 +34,8 @@ SetCompressor /SOLID lzma
 ; Installer Pages
 !insertmacro MUI_PAGE_WELCOME
 !ifdef FULL_SETUP
+Var FullRepair
+!define MUI_PAGE_CUSTOMFUNCTION_PRE FullDirectoryPre
 !insertmacro MUI_PAGE_DIRECTORY
 !endif
 !insertmacro MUI_PAGE_COMPONENTS
@@ -91,6 +93,7 @@ Function .onInit
   SetRegView 64
   SetShellVarContext all
 !ifdef FULL_SETUP
+  StrCpy $FullRepair 0
   ReadRegStr $1 HKLM "${UNINSTALL_REG}" "DisplayVersion"
   ${If} $1 != ""
     ${VersionCompare} "$1" "${APP_VERSION}" $2
@@ -99,6 +102,16 @@ Function .onInit
       SetErrorLevel 6
       Abort
     ${EndIf}
+    ; InstallDirRegKey may be resolved before SetRegView 64. For repair,
+    ; use the exact registered x64 path, including custom install directories.
+    ReadRegStr $0 HKLM "${UNINSTALL_REG}" "InstallLocation"
+    ${If} $0 == ""
+      MessageBox MB_OK|MB_ICONSTOP "$(ExistingMissing)" /SD IDOK
+      SetErrorLevel 5
+      Abort
+    ${EndIf}
+    StrCpy $INSTDIR "$0"
+    StrCpy $FullRepair 1
   ${EndIf}
 !else
   ReadRegStr $0 HKLM "${UNINSTALL_REG}" "InstallLocation"
@@ -128,6 +141,15 @@ Function .onInit
   StrCpy $INSTDIR "$0"
 !endif
 FunctionEnd
+
+!ifdef FULL_SETUP
+Function FullDirectoryPre
+  ; Existing installs always repair in place instead of exposing a second path.
+  ${If} $FullRepair == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
 
 ; Never force-close a running monitor: exit normally before setup to
 ; preserve pending settings and logs.
@@ -167,6 +189,7 @@ Section "$(CoreSectionText)" SecCore
 
   Call CheckRunning
 
+  SetOverwrite on
   SetOutPath "$INSTDIR"
   !include "payload-install.nsh"
 

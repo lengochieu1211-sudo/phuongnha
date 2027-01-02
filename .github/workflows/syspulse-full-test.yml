@@ -107,6 +107,8 @@ jobs:
           if ($v.ExitCode -ne 0) { throw "Compact fixture not compact" }
           $p=Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Full over same-version compact exit $($p.ExitCode)" }
+          $repairMeta=Get-ItemProperty $registered
+          if ($repairMeta.InstallLocation -ne $dir -or $repairMeta.DisplayVersion -ne "1.4.51") { throw "Full repair changed registered install path to $($repairMeta.InstallLocation)" }
           if ((Get-FileHash (Join-Path $dir "SysPulseMonitor.TEST.dll")).Hash -ne (Get-FileHash publish/installer-payload/SysPulseMonitor.TEST.dll).Hash) { throw "Full repair payload hash mismatch" }
           $v=Start-Process -FilePath $app -ArgumentList "--verify-voice-package" -Wait -PassThru
           if ($v.ExitCode -ne 0) { throw "Full repair bundled voice missing" }
