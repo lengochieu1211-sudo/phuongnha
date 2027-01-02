@@ -1,0 +1,246 @@
+name: SysPulse Monitor 1.4.51 FULL Setup TEST
+on:
+  push:
+    branches: ['syspulse-monitor/audit-test-20261231']
+    paths: ['.github/workflows/syspulse-full-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  full:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: SysPulseMonitor-1.4.51-TEST-compact-update-setup
+          run-id: 53307523186
+          github-token: ${{ github.token }}
+          path: previous-compact
+      - name: Verify official signed PawnIO and pinned R2 voice
+        shell: pwsh
+        run: |
+          python scripts/fetch-pawnio.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = "src/SysPulseMonitor/Resources/PawnIO_setup.exe"
+          $s = Get-AuthenticodeSignature $package
+          if ($s.Status -ne "Valid" -or !$s.SignerCertificate) { throw "Official PawnIO signature failed" }
+          "PawnIO SHA256 $((Get-FileHash $package).Hash) signer $($s.SignerCertificate.Subject) signature $($s.Status)" | Tee-Object -FilePath pawnio-package.log
+          python scripts/build-voice-r2.py | Tee-Object -FilePath voice-r2-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Select-String -Path installer/SysPulseMonitor.nsi -Pattern 'schtasks.exe /Create' -Quiet) { throw "Unexpected elevated startup task" }
+      - name: Regression and real Windows UI
+        shell: pwsh
+        run: |
+          dotnet run --project tests/SysPulseMonitor.Tests -c Release | Tee-Object -FilePath regression.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/SysPulseMonitor.UiSmoke -c Release | Tee-Object -FilePath ui-smoke.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish FULL self-contained payload
+        shell: pwsh
+        run: |
+          dotnet publish src/SysPulseMonitor/SysPulseMonitor.csproj -c Release -r win-x64 --self-contained true -p:CompactVoiceUpdate=false -p:PublishSingleFile=false -p:DebugType=none -o publish/installer-payload
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @("coreclr.dll","System.Windows.Forms.dll","SysPulseMonitor.TEST.exe","SysPulseMonitor.TEST.dll")) {
+            if (!(Test-Path "publish/installer-payload/$name")) { throw "Missing self-contained payload $name" }
+          }
+          if ((Get-Item publish/installer-payload/SysPulseMonitor.TEST.exe).VersionInfo.FileVersion -ne "1.4.51.0") { throw "Version mismatch" }
+          python scripts/gen-nsis-uninstall.py publish/installer-payload installer/payload-uninstall.nsh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $output=Join-Path (Resolve-Path dist).Path "SysPulseMonitor-Setup-1.4.51-win-x64.exe"
+          Push-Location installer
+          try { & $nsis "/DFULL_SETUP" "/DOUTPUT_FILE=$output" SysPulseMonitor.nsi; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          finally { Pop-Location }
+      - name: Fresh FULL install, offline inference and same-version repair
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          "Runner $($os.Caption) $($os.Version) $($os.OSArchitecture); physical Windows 10 not tested" | Tee-Object -FilePath full-setup-smoke.log
+          $driverKeys = @("HKLM:\SYSTEM\CurrentControlSet\Services\PawnIO","HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO","HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")
+          $before=$driverKeys | ForEach-Object { Test-Path $_ }
+          $registered="HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SysPulseMonitorTEST"
+          $dir=Join-Path $env:RUNNER_TEMP "SysPulse-Full-Install"
+          $app=Join-Path $dir "SysPulseMonitor.TEST.exe"
+          $r1=Join-Path $env:LOCALAPPDATA "SysPulseMonitor-TEST\Voice-VI-R1"
+          $r2=Join-Path $env:LOCALAPPDATA "SysPulseMonitor-TEST\Voice-VI-R2"
+          $settings=Join-Path $env:APPDATA "SysPulseMonitor-TEST\settings.json"
+          if ((Test-Path $registered) -or (Test-Path $r2)) { throw "Runner not clean" }
+          $setup=(Resolve-Path dist/SysPulseMonitor-Setup-1.4.51-win-x64.exe).Path
+          if ((Get-Item $setup).Length -le 100MB -or (Get-Item $setup).Length -gt 320MB) { throw "Unexpected FULL setup length" }
+          $p=Start-Process -FilePath $setup -ArgumentList "/S","/D=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Fresh FULL setup exit $($p.ExitCode)" }
+          $meta=Get-ItemProperty $registered
+          if ($meta.DisplayVersion -ne "1.4.51" -or $meta.InstallLocation -ne $dir) { throw "Fresh registry mismatch" }
+          foreach ($name in @("SysPulseMonitor.TEST.exe","SysPulseMonitor.TEST.dll","coreclr.dll","System.Windows.Forms.dll")) {
+            if ((Get-FileHash (Join-Path $dir $name)).Hash -ne (Get-FileHash "publish/installer-payload/$name").Hash) { throw "Installed payload mismatch $name" }
+          }
+          foreach ($arg in @("--verify-driver-package","--verify-voice-package","--verify-voice-offline")) {
+            $v=Start-Process -FilePath $app -ArgumentList $arg -Wait -PassThru
+            if ($v.ExitCode -ne 0) { throw "Fresh FULL $arg exit $($v.ExitCode)" }
+          }
+          if (Test-Path $r2) { throw "Packaging check touched default cache unexpectedly" }
+          "Fresh 1.4.51 FULL installed; exact runtime, embedded driver and bundled offline Vietnamese inference PASS" | Tee-Object -FilePath full-setup-smoke.log -Append
+          $compact=@(Get-ChildItem previous-compact -Recurse -Filter SysPulseMonitor-Compact-Update-1.4.51-win-x64.exe)
+          if ($compact.Count -ne 1 -or (Get-FileHash $compact[0].FullName).Hash -ne "87CFA751DD01FD999F1D8A74DCD543F50DB3755527D71FA4712FBB9C3D1FEDB4") { throw "Delivered compact Setup mismatch" }
+          New-Item -ItemType Directory -Force $r1,(Split-Path $settings) | Out-Null
+          Set-Content -Path (Join-Path $r1 "user-sentinel.txt") -Value "legacy voice untouched"
+          Set-Content -Path $settings -Value '{"JarvisVietnameseVoiceMode":"local","JarvisVoiceEnabled":false,"EnableUsageHabits":false,"RememberSensorAccess":false,"StartWithWindows":false}'
+          Expand-Archive -LiteralPath src/SysPulseMonitor/Resources/VoicePackR2.zip -DestinationPath $r2
+          $config=Join-Path $r2 "models\vi_VN-vais1000-medium.onnx.json"
+          $model=Join-Path $r2 "models\vi_VN-vais1000-medium.onnx"
+          $files=@($settings,(Join-Path $r1 "user-sentinel.txt"),$config,$model)
+          $hashes=$files | ForEach-Object { (Get-FileHash $_).Hash }
+          $p=Start-Process -FilePath $compact[0].FullName -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Same-version compact fixture exit $($p.ExitCode)" }
+          $v=Start-Process -FilePath $app -ArgumentList "--verify-voice-compact" -Wait -PassThru
+          if ($v.ExitCode -ne 0) { throw "Compact fixture not compact" }
+          $p=Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Full over same-version compact exit $($p.ExitCode)" }
+          if ((Get-FileHash (Join-Path $dir "SysPulseMonitor.TEST.dll")).Hash -ne (Get-FileHash publish/installer-payload/SysPulseMonitor.TEST.dll).Hash) { throw "Full repair payload hash mismatch" }
+          $v=Start-Process -FilePath $app -ArgumentList "--verify-voice-package" -Wait -PassThru
+          if ($v.ExitCode -ne 0) { throw "Full repair bundled voice missing" }
+          $afterHashes=$files | ForEach-Object { (Get-FileHash $_).Hash }
+          if (($hashes -join ",") -ne ($afterHashes -join ",")) { throw "Full repair changed user cache/settings" }
+          "Same-version .51 compact to FULL repair preserves R1, R2 and settings PASS" | Tee-Object -FilePath full-setup-smoke.log -Append
+          Set-ItemProperty -Path $registered -Name DisplayVersion -Value "99.0.0"
+          $p=Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 6) { throw "Full newer-version downgrade was not rejected" }
+          Set-ItemProperty -Path $registered -Name DisplayVersion -Value "1.4.51"
+          if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).SysPulseMonitorTEST) { throw "Optional startup unexpectedly enabled" }
+          Set-Content -Path (Join-Path $dir "user-sentinel.txt") -Value "unrelated file must survive"
+          $u=Start-Process -FilePath (Join-Path $dir "Uninstall.exe") -ArgumentList "/S" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Uninstall exit $($u.ExitCode)" }
+          for ($i=0;$i -lt 20 -and (Test-Path $registered);$i++) { Start-Sleep -Milliseconds 500 }
+          if ((Test-Path $registered) -or (Test-Path $app) -or !(Test-Path (Join-Path $dir "user-sentinel.txt"))) { throw "Uninstall integrity failed" }
+          $afterHashes=$files | ForEach-Object { (Get-FileHash $_).Hash }
+          if (($hashes -join ",") -ne ($afterHashes -join ",")) { throw "Uninstall changed user files" }
+          $after=$driverKeys | ForEach-Object { Test-Path $_ }
+          if (($before -join ",") -ne ($after -join ",")) { throw "Unexpected driver registration change" }
+          "Newer version blocked; startup default OFF; uninstall preserves user data; no automatic driver install/removal PASS" | Tee-Object -FilePath full-setup-smoke.log -Append
+          Get-FileHash $setup -Algorithm SHA256 | Format-List | Out-File dist/SETUP_SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-TEST-setup
+          path: |
+            dist/SysPulseMonitor-Setup-1.4.51-win-x64.exe
+            dist/SETUP_SHA256.txt
+            full-setup-smoke.log
+      - name: Split verified FULL EXE for transfer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force setup-parts | Out-Null
+          $inputFile=[IO.File]::OpenRead((Resolve-Path dist/SysPulseMonitor-Setup-1.4.51-win-x64.exe))
+          try {
+            $buffer=New-Object byte[] (20MB)
+            $i=0
+            while (($count=$inputFile.Read($buffer,0,$buffer.Length)) -gt 0) {
+              $part=[IO.File]::Create((Join-Path (Resolve-Path setup-parts) "part-$i.bin"))
+              try { $part.Write($buffer,0,$count) } finally { $part.Dispose() }
+              $i++
+            }
+            if ($i -lt 1 -or $i -gt 16) { throw "Unexpected full setup chunk count: $i" }
+          } finally { $inputFile.Dispose() }
+          Get-ChildItem setup-parts/part-*.bin | Sort-Object Name | Get-FileHash -Algorithm SHA256 | Select-Object Hash,Path | ConvertTo-Json | Out-File dist/PARTS_SHA256.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-evidence
+          path: |
+            dist/SETUP_SHA256.txt
+            dist/PARTS_SHA256.json
+            full-setup-smoke.log
+            regression.log
+            ui-smoke.log
+            pawnio-package.log
+            voice-r2-build.log
+            ui-evidence/
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-0.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-0
+          path: setup-parts/part-0.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-1.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-1
+          path: setup-parts/part-1.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-2.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-2
+          path: setup-parts/part-2.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-3.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-3
+          path: setup-parts/part-3.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-4.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-4
+          path: setup-parts/part-4.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-5.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-5
+          path: setup-parts/part-5.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-6.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-6
+          path: setup-parts/part-6.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-7.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-7
+          path: setup-parts/part-7.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-8.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-8
+          path: setup-parts/part-8.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-9.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-9
+          path: setup-parts/part-9.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-10.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-10
+          path: setup-parts/part-10.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-11.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-11
+          path: setup-parts/part-11.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-12.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-12
+          path: setup-parts/part-12.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-13.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-13
+          path: setup-parts/part-13.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-14.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-14
+          path: setup-parts/part-14.bin
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('setup-parts/part-15.bin') != '' }}
+        with:
+          name: SysPulseMonitor-1.4.51-FULL-part-15
+          path: setup-parts/part-15.bin
