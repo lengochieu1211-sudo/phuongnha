@@ -1614,6 +1614,35 @@ using(var host=new LanScreenShare(System.Net.IPAddress.Loopback,true))
     try{await server;}catch(OperationCanceledException){}catch(IOException){}
     Assert(received==1&&viewerEnded,"Sharer stops active stream and receiver detects disconnect");
 }
+// Usage estimates: opt-in, monotonic samples, actual gaps, no inferred sleep or screen time.
+var usage=new UsageHabitTracker();
+var usageDay=new DateTime(2027,1,2,9,0,0);
+Assert(!AppSettings.CreateDefault().EnableUsageHabits,"Usage monitoring defaults off");
+Assert(!usage.Observe(false,usageDay,0,0,true,60).Enabled,"Disabled usage yields no observations");
+UsageHabitView observed=usage.Observe(true,usageDay,0,0,null,60);
+for(int i=1;i<=720;i++)observed=usage.Observe(true,usageDay.AddSeconds(i*5),i*5000,0,i>600?true:false,60);
+Assert(observed.BreakDue&&observed.ContinuousSeconds==3600,"60 min of sampled interaction triggers reminder");
+Assert(observed.Days.Single().InputSeconds==3600&&observed.Days.Single().HotSeconds==600,"Counts sampled input and measured heat only");
+usage.MarkReminder(3600000);
+observed=usage.Observe(true,usageDay.AddSeconds(3605),3605000,0,null,60);
+Assert(!observed.BreakDue,"Break reminder has 30 min cooldown");
+for(int i=1;i<=61;i++)observed=usage.Observe(true,usageDay.AddSeconds(3605+i*5),3605000+i*5000,i*5,null,60);
+Assert(observed.ContinuousSeconds==0&&!observed.BreakDue&&observed.Days.Single().LongIdleIntervals==1,"Long no-input gap resets interval; no repeat alert");
+var beforePause=observed.Days.Single().InputSeconds;
+observed=usage.Observe(true,usageDay.AddHours(3),10800000,0,null,60);
+Assert(observed.ContinuousSeconds==0&&observed.Days.Single().InputSeconds==beforePause,"Sleep or sampling gap not counted as input");
+observed=usage.Observe(true,usageDay.AddHours(3).AddSeconds(5),10805000,null,null,60);
+Assert(!observed.Available&&!observed.BreakDue,"Unknown/locked session is not counted");
+observed=usage.Observe(true,usageDay.AddDays(1),86400000,0,null,60);
+Assert(observed.ContinuousSeconds==0,"New calendar day has no extrapolation");
+var restoredUsage=new UsageHabitTracker();
+restoredUsage.Import(new[]{new UsageDay(usageDay.Date,1800,600,0,0,1800,1),new UsageDay(usageDay.Date.AddDays(-7),1000,0,0,0,1000,0),new UsageDay(usageDay.Date.AddDays(-1),double.NaN,0,0,0,0,0)},usageDay);
+Assert(restoredUsage.Days(usageDay).Length==1,"Usage history bounded to seven days and rejects invalid data");
+var usageSnapshot=new HardwareSnapshot{UsageHabit=observed};
+Assert(!JsonSerializer.Serialize(usageSnapshot).Contains("UsageHabit"),"Usage history excluded from hardware snapshot JSON");
+Assert(UsageHabitTracker.Describe(UsageHabitView.Off,true).Contains("đang tắt")&&UsageHabitTracker.Describe(UsageHabitView.Off,false).Contains("off"),"Habit feature bilingual and off-state clear");
+var usageReply=new JarvisAssistantService().ProcessQuery("Thói quen sử dụng",usageSnapshot,new AppSettings{EnableUsageHabits=true},Array.Empty<ReminderItem>());
+Assert(usageReply.Actions.Any(x=>x.Action==JarvisActionType.OpenWorkloadTools&&x.TabIndex==1),"Pulse routes usage habits to the dedicated panel");
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

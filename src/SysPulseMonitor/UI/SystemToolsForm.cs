@@ -242,6 +242,7 @@ internal sealed class SystemToolsForm : Form
         var page=Page(T("Cấu hình & tư vấn","Configuration & advice"));
         var buttons=Flow();
         buttons.Controls.Add(Btn(T("Tổng quan","Overview"),()=>RefreshAdvice("general"),true));
+        buttons.Controls.Add(Btn(T("Thói quen","Usage habits"),()=>RefreshAdvice("habits")));
         buttons.Controls.Add(Btn("CAD",()=>RefreshAdvice("cad")));
         buttons.Controls.Add(Btn("Excel",()=>RefreshAdvice("excel")));
         buttons.Controls.Add(Btn(T("AI ngoại tuyến","Offline AI"),()=>RefreshAdvice("ai")));
@@ -250,5 +251,6 @@ internal sealed class SystemToolsForm : Form
         _advice.BackColor=ThemePalette.BgCard;_advice.ForeColor=ThemePalette.TextPrimary;
         ActionRowLayout.Apply(buttons,30);page.Controls.Add(_advice);page.Controls.Add(buttons);
     }
-    private void RefreshAdvice(string profile){_adviceProfile=profile;_advice.Text=WorkloadAdviceService.Describe(_snapshot(),Vi,profile);}
+    internal void ShowUsageHabits(){_tabs.SelectedIndex=2;RefreshAdvice("habits");}
+    private void RefreshAdvice(string profile){_adviceProfile=profile;_advice.Text=profile=="habits"?UsageHabitTracker.Describe(_snapshot().UsageHabit,Vi):WorkloadAdviceService.Describe(_snapshot(),Vi,profile);}
 }

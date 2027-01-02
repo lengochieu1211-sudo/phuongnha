@@ -101,6 +101,7 @@ public static class SettingsService
         s.DiskTempAlertC = Math.Clamp(s.DiskTempAlertC, 40f, 95f);
         s.TaskbarMonitorIndex = Math.Max(0, s.TaskbarMonitorIndex);
         s.TaskbarOffsetX = Math.Clamp(s.TaskbarOffsetX, 0, 4000);
+        s.UsageBreakMinutes = Math.Clamp(s.UsageBreakMinutes,20,120);
         s.JarvisVoiceRate = Math.Clamp(s.JarvisVoiceRate, -4, 4);
         s.JarvisVoiceVolume = Math.Clamp(s.JarvisVoiceVolume, 10, 100);
         s.JarvisOrbSize = Math.Clamp(s.JarvisOrbSize, 56, 96);

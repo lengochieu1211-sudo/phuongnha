@@ -305,6 +305,8 @@ public sealed class MemoryPressureObservation
 public sealed record HardwareChangeView(string Kind,string Change,string Before,string After);
 public class HardwareSnapshot
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SysPulseMonitor.Services.UsageHabitView UsageHabit {get;set;}=SysPulseMonitor.Services.UsageHabitView.Off;
     public bool HardwareBaselineAvailable {get;set;}
     public DateTime? HardwareBaselineScanUtc {get;set;}
     public bool HardwareBaselineScanFailed {get;set;}

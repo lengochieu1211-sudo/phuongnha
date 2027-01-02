@@ -219,6 +219,74 @@ internal sealed class SysPulseAppContext : ApplicationContext
     private readonly bool _protectedInstallAtLaunch;
     private bool _exiting;
     private SystemToolsForm? _systemTools;
+    private readonly UsageHabitTracker _usageTracker=new();
+    private readonly OrderedSettingsWriter _usageWriter=new();
+    private UsageHabitView _usageView=UsageHabitView.Off;
+    private bool _usageLoaded,_usageStorageBlocked;
+    private long _usageLastSave;
+    private string UsagePath=>Path.Combine(SettingsService.SettingsDirectory,"usage-days-v1.json");
+    private HardwareSnapshot SnapshotWithUsage()
+    {
+        var snap=_monitor.LatestSnapshot;
+        snap.UsageHabit=_settings.EnableUsageHabits?_usageView:UsageHabitView.Off;
+        return snap;
+    }
+    private void SaveUsage(bool immediate=false)
+    {
+        if(!_usageLoaded||_usageStorageBlocked)return;
+        long tick=Environment.TickCount64;
+        if(!immediate&&tick-_usageLastSave<300000)return;
+        _usageLastSave=tick;
+        string json=System.Text.Json.JsonSerializer.Serialize(_usageTracker.Days(DateTime.Today));
+        long sequence=_usageWriter.Reserve();
+        void Write(){try{_usageWriter.Write(sequence,UsagePath,json);}catch(Exception ex){Program.WriteStartupLog("Usage totals save: "+ex.GetType().Name);}}
+        if(immediate)Write();else _=Task.Run(Write);
+    }
+    private void TickUsage()
+    {
+        if(!_settings.EnableUsageHabits)
+        {
+            if(_usageView.Enabled)SaveUsage(true);
+            _usageTracker.ResetInterval();_usageView=UsageHabitView.Off;
+            SnapshotWithUsage();return;
+        }
+        if(!_usageLoaded)
+        {
+            _usageLoaded=true;
+            try
+            {
+                if(File.Exists(UsagePath))
+                {
+                    if(new FileInfo(UsagePath).Length>32768)throw new InvalidDataException("Usage file too large");
+                    var days=System.Text.Json.JsonSerializer.Deserialize<UsageDay[]>(File.ReadAllText(UsagePath));
+                    if(days==null||days.Length>31)throw new InvalidDataException("Invalid usage totals");
+                    _usageTracker.Import(days,DateTime.Today);
+                }
+            }
+            catch(Exception ex){_usageStorageBlocked=true;Program.WriteStartupLog("Usage totals preserved: "+ex.GetType().Name);}
+        }
+        var snap=_monitor.LatestSnapshot;
+        // Use only current, verified thermal observation; no historical or fabricated sensor values.
+        bool? hot=SensorBridgeProtocol.IsFreshSample(snap.Timestamp,DateTime.UtcNow)&&snap.CpuThermal is {Valid:true} thermal
+            ? thermal.Level>=2 : null;
+        long tick=Environment.TickCount64;
+        _usageView=_usageTracker.Observe(true,DateTime.Now,tick,UsageInputProbe.ReadIdleSeconds(),hot,_settings.UsageBreakMinutes);
+        SnapshotWithUsage();
+        SaveUsage();
+        if(_usageView.BreakDue&&_settings.EnableUsageBreakReminder&&_settings.JarvisProactiveAlerts)
+        {
+            _usageTracker.MarkReminder(tick);
+            bool vi=_settings.UseJarvisVietnamese;
+            int mins=(int)(_usageView.ContinuousSeconds/60);
+            string title=vi?"Đến lúc nghỉ ngơi":"Time for a break";
+            string detail=vi?$"Đã có khoảng {mins} phút tương tác trong phiên này. Hãy nhìn xa, đứng lên và nghỉ 5–10 phút."
+                :$"About {mins} minutes of interaction in this interval. Look away, stand up and take a 5–10 minute break.";
+            var alert=new JarvisSentinelAlert("usage-break",title,detail,vi?detail:"",vi?"":detail,JarvisSeverity.Info,
+                new(){new(vi?"Xem thói quen":"View habits",JarvisActionType.OpenWorkloadTools,1)});
+            _jarvisHud.PushSentinelAlert(alert,speakNow:true);
+            if(!_jarvisHud.Visible){_jarvisOrb.SetUnreadAlert(true);_trayManager.ShowBalloon("Pulse — "+title,detail,false);}
+        }
+    }
     private DateTime? _ownHighSince, _lastOwnSample;
     private bool _ownLoadAdvised;
     private string? _lastPersistenceNotice;
@@ -271,7 +339,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
             _settings,
             _jarvisBrain,
             _jarvisVoice,
-            () => _monitor.LatestSnapshot,
+            SnapshotWithUsage,
             _reminders,
             ExecuteJarvisAction,
             OnSettingsChanged);
@@ -412,7 +480,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
     {
         if(_exiting)return;
         if(_systemTools==null || _systemTools.IsDisposed)
-            _systemTools=new SystemToolsForm(_settings,()=>_monitor.LatestSnapshot,(title,message,warning)=>_trayManager.ShowBalloon(title,message,warning));
+            _systemTools=new SystemToolsForm(_settings,SnapshotWithUsage,(title,message,warning)=>_trayManager.ShowBalloon(title,message,warning));
         _systemTools.OpenTools(tab,minutes);
     }
 
@@ -423,7 +491,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         {
             case JarvisActionType.OpenPowerTools: OpenSystemTools(0,tabIndex);break;
             case JarvisActionType.OpenProcessTools: OpenSystemTools(1);break;
-            case JarvisActionType.OpenWorkloadTools: OpenSystemTools(2);break;
+            case JarvisActionType.OpenWorkloadTools: OpenSystemTools(2);if(tabIndex==1)_systemTools?.ShowUsageHabits();break;
             case JarvisActionType.OpenTab when tabIndex >= 0:
                 _mainForm.OpenTab(tabIndex);
                 break;
@@ -665,6 +733,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         try
         {
             _mainForm.RefreshTelemetryAge();
+            TickUsage();
             if(_initialHardwareDone)_baseline.Tick(DateTime.UtcNow);
             foreach (var trig in _reminders.EvaluateScheduled(DateTime.Now, _settings))
                 ShowReminderNotification(trig);
@@ -757,6 +826,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _trayManager.RebuildMenus();
         _mainForm.UpdateQuickToggleButtons();
 
+        TickUsage();
         var snap = _monitor.LatestSnapshot;
         ApplySnapshotToUi(snap);
     }
@@ -775,6 +845,7 @@ internal sealed class SysPulseAppContext : ApplicationContext
         _pollTimer.Stop();
         _reminderTimer.Stop();
         _reminderTimer.Dispose();
+        SaveUsage(true);
         // Flush the latest UI settings before the process exits.
         SettingsService.Save(_settings);
         _pollTimer.Dispose();

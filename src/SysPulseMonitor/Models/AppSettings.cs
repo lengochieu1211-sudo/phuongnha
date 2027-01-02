@@ -123,6 +123,9 @@ public class AppSettings
     public bool ShowJarvisOrb { get; set; } = true;
     public bool JarvisVoiceEnabled { get; set; } = true;
     public bool JarvisProactiveAlerts { get; set; } = true;
+    public bool EnableUsageHabits { get; set; } = false;
+    public bool EnableUsageBreakReminder { get; set; } = true;
+    public int UsageBreakMinutes { get; set; } = 60;
     public bool JarvisStartupGreeting { get; set; } = true;
     public string JarvisVietnameseVoiceMode { get; set; } = "bundled"; // windows, local (legacy R1), bundled (R2)
     public string JarvisVoiceLanguage { get; set; } = "vi"; // "vi", "en", or "auto"

@@ -480,6 +480,9 @@ public sealed class JarvisAssistantService
             return new JarvisResponse(WorkloadAdviceService.Describe(snap,vi,profile),"","",JarvisSeverity.Info,
                 new(){new(vi?"Mở tư vấn cấu hình":"Open workload advice",JarvisActionType.OpenWorkloadTools)});
         }
+        if(ContainsAny(q,"thoi quen","thoi gian su dung","nghi ngoi","su dung lien tuc","usage habits","screen time","break reminder"))
+            return new JarvisResponse(UsageHabitTracker.Describe(snap.UsageHabit,vi),"","",JarvisSeverity.Info,
+                new(){new(vi?"Mở thói quen sử dụng":"Open usage habits",JarvisActionType.OpenWorkloadTools,1)});
         if(ContainsAny(q,"hoat dong qua lau","may bat lau","may chay lau","uptime","chay bao lau"))
             return new JarvisResponse(WorkloadAdviceService.DescribeUptime(snap,vi),"","",JarvisSeverity.Info,new(){new(vi?"Nguồn điện & hẹn giờ":"Power & timer",JarvisActionType.OpenPowerTools)});
         // Explicit on/off commands are idempotent, never toggles.

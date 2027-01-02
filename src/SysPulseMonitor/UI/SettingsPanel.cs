@@ -652,6 +652,19 @@ internal sealed class SettingsPanel : Panel
         voiceWrap.Controls.AddRange(new Control[] { chkVoice, chkProactive, chkGreet });
         AddRow(grid, vi ? "Giọng nói & Cảnh báo" : "Voice & alerts", voiceWrap);
 
+        var habits = CreateCheckBox(vi ? "Theo dõi thời gian tương tác (chỉ lưu tổng theo ngày trên máy)" : "Track input time (daily totals stored locally only)", _settings.EnableUsageHabits);
+        var habitReminder = CreateCheckBox(vi ? "Nhắc nghỉ ngơi" : "Break reminder", _settings.EnableUsageBreakReminder);
+        var habitMinutes = CreateNumeric(20,120,Math.Clamp(_settings.UsageBreakMinutes,20,120));
+        habitReminder.Enabled=habitMinutes.Enabled=_settings.EnableUsageHabits;
+        var habitFlow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, BackColor = Color.Transparent };
+        var habitTiming = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
+        habitTiming.Controls.AddRange(new Control[]{habitReminder,habitMinutes,MakeInlineLabel(vi?"phút":"min")});
+        habits.CheckedChanged+=(_,_)=>{if(!_loading){_settings.EnableUsageHabits=habits.Checked;habitReminder.Enabled=habitMinutes.Enabled=habits.Checked;SaveAndNotify();}};
+        habitReminder.CheckedChanged+=(_,_)=>{if(!_loading){_settings.EnableUsageBreakReminder=habitReminder.Checked;SaveAndNotify();}};
+        habitMinutes.ValueChanged+=(_,_)=>{if(!_loading){_settings.UsageBreakMinutes=(int)habitMinutes.Value;SaveAndNotify();}};
+        habitFlow.Controls.AddRange(new Control[]{habits,habitTiming});
+        AddRow(grid,vi?"Thói quen sử dụng":"Usage habits",habitFlow);
+
         var tuneFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Color.Transparent };
         var numVol = CreateNumeric(10, 100, _settings.JarvisVoiceVolume);
         var numRate = CreateNumeric(-4, 4, _settings.JarvisVoiceRate);
